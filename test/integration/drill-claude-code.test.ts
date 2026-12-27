@@ -21,7 +21,7 @@ import { VERSION } from '../../src/core/version.ts';
 import { digestOf } from '../../src/core/workspace.ts';
 import { documentLine } from '../../src/executor/brief.ts';
 import { masked } from '../../src/executor/masking.ts';
-import { BILLING, choose, config, doneAnswer, proposalAnswer, setupClaude, SUBSCRIPTION, type ClaudeDrill } from '../helpers/claude.ts';
+import { BILLING, choose, config, doneAnswer, proposalAnswer, setupClaude, SUBSCRIPTION, type ClaudeDrill, type FakeScript } from '../helpers/claude.ts';
 import { cleanup, isAlive, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
 import { engineMissing, MAC } from '../helpers/wall.ts';
 import { acceptChecks, acceptPolicy, checksFile, decide, decideOk, inState, pendingKind, report, serviceRpc, status, submit, until } from '../helpers/orders.ts';
@@ -150,7 +150,7 @@ test('an order is worked by the chosen agent from submit to a closed order; what
   assert.equal(view.executor?.executor, 'claude-code');
   assert.equal(view.executor?.billingSource, BILLING);
   assert.deepEqual(view.executor?.budget, { maxTokens: 900000, maxAttempts: 2 });
-  assert.deepEqual(view.executor?.permissions, { intake: ['Read', 'Glob', 'Grep'], execute: ['Read', 'Glob', 'Grep', 'Edit', 'Write'] });
+  assert.deepEqual(view.executor?.permissions, { intake: ['Read', 'Glob', 'Grep'], execute: ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'run_check'] });
   assert.deepEqual(view.notes, []);
   assert.doesNotMatch(JSON.stringify(view), /example\.invalid|Example Org/, 'the account behind the login is not carried over');
   // The record is public: its shape is pinned whole.
@@ -523,10 +523,12 @@ test('behind the wall with a way out the agent works an order to its end: it fin
   const look = {
     match: 'greeting',
     intake: [{ answer: proposalAnswer({ deliverables: [{ path: 'greeting.txt', description: 'The greeting.' }, { path: 'seen.json', description: 'What the agent could see.' }] }) }],
-    execute: [{ answer: doneAnswer(), edits: [{ path: 'greeting.txt', content: 'hello\n' }, { path: 'stray.txt', content: 'not asked for\n' }], look: 'seen.json', reach: [`http://127.0.0.1:${other.port}/`, 'http://elsewhere.invalid/'] }],
+    execute: [{ answer: doneAnswer('{{checks}}'), edits: [{ path: 'greeting.txt', content: 'helo\n' }, { path: 'stray.txt', content: 'not asked for\n' }], turns: [{ checks: ['greets'], edits: [{ path: 'greeting.txt', content: 'hello\n' }] }, { checks: ['greets'] }], look: 'seen.json', reach: [`http://127.0.0.1:${other.port}/`, 'http://elsewhere.invalid/'] }],
   };
   // A key among the service's variables: the wall does not pass it on, so it must not count when the program is asked who pays.
-  const d = await setupClaude({ auth: SUBSCRIPTION, authWithKey: WITH_KEY, scenarios: [look] }, {}, { wall: 'srt', env: { ANTHROPIC_API_KEY: 'made-up-not-a-key' } });
+  const greets = { name: 'greets', expected: 'It greets', run: ['sh', '-c', 'cat greeting.txt; touch new.txt 2>/dev/null && echo writable || echo read-only; grep -q hello greeting.txt'] };
+  const d = await setupClaude({ auth: SUBSCRIPTION, authWithKey: WITH_KEY, scenarios: [look] }, { '.vigivela/checks.json': checksFile([greets]) }, { wall: 'srt', env: { ANTHROPIC_API_KEY: 'made-up-not-a-key' } });
+  await acceptChecks(d);
   const view = await config(d);
   assert.deepEqual(view.containment, { mode: 'srt', detail: null }, 'this drill needs bubblewrap, socat and ripgrep on this machine');
   assert.equal(view.connections[0]?.billingSource, BILLING, 'asked with the variables the call gets');
@@ -547,6 +549,12 @@ test('behind the wall with a way out the agent works an order to its end: it fin
   assert.equal(closed.outcome, 'succeeded');
   assert.equal(readFileSync(join(d.project, 'greeting.txt'), 'utf8'), 'hello\n');
   assert.equal(existsSync(join(d.project, 'stray.txt')), false);
+  // While it worked, the agent had a check run behind a second wall: on its copy as it stood, which the check cannot change.
+  const tried = queryDb<{ response: string }>(d.sb, "SELECT response FROM attempts WHERE order_id = ? AND purpose = 'execute'", orderId)[0]?.response ?? '{}';
+  assert.deepEqual(
+    (JSON.parse((JSON.parse(tried) as { summary: string }).summary) as { name: string; answer: string }[]).map((c) => c.answer.replace(/^Run run_\w+\n/, '')),
+    ['1', '0'].map((code, i) => `exit status: ${code}\nsignal: (none)\ntimed out: no\nthe end of the output:\n${i === 0 ? 'helo' : 'hello'}\nread-only\n`),
+  );
   // Each call records the wall it ran behind, which the owner named (the audit trail, slice 5).
   const SRT = [{ purpose: 'call', mode: 'srt', from: 'variable' }];
   const ran = circumstances(d, 'attempts', orderId);
@@ -625,12 +633,13 @@ test('without a wall a key among the service\'s variables changes who pays, and 
 });
 
 test('the registered checks are offered to the agent by name, and the service runs the one it names as the owner registered it', async () => {
-  const d = await setupClaude(
+  const script = (control?: 'no_tools'): FakeScript => (
     {
       auth: SUBSCRIPTION,
+      ...(control ? { control } : {}),
       scenarios: [
         {
-          match: 'report',
+          match: control ? 'again' : 'Write the report',
           intake: [
             {
               answer: proposalAnswer({
@@ -640,10 +649,13 @@ test('the registered checks are offered to the agent by name, and the service ru
               }),
             },
           ],
-          execute: [{ answer: doneAnswer(), edits: [{ path: 'report.txt', content: 'total: 3\n' }] }],
+          execute: [{ answer: doneAnswer(), edits: [{ path: 'report.txt', content: 'total: 2\n' }], turns: [{ checks: ['total'], edits: [{ path: 'report.txt', content: 'total: 3\n' }] }, { checks: ['total', 'lint'] }] }],
         },
       ],
-    },
+    }
+  );
+  const d = await setupClaude(
+    script(),
     { '.vigivela/checks.json': checksFile([{ name: 'total', expected: 'The report states the right total.', run: ['grep', '-q', 'total: 3', 'report.txt'] }]) },
   );
   await acceptChecks(d);
@@ -658,8 +670,29 @@ test('the registered checks are offered to the agent by name, and the service ru
   assert.equal(closed.outcome, 'succeeded');
   assert.match(d.fake.prints()[1]?.prompt ?? '', /the registered check "total", which the service runs after your call: grep -q total: 3 report\.txt/);
   assert.equal(readFileSync(join(d.project, 'report.txt'), 'utf8'), 'total: 3\n');
+  // The agent had it run on its work first, found its fault and put it right in the same call: the review's own run is the third.
+  assert.match(d.fake.prints()[1]?.prompt ?? '', /# The checks you can have run\n[\s\S]*\n- total: The report states the right total\.\n/);
+  assert.deepEqual(
+    queryDb<{ asked_by: string | null; result: string }>(d.sb, 'SELECT asked_by, result FROM check_runs WHERE order_id = ? ORDER BY rowid', orderId).map((r) => [r.asked_by, (JSON.parse(r.result) as { exitCode: number }).exitCode]),
+    [['worker', 1], ['worker', 0], [null, 0]],
+  );
+  const calls = (await runCli(d.sb, d.project, ['report', orderId, '--calls'])).stdout;
+  assert.match(calls, /run_check[^\n]*total/, calls);
   // The command records the wall it ran behind and the version of Vigivela that ran it (the audit trail, slice 5).
-  assert.deepEqual(circumstances(d, 'check_runs', orderId), [[[{ purpose: 'call', mode: 'off', from: 'variable' }], VERSION]]);
+  assert.deepEqual(circumstances(d, 'check_runs', orderId), Array(3).fill([[{ purpose: 'call', mode: 'off', from: 'variable' }], VERSION]));
+
+  // A version of the agent's program that does not take the tool: the work is done as before, and the owner can see why.
+  await d.fake.set(script('no_tools'));
+  await writeFile(join(d.project, 'report.txt'), '');
+  const later = await submit(d, 'Write the report again');
+  const again = await until(d, later, 'the second proposal', pendingKind('approve_revision'));
+  await decideOk(d, 'approve', later, again.stateVersion);
+  await until(d, later, 'the end of its call', (s) => s.latestReview != null);
+  assert.deepEqual(queryDb(d.sb, "SELECT checks_not_given FROM attempts WHERE order_id = ? AND purpose = 'execute' ORDER BY rowid LIMIT 1", later), [{ checks_not_given: "Claude Code 9.9.9 did not take the tool that runs the project's checks" }]);
+  assert.match((await runCli(d.sb, d.project, ['doctor'])).stdout, /attention[^\n]*The agent could not try its own work in its last order: Claude Code 9\.9\.9 did not take the tool/);
+  const now = await status(d, later);
+  if (now.state !== 'closed') await decideOk(d, 'cancel', later, now.stateVersion, 'Seen enough.');
+  assert.match((await runCli(d.sb, d.project, ['report', later])).stdout, /attempt 1 could not try its own work: Claude Code 9\.9\.9 did not take the tool/);
 });
 
 // What an order's attempts recorded of the answers the service refused, oldest first.

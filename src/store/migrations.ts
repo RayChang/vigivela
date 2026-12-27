@@ -1543,6 +1543,15 @@ export const MIGRATIONS: readonly Migration[] = [
           AND json_extract(waiting, '$.detail') LIKE '%The attempt limit of % is used up.%';
     `,
   },
+  {
+    // The worker has the service run the project's checks while it works. asked_by: such a run, on the attempt it was made in.
+    // checks_not_given: why the agent of an attempt could not be given the tool for it, where it could not.
+    version: 35,
+    sql: `
+      ALTER TABLE check_runs ADD COLUMN asked_by TEXT CHECK (asked_by IS NULL OR asked_by = 'worker');
+      ALTER TABLE attempts ADD COLUMN checks_not_given TEXT;
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

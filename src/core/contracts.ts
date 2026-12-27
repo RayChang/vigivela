@@ -1355,6 +1355,9 @@ export interface AutonomyReport {
   leftOut: { revision: number; attempt: number; changes: LeftOutChange[] }[];
   // Writes the service refused during a call, by attempt.
   refused: { revision: number; attempt: number; writes: RefusedWrite[] }[];
+  // The attempts whose agent could not be given the tool that runs the project's checks while it works, and why. Absent
+  // where there was none.
+  checksNotGiven?: { revision: number; attempt: number; why: string }[];
   // One line for each default the resolver took and the worker was given:
   // "Asked: QUESTION Assumed: ANSWER".
   assumptions: string[];

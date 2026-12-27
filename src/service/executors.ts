@@ -11,6 +11,7 @@ import type { ExecutorAdapter } from '../executor/adapter.ts';
 import { callLimitSeconds, CLAUDE_CODE, CLAUDE_CODE_HOSTS, CLAUDE_CODE_TOOLS, ClaudeCodeExecutor, type ClaudeCodeHost, type ClaudeCodeProbe } from '../executor/claude-code.ts';
 import { CredentialError, KEY_FILE_HINT, storesFound, type CredentialReader } from '../executor/credentials.ts';
 import { MODEL_API, MODEL_API_TOOLS, ModelApiExecutor, modelBillingSource, modelEndpoint } from '../executor/model-api.ts';
+import { RUN_CHECK } from '../executor/brief.ts';
 import { CODEX_CLI, CODEX_TOOLS, CodexExecutor } from '../executor/codex.ts';
 import { CODEX_LOGIN_PENDING } from '../executor/codex-login.ts';
 import type { CodexAccount } from './codex-account.ts';
@@ -180,7 +181,8 @@ export function choiceView(row: ExecutorChoiceRow | undefined): ExecutorChoice |
     credential: row.settings.credential ?? null,
     budget: row.settings.budget,
     callTimeoutSeconds: row.settings.callTimeoutSeconds,
-    permissions: { intake: [...tools.intake], execute: [...tools.execute] },
+    // The worker may also have the project's accepted checks run, by name.
+    permissions: { intake: [...tools.intake], execute: [...tools.execute, RUN_CHECK] },
     writes: mediated ? 'mediated' : 'work_copy',
     chosenBy: row.chosenBy,
     chosenAt: row.chosenAt,

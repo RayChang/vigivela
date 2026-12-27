@@ -5,7 +5,8 @@ import type { DuplexChannel } from './process.ts';
 // a request or carries out one claimed step. It proposes and reports; only the
 // service approves transitions, checks criteria and closes orders.
 import type { ViewListing } from '../engine/projectview.ts';
-import type { ChildExit } from './process.ts';
+import type { ChildExit, ChildInput } from './process.ts';
+import type { RoleRun } from './roles.ts';
 import {
   NEEDS_DECISION_CATEGORIES,
   type ArtifactRef,
@@ -98,6 +99,8 @@ export interface ExecutorRequest {
   // The checks the project owner registered and accepted: what a proposal
   // may name for a criterion that a command checks.
   checks: OfferedCheck[];
+  // The checks the worker may have run while it works (`ExecutorTools.runCheck`). Absent where there is none.
+  runnable?: RunnableChecks;
   claim: ExecutorClaim | null;
   permittedTools: string[];
   // What the agreement still allows when the call starts: `attempts` includes the one under way.
@@ -121,6 +124,16 @@ export interface ExecutorRequest {
   // For an order that goes on from what a closed one made: which, how that one ended, its files as they are taken over (at
   // intake: as they will be), what is not taken over and why, and what its last review found wrong.
   goesOn?: { orderId: string; closed: string; files: string[]; removed: string[]; notTaken: { path: string; why: string }[]; found: string[] };
+}
+
+// Checks of the agreement that the worker may have run on its work as it stands: a run tells it what the review will find,
+// and proves nothing, since the review runs every check again.
+export interface RunnableChecks {
+  // `ofOrder`: the review of the work order runs it.
+  checks: { name: string; expected: string; ofOrder: boolean }[];
+  // The version control metadata of the project is not in reach of these runs, as it is of a check's at the review: one that
+  // asks for it fails here only.
+  withoutGit: boolean;
 }
 
 // A criterion as an executor proposes it. For a check that runs a command the
@@ -298,6 +311,8 @@ export interface SpawnOptions {
   duplex?: true;
   // Written to its standard input, which is then closed.
   stdin?: string;
+  // Its standard input stays open after `stdin`: the child's `input` writes on, and closes it.
+  keepInput?: true;
   // Handler of its standard output's lines (without the newline). Standard output is then not kept: the exit
   // holds an empty `stdout`. A line over 4 MiB is dropped whole.
   onLine?: (line: string) => void;
@@ -353,6 +368,12 @@ export interface ExecutorTools {
   // ViewRefusal, whose message is meant for the executor, for anything else.
   read(path: string): Promise<string>;
   list(path: string): Promise<ViewListing>;
+  // Run one of the checks of `ExecutorRequest.runnable`, by its name, on the work copy as it is now: read-only, no network,
+  // behind a wall of its own. The answer holds the end of what it printed. Rejected, with words for the agent, where it may
+  // not or can no longer run.
+  runCheck?(name: string): Promise<RoleRun>;
+  // The adapter could not give its agent `runCheck`: the work goes on without it, and the service keeps why.
+  checksNotGiven?(why: string): void;
   // Have the program renew its login before a run, where a wall of the kind that lets it reach its host is in force.
   // The service answers with the outcome; null where no renewal applies (no such wall, or no login of Vigivela's own).
   renew?(request: RenewRequest): Promise<RenewResult | null>;
@@ -363,6 +384,7 @@ export interface ExecutorTools {
 export interface ExecutorChild {
   pid: number;
   channel?: DuplexChannel;
+  input?: ChildInput;
   exited: Promise<ChildExit>;
   // Stop the process and whatever it started, for an adapter that gives its
   // process a time limit. Resolves once they are gone.

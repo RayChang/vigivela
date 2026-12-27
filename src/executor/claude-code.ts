@@ -23,7 +23,9 @@ import { accountFingerprint, accountKeyPathOf, stateDirOf } from '../core/paths.
 import { runSeconds } from '../engine/judging.ts';
 import { findProgram, WallRefusal } from '../engine/wall.ts';
 import { parseExecutorResponse, rejectedAnswer } from './adapter.ts';
-import type { CallRecorder, RejectedAnswer, ExecutorAdapter, ExecutorChild, ExecutorRequest, ExecutorResponse, ExecutorTools, Looks, RenewalAnswer, RenewalReading, RenewRequest, RenewResult, SpawnOptions, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
+import type { ChildInput } from './process.ts';
+import type { CallRecorder, RejectedAnswer, ExecutorAdapter, ExecutorChild, ExecutorRequest, ExecutorResponse, ExecutorTools, Looks, RenewalAnswer, RenewalReading, RenewRequest, RenewResult, RunnableChecks, SpawnOptions, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
+import { answerTo, CONTROL_OPTIONS, openingLines, TOOL_LIMIT_VARIABLE, toolTaken } from './claude-control.ts';
 import { NO_OWN_LOGIN } from './claude-login.ts';
 import { claudeTable, lookChoices, weakerThanWork, type LookWish } from './looks.ts';
 import { masked, maskedError } from './masking.ts';
@@ -51,6 +53,7 @@ import {
   parserAnswer,
   PROPOSAL_RULES,
   returnedSection,
+  runnableSection,
   ROLE_SCHEMAS,
   roleBrief,
   roleSystem,
@@ -663,13 +666,18 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     program: string,
     signal: AbortSignal,
     limitMs: number = this.settings.callTimeoutSeconds * 1000,
-  ): Promise<{ exit: { code: number | null; signal: string | null; stdout: string; stderr: string } } | { stopped: Extract<ExecutorResponse, { kind: 'error' }>; late: boolean } | { refused: Extract<ExecutorResponse, { kind: 'unavailable' }> }> {
+  ): Promise<({ exit: { code: number | null; signal: string | null; stdout: string; stderr: string } } & Taken) | { stopped: Extract<ExecutorResponse, { kind: 'error' }>; late: boolean } | { refused: Extract<ExecutorResponse, { kind: 'unavailable' }> }> {
     // Standard output arrives line by line and is not kept as it came: of a stream only the last result and the last
     // refusing limit event are, and the steps of the agent are told to the call's recorder (what it said, the tools it
     // called, and of what a tool returned only its size): what the agent read belongs to no log, record or message.
     let resultLine: string | null = null;
     let eventLine: string | null = null;
-    const { record } = input;
+    const { record, checks } = input;
+    let taken: boolean | null = null;
+    // The program's standard input, once it runs, and what is to be written on it until then.
+    let open: ChildInput | null = null;
+    const waiting: string[] = [];
+    const write = (text: string): void => void (open === null ? waiting.push(text) : open.write(text));
     // Steps that came before the run was told (the program writes as soon as it starts).
     const early: CallStep[] = [];
     let told = false;
@@ -681,7 +689,8 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     const onLine = (text: string): void => {
       const wanted = text.includes('"result"') || text.includes('rate_limit_event');
       const did = record !== undefined && (text.includes('"assistant"') || text.includes('"user"'));
-      if (!wanted && !did) return;
+      const asks = checks !== undefined && (text.includes('"control_request"') || text.includes('"init"'));
+      if (!wanted && !did && !asks) return;
       let parsed: unknown;
       try {
         parsed = JSON.parse(text);
@@ -690,13 +699,31 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
       }
       if (!isRecord(parsed)) return;
       if (did) for (const step of stepsOfLine(parsed)) tell(step);
-      if (parsed.type === 'result') resultLine = text;
+      if (checks !== undefined) {
+        taken ??= toolTaken(parsed);
+        void answerTo(parsed, checks.runnable, checks.run).then((answer) => { if (answer !== null) write(answer); });
+      }
+      if (parsed.type === 'result') {
+        resultLine = text;
+        // The program waits for more on its open input, and there is no more.
+        open?.close();
+      }
       else if (isRefusingEvent(parsed)) eventLine = text;
     };
     let child: ExecutorChild;
     try {
       const needs = claudeCodeNeeds(this.env, program);
-      child = await spawn(argv, { stdin: input.text, onLine, ...needs, ...(this.settings.look ? { inherit: [...needs.inherit, NO_OTHER_MODEL], environment: { [NO_OTHER_MODEL]: '1' } } : {}) });
+      const set = { ...(this.settings.look ? { [NO_OTHER_MODEL]: '1' } : {}), ...(checks ? { [TOOL_LIMIT_VARIABLE]: String(Math.max(0, limitMs)) } : {}) };
+      child = await spawn(checks ? [...argv, ...CONTROL_OPTIONS] : argv, {
+        ...(checks ? { stdin: openingLines(input.text), keepInput: true as const } : { stdin: input.text }),
+        onLine,
+        ...needs,
+        ...(Object.keys(set).length > 0 ? { inherit: [...needs.inherit, ...Object.keys(set)], environment: set } : {}),
+      });
+      open = child.input ?? null;
+      for (const text of waiting.splice(0)) open?.write(text);
+      // Its result may have come before its input was known here.
+      if (resultLine !== null) open?.close();
     } catch (error) {
       if (error instanceof WallRefusal) return { refused: { kind: 'unavailable', reason: 'confinement', detail: error.message, usage: [] } };
       throw error;
@@ -737,7 +764,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     }
     // The kept lines, then what the program handed over whole (a spawn that does not split its output).
     const stdout = [eventLine, resultLine, exit.stdout].filter((part): part is string => part !== null && part !== '').join('\n');
-    return { exit: { ...exit, stdout } };
+    return { exit: { ...exit, stdout }, taken };
   }
 
   async run(request: ExecutorRequest, tools: ExecutorTools, signal: AbortSignal): Promise<ExecutorResponse> {
@@ -752,7 +779,18 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     // One deadline for the whole call, from the start of its first run.
     const deadline = Date.now() + this.settings.callTimeoutSeconds * 1000;
     const prompt = intake ? intakePrompt : workPrompt;
-    const started = await this.start((a, o) => tools.spawn(a, o), argv, { text: prompt(request), kept: prompt(keptRequest(request)), record: tools.record }, ready.program, signal);
+    const spawn: ExecutorTools['spawn'] = (a, o) => tools.spawn(a, o);
+    const inputOf = (asked: ExecutorRequest): Input => ({ text: prompt(asked), kept: prompt(keptRequest(asked)), record: tools.record });
+    const checks = !intake && request.runnable && tools.runCheck ? { runnable: request.runnable, run: tools.runCheck } : null;
+    let started = await this.start(spawn, argv, { ...inputOf(request), ...(checks ? { checks } : {}) }, ready.program, signal);
+    if (checks && 'exit' in started && started.taken !== true) {
+      tools.checksNotGiven?.(`Claude Code ${this.version} did not take the tool that runs the project's checks`);
+      // The program ended before it began (it does not know the options, say): the work is asked for as it was before there was the tool.
+      if (started.taken === null && started.exit.code !== 0 && !started.exit.stdout.includes('"result"')) {
+        const { runnable: _runnable, ...plain } = request;
+        started = await this.start(spawn, argv, inputOf(plain), ready.program, signal, Math.max(0, deadline - Date.now()));
+      }
+    }
     if ('refused' in started) return started.refused;
     if ('stopped' in started) return withEntry(started.stopped, unfinished(usageOf({}, request, ready.source), endOfStop(started)));
     const refusal = shapeRefusal(started.exit, request, ready.source, this.settings.budget);
@@ -1052,7 +1090,12 @@ interface Input {
   text: string;
   kept: string;
   record: CallRecorder | undefined;
+  // The checks the agent may have run during the run: its standard input then stays open for the answers.
+  checks?: { runnable: RunnableChecks; run: NonNullable<ExecutorTools['runCheck']> };
 }
+
+// Whether the program took the tool that runs a check: null where it never said, as when it refused its options and ended.
+type Taken = { taken: boolean | null };
 
 // What one line of the program's stream says the agent did: each text of an assistant line is a message of its own, each
 // tool_use a tool call with its input as the agent gave it, and each tool_result of a user line the size of what came back
@@ -1416,7 +1459,7 @@ ${INTAKE_ASKS}`,
 
 export function workPrompt(request: ExecutorRequest): string {
   const parts = [
-    `You are carrying out one work order for Vigivela, a service that has work done and then checks it itself. The current directory is a copy of the project made for this call. Work in it with the tools you have. You have no shell: the service runs the checks after your call.
+    `You are carrying out one work order for Vigivela, a service that has work done and then checks it itself. The current directory is a copy of the project made for this call. Work in it with the tools you have. You have no shell: the service runs the checks${request.runnable ? ', when you ask for one and again after your call' : ' after your call'}.
 
 How your work is taken:
 
@@ -1427,7 +1470,7 @@ How your work is taken:
 - If a stop condition below is met, stop and answer with "stop", repeating the condition word for word.
 - Otherwise finish the work and answer with "done" and a short summary of what you changed.`,
   ];
-  parts.push(...orderSection(request), ...shared(request), ...goesOnSection(request), ...returnedSection(request), ...limitsSection(request));
+  parts.push(...orderSection(request), ...runnableSection(request), ...shared(request), ...goesOnSection(request), ...returnedSection(request), ...limitsSection(request));
   parts.push(section('If you propose a change', PROPOSAL_RULES), checksSection(request), ...contextSection(request));
   parts.push('Give your answer as the structured output: outcome "done" with "summary", "question" with "question", "stop" with "stop", or "change" with "change".');
   return parts.join('\n\n');

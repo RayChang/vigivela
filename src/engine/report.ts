@@ -195,12 +195,14 @@ function autonomyFrom(db: Database, row: OrderRow, workOrder: WorkOrder | null, 
   const attempts = listOrderAttempts(db, row.orderId, 'execute');
   const { decisions, referred } = autonomyDecisions(events, listSystemDecisions(db, row.orderId));
   const resolverAnswers = listResolverAnswers(db, row.orderId);
+  const checksNotGiven = attempts.flatMap((a) => (a.checksNotGiven === null ? [] : [{ revision: a.revision, attempt: a.number, why: a.checksNotGiven }]));
   return {
     blocks: listBlocks(db, row.orderId).map(blockRecord),
     decisions,
     referred,
     leftOut: attempts.filter((a) => (a.import?.leftOut.length ?? 0) > 0).map((a) => ({ revision: a.revision, attempt: a.number, changes: a.import?.leftOut ?? [] })),
     refused: attempts.filter((a) => (a.refusals?.writes.length ?? 0) > 0).map((a) => ({ revision: a.revision, attempt: a.number, writes: a.refusals?.writes ?? [] })),
+    ...(checksNotGiven.length > 0 ? { checksNotGiven } : {}),
     assumptions: resolverAnswers.filter((a) => a.mode === 'auto' && a.assumed).map((a) => `Asked: ${a.question} Assumed: ${a.answer}`),
     resolverAnswers,
     verification: (workOrder?.criteria ?? []).map((criterion) => {

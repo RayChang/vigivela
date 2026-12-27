@@ -402,6 +402,7 @@ function autonomyLines(a: AutonomyReport): string[] {
     lines.push(`    ${r.mode} ${r.gate}: the rules said ${r.verdict === 'allow' ? 'the service may decide' : r.verdict === 'deny' ? 'the work goes back' : 'a person decides'} (${r.reason}); ${person}`);
   }
   for (const r of a.refused) lines.push(`    refused in attempt ${r.attempt}: ${r.writes.map((w) => w.path).join(', ')}`);
+  for (const c of a.checksNotGiven ?? []) lines.push(`    attempt ${c.attempt} could not try its own work: ${c.why}`);
   for (const line of a.assumptions) lines.push(`    assumed: ${line}`);
   for (const x of a.resolverAnswers) {
     if (x.mode === 'auto') lines.push(`    resolver answered ${x.questionId}${x.assumed ? ' (a default: the project does not settle it)' : ''}: ${answerLine(x.answer)}`);

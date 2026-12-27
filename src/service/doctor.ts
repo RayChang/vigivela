@@ -18,6 +18,7 @@ import { checkClaudeLogin } from '../executor/claude-login.ts';
 import { MODEL_API } from '../executor/model-api.ts';
 import { CHECKS_FILE } from '../project/checks-file.ts';
 import { POLICY_FILE } from '../project/policy-file.ts';
+import { lastChecksNotGiven } from '../store/engine.ts';
 import { activeHold } from '../store/login-holds.ts';
 import { latestExecutorChoice } from '../store/executors.ts';
 import { lastChangeOf, latestMachineSettings } from '../store/machine.ts';
@@ -234,6 +235,10 @@ export async function handleDoctorShow(ctx: ServiceContext, params: ListParams):
   const concerned = ctx.executors.fixed === null && (project === null || choice?.executor === CLAUDE_CODE);
   const subscription = concerned && host.status === 'ready' && (host.billingSource ?? '').startsWith('subscription:');
   if (subscription) findings.push(found('executor', 'claude-code-credits', 'attention', `Claude Code is paid for by a subscription. ${USAGE_CREDITS_NOTE}`, USAGE_CREDITS_REMEDY));
+  const notGiven = concerned && host.version ? lastChecksNotGiven(ctx.db, CLAUDE_CODE, host.version) : null;
+  if (notGiven !== null) {
+    findings.push(found('executor', 'claude-code-checks', 'attention', `The agent could not try its own work in its last order: ${notGiven}. The service still runs every check itself, but a fault comes to light a round later.`, 'Nothing has to be done for orders to run. A newer version of Vigivela may know this version of Claude Code.'));
+  }
   // Without a login the program cannot say who pays, so the login is looked at then too.
   if (subscription || (concerned && host.status === 'login_required')) {
     const mine = loginFindings(ctx, host.status === 'login_required');

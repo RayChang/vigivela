@@ -56,6 +56,8 @@ export interface CheckRunRow {
   // The judge call that caused the run and the command it ran; null for a check's own run.
   roleCallId: string | null;
   argv: string[] | null;
+  // The worker of the attempt asked for the run while it worked; null for a review's own runs.
+  askedBy: 'worker' | null;
 }
 
 interface RawCheckRun {
@@ -72,6 +74,7 @@ interface RawCheckRun {
   result: string | null;
   role_call_id: string | null;
   argv: string | null;
+  asked_by: string | null;
 }
 
 function toCheckRun(r: RawCheckRun): CheckRunRow {
@@ -89,6 +92,7 @@ function toCheckRun(r: RawCheckRun): CheckRunRow {
     result: r.result ? (JSON.parse(r.result) as CommandRun) : null,
     roleCallId: r.role_call_id,
     argv: r.argv ? (JSON.parse(r.argv) as string[]) : null,
+    askedBy: r.asked_by as 'worker' | null,
   };
 }
 
@@ -97,11 +101,11 @@ function toCheckRun(r: RawCheckRun): CheckRunRow {
 // Vigivela that ran it is recorded with every run.
 export function insertCheckRun(
   db: Database,
-  run: Pick<CheckRunRow, 'runId' | 'orderId' | 'revision' | 'attemptId' | 'criterionId' | 'checkName' | 'process' | 'startedAt'> & Partial<Pick<CheckRunRow, 'roleCallId' | 'argv'>>,
+  run: Pick<CheckRunRow, 'runId' | 'orderId' | 'revision' | 'attemptId' | 'criterionId' | 'checkName' | 'process' | 'startedAt'> & Partial<Pick<CheckRunRow, 'roleCallId' | 'argv' | 'askedBy'>>,
   walls: string | null = null,
 ): void {
   db.query(
-    'INSERT INTO check_runs (run_id, order_id, revision, attempt_id, criterion_id, check_name, process, started_at, role_call_id, argv, walls, vigivela_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO check_runs (run_id, order_id, revision, attempt_id, criterion_id, check_name, process, started_at, role_call_id, argv, asked_by, walls, vigivela_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   ).run(
     run.runId,
     run.orderId,
@@ -113,6 +117,7 @@ export function insertCheckRun(
     run.startedAt,
     run.roleCallId ?? null,
     run.argv ? JSON.stringify(run.argv) : null,
+    run.askedBy ?? null,
     walls,
     VERSION,
   );

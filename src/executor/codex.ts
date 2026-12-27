@@ -24,7 +24,7 @@ const roleWords: RoleToolWords = {
 };
 const CAPABILITIES = ['workspace.write'] as const;
 const INTAKE = 'You turn the request into a checkable Vigivela work order. Read what you need. Do not edit files. ' + INTAKE_ASKS + ' ' + LOOK;
-const WORK = 'You perform one approved Vigivela work order. ' + LOOK + ' Use replace_file with the digest returned by read_file, or null to create a new file. Only changes inside approved deliverables can be imported. No worker shell is available. If work requires a changed agreement, answer change. If a stop condition is met, repeat it with outcome stop. If only the person can answer, return question. Otherwise return done and summarize the changes.';
+const WORK = 'You perform one approved Vigivela work order. ' + LOOK + ' Use replace_file with the digest returned by read_file, or null to create a new file. Only changes inside approved deliverables can be imported. No worker shell is available; run_check, where you have it, has the service run a check of the project by its name. If work requires a changed agreement, answer change. If a stop condition is met, repeat it with outcome stop. If only the person can answer, return question. Otherwise return done and summarize the changes.';
 
 export interface CodexSettings {
   billingSource: string;

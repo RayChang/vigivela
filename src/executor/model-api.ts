@@ -23,7 +23,7 @@ import { claudeTable, lookChoices, weakerThanWork, type LookWish } from './looks
 import { maskedError } from './masking.ts';
 import { neverConnected, OWN_CONNECTION, pause, type Wait } from './repeats.ts';
 import { readModels } from './usage-facts.ts';
-import type { CallRecorder, ExecutorAdapter, ExecutorRequest, ExecutorResponse, ExecutorTools, Looks, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
+import type { CallRecorder, ExecutorAdapter, ExecutorRequest, ExecutorResponse, ExecutorTools, Looks, RunnableChecks, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
 import {
   AnswerError,
   ASKING_FOR_MORE,
@@ -43,6 +43,10 @@ import {
   PROPOSAL_RULES,
   ROLE_SCHEMAS,
   returnedSection,
+  RUN_CHECK,
+  RUN_CHECK_DESCRIPTION,
+  runCheckSchema,
+  runnableSection,
   roleBrief,
   roleSystem,
   runResultText,
@@ -262,8 +266,9 @@ export class ModelApiExecutor implements ExecutorAdapter {
     return this.call(request.projectRoot, signal, (c) => {
       const intake = request.purpose === 'intake';
       const written: string[] = [];
-      const offered: readonly string[] = intake ? MODEL_API_TOOLS.intake : MODEL_API_TOOLS.execute;
-      const params = requestFor(this.model, intake ? 'intake' : 'execute', c.own);
+      const checks = !intake && tools.runCheck ? request.runnable : undefined;
+      const offered: readonly string[] = intake ? MODEL_API_TOOLS.intake : [...MODEL_API_TOOLS.execute, ...(checks ? [RUN_CHECK] : [])];
+      const params = requestFor(this.model, intake ? 'intake' : 'execute', c.own, checks);
       const brief = intake ? intakeBrief : workBrief;
       const plan: Plan<ExecutorResponse> = {
         counted: request,
@@ -571,6 +576,16 @@ export class ModelApiExecutor implements ExecutorAdapter {
           if (!written.includes(ref.path)) written.push(ref.path);
           return told(`Written: ${ref.path} (${ref.digest}).`);
         }
+        case RUN_CHECK: {
+          const name = field('name');
+          if (name === null || !tools.runCheck) return unreadable(sent);
+          try {
+            return told(runResultText(await tools.runCheck(name)));
+          } catch (error) {
+            // Why it was not run, in words for the agent; a stop is seen by the caller.
+            return refused((error as Error).message);
+          }
+        }
         default: {
           const first = field('first');
           const second = field('second');
@@ -669,7 +684,7 @@ const WORK_SYSTEM = `You are carrying out one work order for Vigivela, a service
 - write_file puts a file into the project at once. The service allows it only under the deliverables of the work order. A write anywhere else is refused and recorded, and you are told why; after several refusals the service ends the call. So do not look for another place to write: if the work cannot be done inside the deliverables, answer with "change".
 - compare_files has the service run its comparison tool on two text files of the project and write the tool's output to the path you name, which must lie under the deliverables as well. When the work asks for a difference between files, use it instead of writing the difference yourself: the file then holds the tool's own output.
 
-You cannot run commands. Every request you make is paid for by the person, so read what the work needs and no more.
+You cannot run commands of your own. Every request you make is paid for by the person, so read what the work needs and no more.
 
 How your work is taken:
 
@@ -717,7 +732,7 @@ function toolsFor(offered: readonly string[], eager: boolean): Anthropic.Beta.Be
 
 // What every request of a call has in common. `own` says that the provider's
 // own address is called, which knows the provider's newest parameters.
-export function requestFor(model: string, purpose: 'intake' | 'execute', own: boolean): Omit<Anthropic.Beta.MessageCreateParamsNonStreaming, 'messages'> {
+export function requestFor(model: string, purpose: 'intake' | 'execute', own: boolean, checks?: RunnableChecks): Omit<Anthropic.Beta.MessageCreateParamsNonStreaming, 'messages'> {
   return {
     model,
     max_tokens: MAX_OUTPUT_TOKENS,
@@ -726,7 +741,7 @@ export function requestFor(model: string, purpose: 'intake' | 'execute', own: bo
     // The conversation so far is the same at every request of a call: it is read from the cache.
     cache_control: { type: 'ephemeral' },
     system: purpose === 'intake' ? INTAKE_SYSTEM : WORK_SYSTEM,
-    tools: toolsFor(MODEL_API_TOOLS[purpose], own),
+    tools: [...toolsFor(MODEL_API_TOOLS[purpose], own), ...(checks ? [{ name: RUN_CHECK, description: RUN_CHECK_DESCRIPTION, ...(own ? { eager_input_streaming: true } : {}), input_schema: runCheckSchema(checks) }] : [])],
     ...(own ? { betas: [FALLBACK_BETA], fallbacks: 'default' as const } : {}),
   };
 }
@@ -768,7 +783,7 @@ export function intakeBrief(request: ExecutorRequest): string {
 }
 
 export function workBrief(request: ExecutorRequest): string {
-  const parts = [...orderSection(request), ...shared(request), ...goesOnSection(request), ...returnedSection(request), ...limitsSection(request)];
+  const parts = [...orderSection(request), ...runnableSection(request), ...shared(request), ...goesOnSection(request), ...returnedSection(request), ...limitsSection(request)];
   parts.push(section('If you propose a change', PROPOSAL_RULES), checksSection(request), ...contextSection(request));
   parts.push('Give your answer in the agreed shape: outcome "done" with "summary", "question" with "question", "stop" with "stop", or "change" with "change".');
   return parts.join('\n\n');

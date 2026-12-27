@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { existsSync, linkSync, lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { shellQuote } from '../../src/engine/sandbox-runtime.ts';
-import { acceptPolicy, decideOk, inState, pendingKind, proposal, script, setup, submit, until } from '../helpers/orders.ts';
+import { acceptChecks, acceptPolicy, checksFile, decideOk, inState, pendingKind, proposal, script, setup, submit, until } from '../helpers/orders.ts';
 import { cleanup, queryDb, startService, waitFor } from '../helpers/harness.ts';
 import { wallEnv } from '../helpers/wall.ts';
 
@@ -37,6 +37,9 @@ const worker = agent(
   callback('edit', 'replace_file', { ...edit, content: 'wrong' }, false),
   callback('escape', 'replace_file', { path: '../outside.txt', content: 'wrong', expectedDigest: null }, false),
   callback('list', 'list_directory', { path: '.' }, true, 'result.txt'),
+  callback('try', 'run_check', { name: 'content' }, true, 'the file says written'), // the service runs it on the copy as it stands
+  callback('try-command', 'run_check', { criterionId: 'H', argv: ['/bin/cat', 'result.txt'] }, false),
+  callback('try-unknown', 'run_check', { name: 'gone' }, false),
   'test ! -e result.txt',
 );
 
@@ -56,7 +59,8 @@ test('the brokered worker edits only through the service and the evaluator runs 
       callback('check', 'run_check', { criterionId: 'H', argv: ['/bin/cat', 'result.txt'] }, true, 'written'),
     ) }],
   }]), writes: 'work_copy', agentTools: true },
-  { 'source.txt': 'source', '.vigivela/secrets/key.txt': 'synthetic private data' }, 'project', wallEnv('srt'));
+  { 'source.txt': 'source', '.vigivela/secrets/key.txt': 'synthetic private data', '.vigivela/checks.json': checksFile([{ name: 'content', expected: 'It says written', run: ['sh', '-c', 'echo "the file says $(cat result.txt)"; grep -q written result.txt'] }]) }, 'project', wallEnv('srt'));
+  await acceptChecks(d);
 
   linkSync(join(d.project, '.vigivela/secrets/key.txt'), join(d.project, 'alias-key.txt'));
   await acceptPolicy(d, {
@@ -80,6 +84,7 @@ test('the brokered worker edits only through the service and the evaluator runs 
   assert.ok(attempts[0]?.process && attempts[0].process_ended_at);
   const checks = queryDb<{ outcome: string }>(d.sb, "SELECT outcome FROM check_runs WHERE order_id = ? AND role_call_id IS NOT NULL", orderId);
   assert.deepEqual(checks, [{ outcome: 'completed' }]);
+  assert.deepEqual(queryDb(d.sb, "SELECT check_name, outcome FROM check_runs WHERE order_id = ? AND asked_by = 'worker'", orderId), [{ check_name: 'content', outcome: 'completed' }]);
 });
 
 test('cancelling a duplex agent stops its recorded process and does not import its partial edit', async () => {

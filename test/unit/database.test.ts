@@ -482,7 +482,7 @@ test('a version 11 database with check runs opens with every row as it was, and 
     assert.equal(row.walls, null);
     assert.equal(row.vigivela_version, null);
   });
-  assert.deepEqual(Object.keys(after[0] ?? {}).filter((c) => !(c in (expected[0] ?? {}))), ['role_call_id', 'argv', 'walls', 'vigivela_version']);
+  assert.deepEqual(Object.keys(after[0] ?? {}).filter((c) => !(c in (expected[0] ?? {}))), ['role_call_id', 'argv', 'walls', 'vigivela_version', 'asked_by']);
   assert.deepEqual(db.query('PRAGMA foreign_key_check').all(), []);
 
   // The reason for the migration: a run the evaluator made in a judge call.

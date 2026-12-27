@@ -65,6 +65,8 @@ export interface FakeScript {
   renewalLockHoldMs?: number;
   // What a renewal tries and records while it holds the lock.
   renewalProbe?: RenewalProbe;
+  // How the program takes the tool the service offers it: it ends as one that does not know the options, or offers no tool.
+  control?: 'refused' | 'no_tools';
   // The program's own sign-in (`auth login`): `fail` ends it with an error; `tryKeychain` has it try a write under the
   // home's Library/Keychains and note what it was told (a Mac drill).
   // `wait`: waits until it is broken off, writing nothing; `nothing`: ends with 0 writing nothing; `half`: writes half a login and

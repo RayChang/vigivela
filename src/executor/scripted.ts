@@ -45,6 +45,9 @@
 //                                    to the summary
 //     "spawnThen"?: [argv...],      -- with "spawn": once the first has ended, run this one too
 //     "ignorePublishErrors"?: true, -- report success even when a write is refused
+//     "checks"?: [name, ...],       -- after the files and the edits: have each run through the service, one after another;
+//                                    what came of it (or the refusal) is added to the summary
+//     "checksDetached"?: [name, ...], -- the same without waiting for them: they are the call's to end
 //     "tamper"?: [{ "path", "content" }], -- afterwards, write these files directly into the
 //                                            workspace, bypassing publish (as an agent with
 //                                            workspace access could)
@@ -651,6 +654,15 @@ export class ScriptedExecutor implements ExecutorAdapter {
           if (request.workDir === null) return { kind: 'error', message: 'Scripted executor: "edits" needs "writes": "work_copy".', retryable: false, usage };
           for (const edit of step.edits) if (isRecord(edit)) applyEdit(request.workDir, edit);
         }
+        for (const name of Array.isArray(step.checks) ? step.checks.map(String) : []) {
+          try {
+            const run = await (tools.runCheck?.(name) ?? Promise.reject(new Error('no check can be run')));
+            also += ` | check ${name}: exit ${run.exitCode ?? run.signal}: ${run.outputTail}`;
+          } catch (error) {
+            also += ` | check ${name}: ${(error as Error).message}`;
+          }
+        }
+        if (Array.isArray(step.checksDetached)) for (const name of step.checksDetached) tools.runCheck?.(String(name)).catch(() => {});
         if (Array.isArray(step.tamper)) {
           for (const file of step.tamper) {
             if (isRecord(file)) writeFileSync(resolveForWrite(request.workspace, String(file.path)), String(file.content));

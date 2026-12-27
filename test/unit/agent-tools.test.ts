@@ -1,6 +1,7 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { AgentBroker, brokeredTools, type AgentChild } from '../../src/executor/agent-tools.ts';
+import type { RoleRun } from '../../src/executor/roles.ts';
 
 const fixtureChild = (): AgentChild => ({
   pid: 1,
@@ -32,6 +33,35 @@ test('a role receives only its permitted functions and repeated callbacks do not
   assert.equal(writes, 1);
   await broker.close();
   assert.equal((await broker.call(edit)).ok, false);
+});
+
+test('a worker with checks is given run_check, which takes the name of a check and nothing else, and is told in words why one was not run', async () => {
+  const asked: string[] = [];
+  const steps: { kind: string; failed?: boolean }[] = [];
+  const run: RoleRun = { runId: 'run_1', exitCode: 1, signal: null, timedOut: false, outputTail: 'one test failed' };
+  const broker = new AgentBroker({
+    read: async () => 'text',
+    check: {
+      runnable: { checks: [{ name: 'unit', expected: 'The tests pass', ofOrder: true }, { name: 'lint', expected: 'It is tidy', ofOrder: false }], withoutGit: false },
+      run: async (name) => {
+        asked.push(name);
+        if (name !== 'unit') throw new Error(`There is no check "${name}" to run here.`);
+        return run;
+      },
+    },
+  }, () => {}, async () => fixtureChild(), { step: (step) => void steps.push(step) });
+  const offered = broker.functions.find((tool) => tool.name === 'run_check')?.inputSchema as { properties: { name: { enum: string[] } }; required: string[]; additionalProperties: boolean };
+  assert.deepEqual([offered.properties.name.enum, offered.required, offered.additionalProperties], [['unit', 'lint'], ['name'], false]);
+  await broker.start(['/bin/true']);
+  const call = (id: string, args: unknown): Promise<unknown> => broker.call({ id, name: 'run_check', arguments: args });
+  assert.deepEqual(await call('one', { name: 'unit' }), { ok: true, value: run });
+  assert.deepEqual(await call('one', { name: 'unit' }), { ok: true, value: run }, 'told again, not run again');
+  assert.deepEqual(await call('two', { name: 'gone' }), { ok: false, error: 'There is no check "gone" to run here.' });
+  // The evaluator's form of the tool, which takes a command, is not the worker's.
+  assert.equal((await call('three', { criterionId: 'A', argv: ['/bin/true'] }) as { ok: boolean }).ok, false);
+  assert.equal((await call('four', { name: ['unit'] }) as { ok: boolean }).ok, false);
+  assert.deepEqual(asked, ['unit', 'gone']);
+  await broker.close();
 });
 
 test('queued actions recheck the claim before operating and native tools cannot bypass the broker', async () => {

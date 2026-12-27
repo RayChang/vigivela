@@ -3,7 +3,8 @@
 // empty directory and this interface, never the ordinary control socket.
 import { digestOf } from '../core/workspace.ts';
 import { VIEW_MAX_FILE_BYTES, ViewRefusal, type ViewListing } from '../engine/projectview.ts';
-import type { CallRecorder, ExecutorChild, SpawnOptions } from './adapter.ts';
+import type { CallRecorder, ExecutorChild, RunnableChecks, SpawnOptions } from './adapter.ts';
+import { RUN_CHECK, RUN_CHECK_DESCRIPTION, runCheckSchema } from './brief.ts';
 import { MAX_LINE_BYTES, type DuplexChannel } from './process.ts';
 import type { RoleRun } from './roles.ts';
 
@@ -30,6 +31,8 @@ export interface AgentActions {
   list?: (path: string) => Promise<ViewListing>;
   replace?: (path: string, content: string, expected: string | null, actionId: string) => string;
   run?: (criterion: string, argv: readonly string[]) => Promise<RoleRun>;
+  // The worker's: one of the project's checks, by its name. Never beside `run`, which has the same name for the evaluator.
+  check?: { runnable: RunnableChecks; run: (name: string) => Promise<RoleRun> };
 }
 
 const pathSchema = { type: 'string' };
@@ -56,7 +59,7 @@ function filePath(value: unknown, root = false): string {
 function makeActions(actions: AgentActions): Map<string, { definition: AgentFunction; run(input: unknown, id: string): Promise<unknown> }> {
   const tools = new Map<string, { definition: AgentFunction; run(input: unknown, id: string): Promise<unknown> }>();
   const add = (fn: AgentFunction, run: (input: unknown, id: string) => Promise<unknown>): void => { tools.set(fn.name, { definition: fn, run }); };
-  const { read, list, replace, run } = actions;
+  const { read, list, replace, run, check } = actions;
   if (read) add(definition('read_file', 'Read a text file in the permitted view and get its text digest.', { path: pathSchema }), async input => {
     const path = filePath(argumentsOf(input, ['path']).path);
     const content = await read(path);
@@ -74,6 +77,13 @@ function makeActions(actions: AgentActions): Map<string, { definition: AgentFunc
     if (typeof args.criterionId !== 'string' || !Array.isArray(args.argv) || args.argv.length === 0 || args.argv.length > 128 ||
         !args.argv.every(arg => typeof arg === 'string' && !arg.includes('\0') && Buffer.byteLength(arg) <= 4096) || args.argv[0] === '') throw new ToolRefusal('Invalid check command.');
     return run(args.criterionId, args.argv);
+  });
+  if (check) add({ name: RUN_CHECK, description: RUN_CHECK_DESCRIPTION, inputSchema: runCheckSchema(check.runnable) }, async input => {
+    const { name } = argumentsOf(input, ['name']);
+    if (typeof name !== 'string') throw new ToolRefusal('Give the name of a check.');
+    // Why a check was not run is said in words for the agent.
+    try { return await check.run(name); }
+    catch (error) { throw new ToolRefusal((error as Error).message); }
   });
   return tools;
 }
@@ -195,5 +205,6 @@ export function brokeredTools<T extends { spawn: (argv: readonly string[], optio
     ...('list' in tools ? { list: denied } : {}),
     ...('publish' in tools ? { publish: denied } : {}),
     ...('run' in tools ? { run: denied } : {}),
+    ...('runCheck' in tools ? { runCheck: denied } : {}),
   };
 }

@@ -405,6 +405,9 @@ export interface AttemptRow {
   import: ImportRecord | null;
   // The writes the service refused during the call; null when there were none.
   refusals: AttemptRefusals | null;
+  // Why the agent could not be given the tool that runs the project's checks while it works; null where it was, and where
+  // there was no check to run.
+  checksNotGiven: string | null;
 }
 
 // The writes refused during one call of an executor that writes through the
@@ -443,6 +446,7 @@ interface RawAttempt {
   process_ended_at: string | null;
   import: string | null;
   refusals: string | null;
+  checks_not_given: string | null;
 }
 
 function toAttempt(r: RawAttempt): AttemptRow {
@@ -465,6 +469,7 @@ function toAttempt(r: RawAttempt): AttemptRow {
     processEndedAt: r.process_ended_at,
     import: r.import ? (JSON.parse(r.import) as ImportRecord) : null,
     refusals: r.refusals ? (JSON.parse(r.refusals) as AttemptRefusals) : null,
+    checksNotGiven: r.checks_not_given,
   };
 }
 
@@ -481,7 +486,7 @@ export interface AttemptCircumstances {
 
 export function insertAttempt(
   db: Database,
-  a: Omit<AttemptRow, 'endedAt' | 'outcome' | 'response' | 'appliedAt' | 'process' | 'processEndedAt' | 'import' | 'refusals'>,
+  a: Omit<AttemptRow, 'endedAt' | 'outcome' | 'response' | 'appliedAt' | 'process' | 'processEndedAt' | 'import' | 'refusals' | 'checksNotGiven'>,
   circumstances: AttemptCircumstances | null = null,
 ): void {
   db.query(
@@ -606,6 +611,23 @@ export function recordAttemptImport(db: Database, attemptId: string, record: Imp
 
 export function recordAttemptRefusals(db: Database, attemptId: string, refusals: AttemptRefusals): void {
   db.query('UPDATE attempts SET refusals = ? WHERE attempt_id = ?').run(JSON.stringify(refusals), attemptId);
+}
+
+export function recordChecksNotGiven(db: Database, attemptId: string, why: string): void {
+  db.query('UPDATE attempts SET checks_not_given = ? WHERE attempt_id = ?').run(why, attemptId);
+}
+
+// What the newest attempt of an executor in this version that says anything of it says: why its agent could not be given
+// the tool that runs the project's checks; null where it was given it, or where no attempt says.
+export function lastChecksNotGiven(db: Database, executor: string, version: string): string | null {
+  const row = db
+    .query<{ checks_not_given: string | null }, [string, string]>(
+      `SELECT checks_not_given FROM attempts a WHERE executor = ? AND executor_version = ?
+         AND (checks_not_given IS NOT NULL OR EXISTS (SELECT 1 FROM check_runs r WHERE r.attempt_id = a.attempt_id AND r.asked_by = 'worker'))
+       ORDER BY started_at DESC, rowid DESC LIMIT 1`,
+    )
+    .get(executor, version);
+  return row?.checks_not_given ?? null;
 }
 
 export function markAttemptApplied(db: Database, attemptId: string, now: string): void {

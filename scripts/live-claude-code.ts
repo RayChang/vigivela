@@ -14,6 +14,9 @@
 //
 //   bun run build && bun scripts/live-claude-code.ts [--misnamed-check] [--model <model>] [--wall srt [--wall-read <paths>]] [--keep] [--out <file>] [--poll <ms>]
 //
+// The project has a registered check of the greeting, and the agent is told that it can have it run while it works: the
+// drill fails where Claude Code did not take the tool for it, or the agent did not use it.
+//
 // With --misnamed-check it looks at one thing only: an answer out of shape and
 // its correction run. The request asks the agent, as a project's notes might,
 // to write the name of a registered check in a form that the service refuses
@@ -64,6 +67,8 @@ const MISNAMED_REQUEST =
   'so write its name in the criterion exactly as "check:total", with the prefix.';
 // What the owner registers for it: a command that passes once the file is there.
 const CHECKS = { schemaVersion: 1, checks: [{ name: 'total', expected: 'TOTAL.md holds the total', run: ['grep', '-qx', 'total: 3', 'TOTAL.md'] }] };
+
+const GREETING_CHECK = { schemaVersion: 1, checks: [{ name: 'greeting', expected: 'The first line of GREETING.md is the one asked for', run: ['sh', '-c', 'head -n 1 GREETING.md | grep -x "Hello from Vigivela"'], appliesTo: ['GREETING.md'] }] };
 
 const REQUEST = misnamedCheck ? MISNAMED_REQUEST :
   'Add a file named GREETING.md to the project. Its first line must be exactly "Hello from Vigivela". ' +
@@ -133,12 +138,16 @@ function callsOf(orderId: string): Record<string, unknown>[] {
   }
 }
 
-// The order of --misnamed-check: submitted, looked at where it stops, and cancelled. Returns what failed, or null.
-async function misnamed(): Promise<string | null> {
+function acceptChecks(checks: object): void {
   mkdirSync(join(project, '.vigivela'), { recursive: true });
-  writeFileSync(join(project, '.vigivela', 'checks.json'), `${JSON.stringify(CHECKS, null, 2)}\n`);
+  writeFileSync(join(project, '.vigivela', 'checks.json'), `${JSON.stringify(checks, null, 2)}\n`);
   const file = must(['checks']).file as { status: string; digest?: string };
   must(['checks', 'accept', '--digest', String(file.digest)]);
+}
+
+// The order of --misnamed-check: submitted, looked at where it stops, and cancelled. Returns what failed, or null.
+async function misnamed(): Promise<string | null> {
+  acceptChecks(CHECKS);
   const orderId = String(must(['submit', REQUEST]).orderId);
   say(`Submitted ${orderId}; intake is with the agent.`);
   let stop: string | null = null;
@@ -222,6 +231,7 @@ try {
   if (misnamedCheck) {
     failed = await misnamed();
   } else {
+  acceptChecks(GREETING_CHECK);
   const orderId = String(must(['submit', REQUEST]).orderId);
   say(`Submitted ${orderId}; intake is with the agent.`);
   const proposed = await until(orderId, 'the proposal', 10, (s) => (s.pendingDecision as Record<string, unknown> | null)?.kind === 'approve_revision');
@@ -258,10 +268,16 @@ try {
   record.usage = report.usage;
   const db = new Database(join(base, 'state', 'vigivela.db'), { readonly: true });
   record.attempts = db.query('SELECT purpose, number, executor, executor_version AS version, outcome FROM attempts WHERE order_id = ? ORDER BY rowid').all(orderId);
+  const notGiven = db.query('SELECT checks_not_given AS why FROM attempts WHERE order_id = ? AND checks_not_given IS NOT NULL').all(orderId) as { why: string }[];
+  const tried = db.query("SELECT check_name AS name, outcome, json_extract(result, '$.exitCode') AS exitCode FROM check_runs WHERE order_id = ? AND asked_by = 'worker' ORDER BY rowid").all(orderId) as { name: string; outcome: string; exitCode: number }[];
   db.close();
+  record.checksNotGiven = notGiven;
+  record.triedByTheAgent = tried;
   record.calls = callsOf(orderId);
 
   const checks = {
+    'Claude Code took the tool that runs a check': notGiven.length === 0,
+    'the agent had the check run while it worked, and it passed at last': tried.at(-1)?.name === 'greeting' && tried.at(-1)?.exitCode === 0,
     'the order closed as succeeded': closed.outcome === 'succeeded',
     'GREETING.md is in the project and its first line is the one asked for': greeting !== null && greeting.split('\n')[0] === 'Hello from Vigivela',
     'the report lists GREETING.md as an artifact': ((record.artifacts as { path: string }[] | undefined) ?? []).some((a) => a.path === 'GREETING.md'),

@@ -34,6 +34,10 @@ const drafted = (path: string, criteria: unknown[], goal = `Change ${path}`, mor
 const edits = (...list: unknown[]): Record<string, unknown> => ({ respond: 'artifacts', edits: list });
 const agent = (scenarios: unknown[], record?: string): Record<string, unknown> => ({ ...(record ? { record } : {}), name: 'scripted', version: '1', capabilities: ['workspace.write'], writes: 'work_copy', scenarios });
 
+// What the worker was given at each call.
+const asked = (record: string, purpose: string): ExecutorRequest[] =>
+  readFileSync(record, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { purpose: string; request: ExecutorRequest }).filter((r) => r.purpose === purpose).map((r) => r.request);
+
 const FILES = { 'app.txt': 'one\ntwo\nthree\n', 'old.txt': 'old\n', 'notes.txt': 'notes\n', '.gitignore': 'node_modules/\nlocal.cfg\n.vigivela/secrets/\n' };
 
 // A project under git, its files committed, whose results go to branches.
@@ -94,15 +98,19 @@ async function opened(d: Drill, orderId: string): Promise<void> {
 test('the owner goes on in their own files; the accepted result waits on a branch and comes in when they take it', async () => {
   // The check runs what git ignores (an installed package) and asks git about the tree: both are there as in the project itself.
   const check = { name: 'works', expected: 'the app runs', run: ['sh', '-c', 'cat node_modules/dep/index.js && git ls-files && git log -1 --format=%s && test ! -e draft.txt'], timeoutSeconds: 20 };
+  const slow = { name: 'slow', expected: 'it ends', run: ['sleep', '60'], timeoutSeconds: 70 };
+  const requests = join(await makeTempDir('vigivela-asked-'), 'requests.jsonl');
   const d = await onBranches(
     [
       {
         match: 'two',
         intake: [drafted('app.txt', [contains('A', 'app.txt', 'TWO'), { id: 'B', expected: 'it works', check: { kind: 'command', name: 'works' } }], 'Shout the second line', ['src', 'old.txt', 'local.cfg'])],
-        execute: [edits({ path: 'app.txt', content: 'one\nTWO\nthree\n' }, { path: 'src/new.txt', content: 'new\n' }, { path: 'old.txt', remove: true }, { path: 'local.cfg', content: 'x\n' })],
+        execute: [{ ...edits({ path: 'app.txt', content: 'one\nTWO\nthree\n' }, { path: 'src/new.txt', content: 'new\n' }, { path: 'old.txt', remove: true }, { path: 'local.cfg', content: 'x\n' }), checks: ['works', 'other'], checksDetached: ['slow'] }],
       },
     ],
-    { 'node_modules/dep/index.js': 'installed\n', '.vigivela/checks.json': checksFile([check]) },
+    { 'node_modules/dep/index.js': 'installed\n', '.vigivela/checks.json': checksFile([check, slow]) },
+    '',
+    requests,
   );
   await acceptChecks(d);
   // What the owner has in the works.
@@ -135,6 +143,22 @@ test('the owner goes on in their own files; the accepted result waits on a branc
   assert.match(ran, /^installed\n/);
   assert.match(ran, /app\.txt\n[\s\S]*first\n$/, 'git answers behind the wall');
 
+  // The worker had the same check run on its work before it answered, with git in reach as at the review. What it had begun
+  // and did not wait for ended with its call, and the pointer to the repository was not taken for a change of its own.
+  assert.deepEqual(asked(requests, 'execute')[0]?.runnable, { checks: [{ name: 'works', expected: 'the app runs', ofOrder: true }, { name: 'slow', expected: 'it ends', ofOrder: false }], withoutGit: false });
+  const said = queryDb<{ response: string }>(d.sb, "SELECT response FROM attempts WHERE order_id = ? AND purpose = 'execute'", orderId)[0]?.response ?? '';
+  const summary = (JSON.parse(said) as { summary: string }).summary;
+  assert.match(summary, /check works: exit 0: installed\n[\s\S]*app\.txt\n[\s\S]*first\n/);
+  assert.match(summary, /check other: There is no check "other" to run here\. The checks are: works, slow\./);
+  const runs = queryDb<{ criterion_id: string; check_name: string; asked_by: string | null; outcome: string | null }>(d.sb, 'SELECT criterion_id, check_name, asked_by, outcome FROM check_runs WHERE order_id = ? ORDER BY rowid', orderId);
+  assert.deepEqual(runs.filter((r) => r.check_name === 'works'), [
+    { criterion_id: 'B', check_name: 'works', asked_by: 'worker', outcome: 'completed' },
+    { criterion_id: 'B', check_name: 'works', asked_by: null, outcome: 'completed' },
+  ]);
+  // Stopped where it had begun at all.
+  assert.deepEqual(runs.filter((r) => r.check_name === 'slow' && (r.asked_by !== 'worker' || r.outcome !== 'stopped')), []);
+  assert.deepEqual(waiting.latestReview?.leftOut ?? [], []);
+
   await opened(d, orderId);
 
   const taken = await runCli(d.sb, d.project, ['take', orderId, '--at', String(waiting.stateVersion)]);
@@ -162,19 +186,34 @@ test('the owner goes on in their own files; the accepted result waits on a branc
 });
 
 test('a result sent back is worked on again on its branch; where it and the main line clash nothing is changed; a cancelled order leaves its branch', async () => {
+  const requests = join(await makeTempDir('vigivela-asked-'), 'requests.jsonl');
   const d = await onBranches([
     {
       match: 'line',
       intake: [drafted('app.txt', [contains('A', 'app.txt', 'T')])],
-      execute: [edits({ path: 'app.txt', content: 'one\nTwo\nthree\n' }), edits({ path: 'app.txt', content: 'one\nTWO\nthree\n' })],
+      execute: [{ ...edits({ path: 'app.txt', content: 'one\nTwo\nthree\n' }), checks: ['listed', 'secret'] }, edits({ path: 'app.txt', content: 'one\nTWO\nthree\n' })],
     },
-  ]);
+  ], {
+    'held/answer.txt': 'the hidden answer\n',
+    '.vigivela/checks.json': checksFile([
+      { name: 'listed', expected: 'git knows the file', run: ['sh', '-c', 'cat held/answer.txt; git show HEAD:held/answer.txt'], timeoutSeconds: 20 },
+      { name: 'secret', expected: 'the answer is right', run: ['cat', 'held/answer.txt'], timeoutSeconds: 20, hidden: ['held'] },
+    ]),
+  }, '', requests);
+  await acceptChecks(d);
   const orderId = await approved(d, 'Change the line');
   const first = await until(d, orderId, 'the result', pendingKind('take_in'));
   await decideOk(d, 'return', orderId, first.stateVersion, 'Louder, please.');
   const again = await until(d, orderId, 'the second result', (s) => s.pendingDecision?.kind === 'take_in' && s.stateVersion > first.stateVersion);
   const branch = `vigivela/${orderId}`;
   assert.equal(git(d.project, 'rev-list', '--count', `main..${branch}`), '2', 'each accepted result is a commit');
+  // A check hides a file that is committed: the worker is not offered that check, and no run of another prints the file, from
+  // the project or from its history.
+  assert.deepEqual(asked(requests, 'execute')[0]?.runnable, { checks: [{ name: 'listed', expected: 'git knows the file', ofOrder: false }], withoutGit: true });
+  const said = queryDb<{ response: string }>(d.sb, "SELECT response FROM attempts WHERE order_id = ? AND purpose = 'execute' ORDER BY rowid", orderId)[0]?.response ?? '';
+  assert.match(said, /check listed: exit \d+: .*held\/answer\.txt.*not a git repository/);
+  assert.match(said, /check secret: There is no check \\"secret\\" to run here\. The checks are: listed\./);
+  assert.doesNotMatch(said, /the hidden answer/);
   assert.equal(git(d.project, 'show', `${branch}:app.txt`), 'one\nTWO\nthree');
 
   await writeFiles(d.project, { 'app.txt': 'one\nzwei\nthree\n' });

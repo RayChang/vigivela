@@ -34,6 +34,13 @@
 //   { "limitEvent": "odd" }                               an event of a wrong shape (rate_limit_info is a number)
 //   { "cutLine": true }                                   a line cut off in the middle of its JSON, before the result
 //   { "noResult": true }                                  the stream with no result line at all, then a short text on standard error, exit 1
+// With "--input-format stream-json" it plays the control protocol: it answers the opening request, asks the server it was
+// named for its tools, names them in its first line and takes the prompt from the first user message. A step may hold
+//   { "turns": [{ "checks": ["<name>"...], "edits": [...] }...] }   after its own edits: each turn has the checks run through
+//                                                       the tool, one after another, then makes its edits. {{checks}} in a text
+//                                                       of the answer is replaced by the JSON of what the tool answered.
+// The script's optional top-level "control": "refused" ends such a call as a program that does not know the option does;
+// "control": "no_tools" takes the option, asks for no tool and names none.
 // A scenario also holds the steps of the judging roles, by the n-th call of the role: "negotiate", "resolve",
 // "arbitrate" and, for the evaluator at judgment, "commands" (the first run of a judgment: what to run) and "judge"
 // (the second: the verdicts). A role is told from the schema it is given (`--json-schema`). A step of a role may hold
@@ -128,7 +135,7 @@
 //
 // Behind a wall the directory is read-only: the calls are then not noted, and
 // every call is the first of its kind.
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { connect } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
@@ -149,6 +156,7 @@ const script = JSON.parse(readFileSync(join(dir, 'script.json'), 'utf8')) as {
   renewalLockHoldMs?: number;
   renewalProbe?: { write?: string[]; read?: string[]; into: string };
   authLogin?: { fail?: boolean; tryKeychain?: boolean; wait?: boolean; interrupted?: boolean; nothing?: boolean; half?: boolean; marker?: string; auth?: Record<string, unknown> };
+  control?: 'refused' | 'no_tools';
   // A word written into the lines of a stream that are not the result.
   planted?: string;
   // What the agent says in its message, after "I will read the file. ".
@@ -413,7 +421,76 @@ if (streaming && !args.includes('--verbose')) {
 const planted = script.planted ?? 'planted-word-default';
 const said = script.said ?? 'said-word-default';
 
-const prompt = readFileSync(0, 'utf8');
+// --- The control protocol -----------------------------------------------------------
+const controlled = args.includes('--input-format') && args[args.indexOf('--input-format') + 1] === 'stream-json';
+if (controlled && script.control === 'refused') {
+  process.stderr.write("error: unknown option '--input-format'\n");
+  process.exit(1);
+}
+let held = Buffer.alloc(0);
+// The next line of standard input, which stays open; null at its end.
+function nextLine(): Record<string, unknown> | null {
+  for (;;) {
+    const at = held.indexOf(0x0a);
+    if (at >= 0) {
+      const line = held.subarray(0, at).toString('utf8');
+      held = held.subarray(at + 1);
+      return JSON.parse(line) as Record<string, unknown>;
+    }
+    const piece = Buffer.alloc(64 * 1024);
+    let n = 0;
+    try {
+      n = readSync(0, piece);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EAGAIN') throw error;
+      Bun.sleepSync(5);
+      continue;
+    }
+    if (n === 0) return null;
+    held = Buffer.concat([held, piece.subarray(0, n)]);
+  }
+}
+const say = (message: object): void => void writeSync(1, `${JSON.stringify(message)}\n`);
+let asks = 0;
+function askServer(message: Record<string, unknown>): Record<string, unknown> {
+  const requestId = `fake-${++asks}`;
+  say({ type: 'control_request', request_id: requestId, request: { subtype: 'mcp_message', server_name: 'vigivela', message: { jsonrpc: '2.0', ...message } } });
+  for (;;) {
+    const line = nextLine();
+    if (line === null) process.exit(1);
+    const response = line.response as { request_id?: string; response?: { mcp_response?: Record<string, unknown> } } | undefined;
+    if (line.type === 'control_response' && response?.request_id === requestId) return response.response?.mcp_response ?? {};
+  }
+}
+const offeredTools: string[] = [];
+// The prompt of a controlled call: the opening is answered, the tools are asked for, and the first line is written.
+function opened(): string {
+  for (;;) {
+    const line = nextLine();
+    if (line === null) process.exit(1);
+    if (line.type === 'control_request') say({ type: 'control_response', response: { subtype: 'success', request_id: line.request_id, response: {} } });
+    if (line.type !== 'user') continue;
+    if (script.control !== 'no_tools') {
+      askServer({ id: 0, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'fake-claude', version: '0' } } });
+      askServer({ method: 'notifications/initialized' });
+      const listed = askServer({ id: 1, method: 'tools/list' }).result as { tools?: { name: string }[] } | undefined;
+      offeredTools.push(...(listed?.tools ?? []).map((t) => `mcp__vigivela__${t.name}`));
+    }
+    say({ type: 'system', subtype: 'init', session_id: 'fake-session', cwd: process.cwd(), tools: [...(args[args.indexOf('--tools') + 1] ?? '').split(','), ...offeredTools], note: planted });
+    return (line.message as { content: string }).content;
+  }
+}
+// One use of the tool, with its lines in the stream as the real program writes them.
+function haveRun(name: string): string {
+  if (!offeredTools.includes('mcp__vigivela__run_check')) return 'no such tool';
+  const id = `tu_check_${asks + 1}`;
+  say({ type: 'assistant', session_id: 'fake-session', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'mcp__vigivela__run_check', input: { name } }] } });
+  const answer = askServer({ id: asks + 1, method: 'tools/call', params: { name: 'run_check', arguments: { name } } }).result as { content: { text: string }[]; isError?: boolean };
+  say({ type: 'user', session_id: 'fake-session', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: answer.content, ...(answer.isError ? { is_error: true } : {}) }] } });
+  return answer.content.map((c) => c.text).join('');
+}
+
+const prompt = controlled ? opened() : readFileSync(0, 'utf8');
 // The whole input of this run, in a file of its own (not behind a wall, which leaves the directory read-only).
 try {
   writeFileSync(join(dir, `stdin-${process.pid}.txt`), prompt);
@@ -534,7 +611,7 @@ const usage = { input_tokens: 10, cache_creation_input_tokens: 200, cache_read_i
 // carry the planted word; then what the step asks for.
 function streamBefore(): void {
   const lines: unknown[] = [
-    { type: 'system', subtype: 'init', session_id: 'fake-session', cwd: process.cwd(), tools: [], note: planted },
+    ...(controlled ? [] : [{ type: 'system', subtype: 'init', session_id: 'fake-session', cwd: process.cwd(), tools: [], note: planted }]),
     { type: 'assistant', session_id: 'fake-session', message: { role: 'assistant', content: [{ type: 'thinking', thinking: `Thinking of ${planted}`, signature: 'fake' }, { type: 'text', text: `I will read the file. ${said}` }, { type: 'tool_use', id: 'tu_1', name: 'Read', input: { file_path: 'x' } }] } },
     { type: 'user', session_id: 'fake-session', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu_1', content: `file says ${planted}` }] } },
   ];
@@ -724,14 +801,22 @@ if (step.wait === true) {
 } else {
   const peeked = Array.isArray(step.peek) ? peek(step.peek.map(String)) : null;
   // Edits are made the way an agent with file tools makes them: in the working directory, with no check.
-  for (const edit of Array.isArray(step.edits) ? (step.edits as { path: string; content?: string; remove?: boolean }[]) : []) {
-    const target = join(process.cwd(), edit.path);
-    if (edit.remove === true) {
-      rmSync(target, { force: true, recursive: true });
-    } else {
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, edit.content ?? '');
+  const makeEdits = (edits: unknown): void => {
+    for (const edit of Array.isArray(edits) ? (edits as { path: string; content?: string; remove?: boolean }[]) : []) {
+      const target = join(process.cwd(), edit.path);
+      if (edit.remove === true) {
+        rmSync(target, { force: true, recursive: true });
+      } else {
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, edit.content ?? '');
+      }
     }
+  };
+  makeEdits(step.edits);
+  const checked: { name: string; answer: string }[] = [];
+  for (const turn of Array.isArray(step.turns) ? (step.turns as { checks?: string[]; edits?: unknown }[]) : []) {
+    for (const name of turn.checks ?? []) checked.push({ name, answer: haveRun(name) });
+    makeEdits(turn.edits);
   }
   if (typeof step.look === 'string') {
     const target = join(process.cwd(), step.look);
@@ -747,6 +832,7 @@ if (step.wait === true) {
   const inText = (json: string, mark: string, found: unknown): string => json.split(mark).join(JSON.stringify(JSON.stringify(found)).slice(1, -1));
   let answerJson = step.answer === undefined ? undefined : JSON.stringify(step.answer);
   if (answerJson !== undefined && peeked !== null) answerJson = inText(answerJson, '{{peeked}}', peeked);
+  if (answerJson !== undefined) answerJson = inText(answerJson, '{{checks}}', checked);
   if (answerJson !== undefined && answerJson.includes('{{seen}}')) answerJson = inText(answerJson, '{{seen}}', seenBy());
   const runs = [...prompt.matchAll(/^Run (run_\w+)$/gm)].map((m) => m[1] ?? '');
   const withRuns = (value: unknown): unknown => {

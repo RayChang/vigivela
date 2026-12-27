@@ -34,8 +34,17 @@ export interface StartedChild {
   ended: Promise<{ code: number | null; signal: string | null }>;
   // Present for an interactive JSON-lines child; independent of its stderr.
   channel?: DuplexChannel;
+  // Present for a child whose standard input was kept open after `stdin`.
+  input?: ChildInput;
   // Stop reading its output.
   release: () => void;
+}
+
+// The standard input of a child that goes on reading it. A child that is gone takes nothing more: that is its exit to
+// report, not an error here.
+export interface ChildInput {
+  write(text: string): void;
+  close(): void;
 }
 
 // Linux: field 22 of /proc/<pid>/stat (clock ticks after boot). Elsewhere: ps.
@@ -295,10 +304,11 @@ function duplexReader(child: ChildProcess, record: ProcessRecord): DuplexReader 
 // without its newline and standard output is not kept; standard error is kept.
 // `label` names the program in the record when argv starts with something
 // that only carries it (the wall). `stdin` is written to the process's
-// standard input, which is then closed; without it the process has none.
+// standard input, which is then closed, or with `keepInput` left open for `input` of the
+// child to write on and to close; without `stdin` the process has none.
 export function startChild(
   argv: readonly string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv; onOutput?: (chunk: Buffer) => void; onLine?: (line: string) => void; label?: string; stdin?: string; duplex?: true },
+  options: { cwd: string; env: NodeJS.ProcessEnv; onOutput?: (chunk: Buffer) => void; onLine?: (line: string) => void; label?: string; stdin?: string; keepInput?: true; duplex?: true },
   now: string,
 ): StartedChild {
   const [executable, ...args] = argv;
@@ -313,7 +323,8 @@ export function startChild(
   if (options.stdin !== undefined && child.stdin) {
     // A process that ends without reading its input closes the pipe: that is its exit to report, not an error here.
     child.stdin.on('error', () => {});
-    child.stdin.end(options.stdin);
+    if (options.keepInput) child.stdin.write(options.stdin);
+    else child.stdin.end(options.stdin);
   }
   const record: ProcessRecord = { pid, pgid: pid, startToken: startToken(pid), executable: options.label ?? executable, startedAt: now };
   let stdout = '';
@@ -352,5 +363,10 @@ export function startChild(
     child.stdout?.destroy();
     child.stderr?.destroy();
   };
-  return { record, exited, ended, release, ...(duplex ? { channel: duplex.channel } : {}) };
+  const stdin = options.keepInput && options.stdin !== undefined ? child.stdin : null;
+  const input: ChildInput | null = stdin && {
+    write: (text) => { if (stdin.writable) stdin.write(text); },
+    close: () => { stdin.end(); },
+  };
+  return { record, exited, ended, release, ...(duplex ? { channel: duplex.channel } : {}), ...(input ? { input } : {}) };
 }

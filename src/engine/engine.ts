@@ -7,7 +7,7 @@
 // interrupt() whenever the order waits for a person or an executor, and a
 // decision recorded by a handler resumes it.
 import { execFile } from 'node:child_process';
-import { chmodSync, closeSync, fstatSync, existsSync, mkdirSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, fstatSync, existsSync, mkdirSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -61,6 +61,7 @@ import {
   type ExecutorRequest,
   type ExecutorResponse,
   type ExecutorTools,
+  type RunnableChecks,
   type RenewalAnswer,
   type RenewRequest,
   type RenewResult,
@@ -131,6 +132,7 @@ import {
   recordAttemptCircumstances,
   recordAttemptModel,
   recordAttemptRefusals,
+  recordChecksNotGiven,
   recordUsage,
   storedUsage,
   listUsage,
@@ -238,8 +240,39 @@ interface ProcessHome {
 const whose = (home: ProcessHome): string => home.label ?? `order ${home.orderId}`;
 
 interface RunRecorder {
-  started(run: { runId: string; criterionId: string; checkName: string; process: ProcessRecord; startedAt: string; roleCallId: string | null; argv: string[] | null }): void;
+  // `askedBy`: the worker asked for the run while it worked; absent for a review's own.
+  started(run: { runId: string; criterionId: string; checkName: string; process: ProcessRecord; startedAt: string; roleCallId: string | null; argv: string[] | null; askedBy?: 'worker' }): void;
   ended(runId: string, outcome: CheckRunOutcome, result: CommandRun | null, at: string): void;
+}
+
+// One command that an agent has the service run: what starts it, and what is recorded of it.
+interface AskedRun {
+  argv: readonly string[];
+  criterionId: string;
+  checkName: string;
+  record: { roleCallId: string | null; argv: string[] | null; askedBy?: 'worker' };
+  timeoutMs: number;
+  wrap: () => ReturnType<Wall['wrap']>;
+}
+
+// Put the pointer to the version control of the order's worktree into a work copy, for one run of a check: the path it
+// stands at, or null where the agent has made something of that name itself, which stays.
+function lendMetadata(files: string, copy: string): string | null {
+  const at = join(copy, '.git');
+  try {
+    writeFileSync(at, readFileSync(join(files, '.git')), { flag: 'wx' });
+    return at;
+  } catch {
+    return null;
+  }
+}
+
+function takeBack(at: string): void {
+  try {
+    if (lstatSync(at).isFile()) rmSync(at);
+  } catch {
+    // Gone already.
+  }
 }
 
 // Test-only fault points, honored only with the scripted test executor.
@@ -1382,7 +1415,7 @@ export class Engine {
     }
     let started;
     try {
-      started = startChild(walled.argv, { cwd: walled.cwd, env: walled.env, label: walled.label, ...(options.stdin === undefined ? {} : { stdin: options.stdin }), ...(options.onLine === undefined ? {} : { onLine: options.onLine }), ...(options.duplex === undefined ? {} : { duplex: options.duplex }) }, this.now());
+      started = startChild(walled.argv, { cwd: walled.cwd, env: walled.env, label: walled.label, ...(options.stdin === undefined ? {} : { stdin: options.stdin }), ...(options.keepInput === undefined ? {} : { keepInput: options.keepInput }), ...(options.onLine === undefined ? {} : { onLine: options.onLine }), ...(options.duplex === undefined ? {} : { duplex: options.duplex }) }, this.now());
     } catch (error) {
       walled.release();
       throw error;
@@ -1413,6 +1446,7 @@ export class Engine {
       pid: started.record.pid,
       exited: started.exited,
       ...(started.channel ? { channel: started.channel } : {}),
+      ...(started.input ? { input: started.input } : {}),
       stop: async () => {
         await stopGroup(started.record);
       },
@@ -2457,8 +2491,10 @@ export class Engine {
     }
     const directory = workDir ?? files;
     const workKept = { dirs: this.dirsAt(directory, directory !== root), holdout: this.holdoutAt(row.projectId, [files, directory], files) };
+    const checks = this.workerChecks(row, attempt, revision?.workOrder.criteria ?? [], root, files, workDir);
     const request: ExecutorRequest = {
       ...this.baseRequest(row, root, documents),
+      ...(checks ? { runnable: checks.runnable } : {}),
       workDir,
       purpose: 'execute',
       attempt: attempt.number,
@@ -2488,8 +2524,17 @@ export class Engine {
       renew: (request) => this.renewLogin({ orderId: row.orderId, attemptId: attempt.attemptId, tryoutId: null }, () => this.calls.get(row.orderId)?.signal, request),
       read: async (path) => readProjectFile(directory, path, workKept.dirs, workKept.holdout),
       list: async (path) => listProjectDir(directory, path, workKept.dirs, workKept.holdout),
+      ...(checks
+        ? {
+            runCheck: checks.run,
+            checksNotGiven: (why: string): void => {
+              transaction(this.db, () => recordChecksNotGiven(this.db, attempt.attemptId, why));
+              this.log(`order ${row.orderId}: attempt ${attempt.number} works without the project's checks: ${why}`);
+            },
+          }
+        : {}),
     };
-    return this.invoke(row.orderId, attempt.attemptId, request, tools);
+    return this.invoke(row.orderId, attempt.attemptId, request, tools, checks?.end);
   }
 
   // The last review of the order's work. A change of the agreement does not take it away: until the first one under the
@@ -4911,39 +4956,79 @@ export class Engine {
     // order's call, on the run for a canary run's.
     home: (call: { signal: AbortSignal; ended: () => boolean }) => ProcessHome;
   }): JudgeTools & { roots: () => string[]; dispose: () => Promise<void> } {
-    let started = 0;
-    // Set when the call ends (`dispose`).
-    let over = false;
-    // The commands of this call in flight. The end of the call stops them: a command left to its own
-    // time limit would go on in a copy that is gone.
-    const running = new Set<Promise<unknown>>();
-    const ending = new AbortController();
-    if (input.signal.aborted) ending.abort();
-    else input.signal.addEventListener('abort', () => ending.abort(), { once: true });
+    const runs = this.runnerOf({ who: 'evaluator', projectId: input.projectId, callId: input.callId, signal: () => input.signal, recorder: input.recorder, label: input.label, most: RUN_CAP });
     // Where the commands and the processes of this call see the project: the tree itself where it is a copy, else a copy made now and kept for the call.
     const holder = this.copyHolder(input.projectId, input.tree, input.copy, input.brokered);
     const shown = holder.shown;
     const roles = this.homeSpawn(input.home, input.signal, () => this.readOnlyView(input.projectId, input.projectRoot, shown()));
-    const { projectId, projectRoot, tree, recorder } = input;
+    const { projectId, projectRoot, tree } = input;
     const dirs = this.dirsAt(tree, tree !== projectRoot);
     const holdout = this.holdoutAt(projectId, [tree], tree);
-    // One command of the call. `ending` is the call's own signal and the call's end both: the end stops what is in flight.
-    const ran = async (argv: readonly string[], options?: { criterionId?: string; timeoutSeconds?: number }): Promise<RoleRun> => {
-      if (!input.mayRun) throw new Error(RUN_NOT_ALLOWED);
-      if (argv.length === 0 || argv.some((a) => typeof a !== 'string') || argv[0] === '') throw new Error(RUN_EMPTY);
-      if (started >= RUNS_PER_CALL) throw new Error(RUN_CAP);
+    return {
+      // Where the project stood for the call, as a process of it may have named it: links resolved too.
+      roots: () => [...new Set([holder.made(), tree, projectRoot].flatMap((r) => (r === null || !existsSync(r) ? [] : [r, realpathSync(r)])))],
+      // The commands and the processes first: the copy they run in goes only once they are gone.
+      dispose: async () => {
+        await runs.end();
+        await roles.end(holder.drop);
+      },
+      reportUsage: input.reportUsage,
+      read: async (path) => readProjectFile(tree, path, dirs, holdout, input.brokered),
+      list: async (path) => listProjectDir(tree, path, dirs, holdout),
+      spawn: (argv, options) => roles.spawn(argv, options),
+      renew: roles.renew,
+      run: (argv, options): Promise<RoleRun> =>
+        runs.run(() => {
+          if (!input.mayRun) throw new Error(RUN_NOT_ALLOWED);
+          if (argv.length === 0 || argv.some((a) => typeof a !== 'string') || argv[0] === '') throw new Error(RUN_EMPTY);
+          return {
+            argv,
+            criterionId: options?.criterionId ?? '',
+            checkName: 'evaluator',
+            record: { roleCallId: input.callId, argv: [...argv] },
+            timeoutMs: runSeconds(options?.timeoutSeconds) * 1000,
+            // As a check's command: behind the wall, the project read-only, the environment of a check.
+            wrap: () => this.wall.wrap(argv, this.readOnlyView(projectId, projectRoot, shown()), checkEnvironment(process.env)),
+          };
+        }),
+    };
+  }
+
+  // The commands that the agent of one call has the service run: the evaluator's on a delivery, the worker's on its work
+  // copy. Each runs behind a wall of its own, counts against `most`, is recorded where the recorder says, and ends with the
+  // call: a command left to its own time limit would go on in a copy that is gone. `signal` is the call's own, asked for at
+  // each run; there is none once the call has ended.
+  private runnerOf(input: {
+    who: 'evaluator' | 'worker';
+    projectId: ProjectId | null;
+    callId: string;
+    signal: () => AbortSignal | undefined;
+    recorder: RunRecorder;
+    label: string;
+    // What is said where the call has had all the runs it may.
+    most: string;
+  }): { run: (asked: () => AskedRun) => Promise<RoleRun>; end: () => Promise<void> } {
+    const { who, recorder, label } = input;
+    let started = 0;
+    // Set when the call ends (`end`).
+    let over = false;
+    // The commands of this call in flight.
+    const running = new Set<Promise<unknown>>();
+    const ending = new AbortController();
+    const ran = async (asked: () => AskedRun, call: AbortSignal): Promise<RoleRun> => {
+      const { argv, criterionId, checkName, record, timeoutMs, wrap } = asked();
+      if (started >= RUNS_PER_CALL) throw new Error(input.most);
       started++;
       const runId = newId('run');
       const startedAt = this.now();
-      // As a check's command: behind the wall, the project read-only, the environment of a check.
       let walled;
       try {
-        walled = await this.wall.wrap(argv, this.readOnlyView(projectId, projectRoot, shown()), checkEnvironment(process.env));
+        walled = await wrap();
       } catch (error) {
         throw new Error(`The command could not be started: ${(error as Error).message}`);
       }
       // Building a wall takes time: the call may have ended meanwhile.
-      if (over || ending.signal.aborted) {
+      if (over || call.aborted) {
         walled.release();
         throw new Error(CALL_ENDED_RUN);
       }
@@ -4951,13 +5036,13 @@ export class Engine {
         cwd: walled.cwd,
         env: walled.env,
         label: walled.label,
-        timeoutMs: runSeconds(options?.timeoutSeconds) * 1000,
+        timeoutMs,
         tailChars: EVALUATOR_OUTPUT_CHARS,
-        signal: ending.signal,
+        signal: AbortSignal.any([call, ending.signal]),
         startedAt,
-        onStart: (record) => {
-          recorder.started({ runId, criterionId: options?.criterionId ?? '', checkName: 'evaluator', process: record, startedAt, roleCallId: input.callId, argv: [...argv] });
-          this.log(`${input.label}: the evaluator started ${argv[0]} as process ${record.pid} (${record.executable})`);
+        onStart: (process) => {
+          recorder.started({ runId, criterionId, checkName, process, startedAt, ...record });
+          this.log(`${label}: the ${who} started ${who === 'worker' ? checkName : argv[0]} as process ${process.pid} (${process.executable})`);
         },
       }).finally(walled.release);
       if (result.kind === 'not_started') throw new Error(`The command could not be started: ${result.reason}`);
@@ -4969,13 +5054,13 @@ export class Engine {
         durationMs: result.durationMs,
         outputBytes: result.outputBytes,
         outputDigest: result.outputDigest,
-        // The record keeps of it what it keeps of every command; the evaluator is shown more.
+        // The record keeps of it what it keeps of every command; the agent is shown more.
         outputTail: result.outputTail.slice(-OUTPUT_TAIL_CHARS),
       };
       if (!result.groupGone) {
         // Left recorded as open, so the next start tries again.
-        this.log(`${input.label}: could not stop a process the evaluator's command left running`);
-        this.failed({ kind: 'error.process_not_stopped', place: `command: ${input.label}: evaluator`, error: "could not stop a process the evaluator's command left running", code: 'not_stopped', projectId: input.projectId, payload: { of: 'evaluator command', label: input.label, callId: input.callId, runId } });
+        this.log(`${label}: could not stop a process the ${who}'s command left running`);
+        this.failed({ kind: 'error.process_not_stopped', place: `command: ${label}: ${who}`, error: `could not stop a process the ${who}'s command left running`, code: 'not_stopped', projectId: input.projectId, payload: { of: `${who} command`, label, callId: input.callId, runId } });
       } else {
         recorder.ended(runId, result.stopped ? 'stopped' : result.timedOut ? 'timed_out' : 'completed', result.stopped ? null : run, this.now());
       }
@@ -4983,29 +5068,85 @@ export class Engine {
       return { runId, exitCode: run.exitCode, signal: run.signal, timedOut: run.timedOut, outputTail: result.outputTail, ...(result.outputCut ? { outputCut: true } : {}) };
     };
     return {
-      // Where the project stood for the call, as a process of it may have named it: links resolved too.
-      roots: () => [...new Set([holder.made(), tree, projectRoot].flatMap((r) => (r === null || !existsSync(r) ? [] : [r, realpathSync(r)])))],
-      // The commands and the processes first: the copy they run in goes only once they are gone.
-      dispose: async () => {
-        over = true;
-        ending.abort();
-        await Promise.allSettled([...running]);
-        await roles.end(holder.drop);
-      },
-      reportUsage: input.reportUsage,
-      read: async (path) => readProjectFile(tree, path, dirs, holdout, input.brokered),
-      list: async (path) => listProjectDir(tree, path, dirs, holdout),
-      spawn: (argv, options) => roles.spawn(argv, options),
-      renew: roles.renew,
-      run: (argv, options): Promise<RoleRun> => {
+      run: (asked) => {
         // The tools are the call's: once it has ended or been stopped, nothing runs through them.
-        if (over || input.signal.aborted) return Promise.reject(new Error(CALL_ENDED_RUN));
-        const made = ran(argv, options);
+        const call = input.signal();
+        if (over || !call || call.aborted) return Promise.reject(new Error(CALL_ENDED_RUN));
+        const made = ran(asked, call);
         running.add(made);
         const forget = (): void => void running.delete(made);
         made.then(forget, forget);
         return made;
       },
+      end: async () => {
+        over = true;
+        ending.abort();
+        await Promise.allSettled([...running]);
+      },
+    };
+  }
+
+  // The checks the worker may have run on its work while it works: those the owner accepted, by name, and no other command
+  // (design of 2026-12-27, part A). Not one that hides a path: its output could tell what it hides. A run tells the worker
+  // what the review will find and proves nothing. `files` is where the order's files are, `copy` the worker's work copy of
+  // them, null for a worker that writes there itself. Null where there is no check to run.
+  private workerChecks(row: OrderRow, attempt: AttemptRow, criteria: readonly Criterion[], root: string, files: string, copy: string | null): { runnable: RunnableChecks; run: (name: string) => Promise<RoleRun>; end: () => Promise<void> } | null {
+    const accepted = latestCheckSet(this.db, row.projectId);
+    const offered = (accepted?.checks ?? []).filter((c) => c.hidden.length === 0);
+    if (offered.length === 0) return null;
+    const criterionOf = (name: string): string | undefined => criteria.find((c) => c.check.kind === 'command' && c.check.name === name)?.id;
+    // What a check may ask git at the review, it may ask here too, but for one thing: git would print a committed file that a
+    // check hides. A work copy holds no version control, so the pointer of the order's worktree is lent to it for the run.
+    const hides = hiddenPathsOf(accepted).length > 0;
+    const tree = orderTreeOf(this.db, row.orderId);
+    const metadata = tree?.prefix === '' && !hides ? tree.gitDir : null;
+    const withoutGit = lstatSync(join(files, '.git'), { throwIfNoEntry: false }) !== undefined && (copy === null ? hides : metadata === null);
+    const place = copy ?? files;
+    const runs = this.runnerOf({
+      who: 'worker',
+      projectId: row.projectId,
+      callId: attempt.attemptId,
+      signal: () => this.calls.get(row.orderId)?.signal,
+      recorder: this.orderRecorder(row, attempt),
+      label: `order ${row.orderId}`,
+      most: `At most ${RUNS_PER_CALL} checks can be run in one call. Finish the work: the service runs its checks after it.`,
+    });
+    const once = async (name: string): Promise<RoleRun> => {
+      let lent: string | null = null;
+      try {
+        return await runs.run(() => {
+          const check = offered.find((c) => c.name === name);
+          if (!check) throw new Error(`There is no check "${name}" to run here. The checks are: ${offered.map((c) => c.name).join(', ')}.`);
+          // As at the review, the accepted checks decide, as they stand when the command would start.
+          const now = latestCheckSet(this.db, row.projectId)?.checks.find((c) => c.name === name);
+          if (!now || now.hidden.length > 0 || !isDeepStrictEqual(now.run, check.run)) throw new Error(`The owner changed or removed the check ${name} meanwhile: it was not run.`);
+          return {
+            argv: check.run,
+            criterionId: criterionOf(name) ?? '',
+            checkName: name,
+            record: { roleCallId: null, argv: null, askedBy: 'worker' },
+            timeoutMs: check.timeoutSeconds * 1000,
+            wrap: () => {
+              if (copy !== null && metadata !== null) lent = lendMetadata(files, copy);
+              const kept = [...this.holdoutAt(row.projectId, [files, place], files), ...(withoutGit && copy === null ? [join(files, '.git')] : [])];
+              return this.wall.wrap(check.run, this.view(root, place, false, kept), checkEnvironment(process.env), { hosts: [], read: metadata !== null && (copy === null || lent !== null) ? [metadata] : [] });
+            },
+          };
+        });
+      } finally {
+        if (lent !== null) takeBack(lent);
+      }
+    };
+    // One after another: a check has the machine to itself, as at the review.
+    let last: Promise<unknown> = Promise.resolve();
+    return {
+      runnable: { checks: offered.map((c) => ({ name: c.name, expected: c.expected, ofOrder: criterionOf(c.name) !== undefined })), withoutGit },
+      run: (name) => {
+        const next = last.then(() => once(name));
+        last = next.catch(() => undefined);
+        return next;
+      },
+      end: runs.end,
     };
   }
 
@@ -5027,6 +5168,7 @@ export class Engine {
               startedAt: run.startedAt,
               ...(run.roleCallId === null ? {} : { roleCallId: run.roleCallId }),
               ...(run.argv === null ? {} : { argv: run.argv }),
+              ...(run.askedBy === undefined ? {} : { askedBy: run.askedBy }),
             },
             this.walls(),
           ),
@@ -6447,7 +6589,7 @@ export class Engine {
     return attempt;
   }
 
-  private async invoke(orderId: string, attemptId: string, request: ExecutorRequest, given: ExecutorTools): Promise<AttemptRow> {
+  private async invoke(orderId: string, attemptId: string, request: ExecutorRequest, given: ExecutorTools, endRuns?: () => Promise<void>): Promise<AttemptRow> {
     const executor = this.requireExecutor(request.projectId);
     const controller = new AbortController();
     this.calls.set(orderId, controller);
@@ -6474,6 +6616,7 @@ export class Engine {
         const actions: AgentActions = {
           read: async path => readProjectFile(tree, path, kept.dirs, kept.holdout, true),
           list: tools.list,
+          ...(request.runnable && tools.runCheck ? { check: { runnable: request.runnable, run: tools.runCheck } } : {}),
         };
         if (request.purpose === 'execute') {
           const copy = request.workDir;
@@ -6521,6 +6664,8 @@ export class Engine {
       this.calls.delete(orderId);
       if (agent) { controller.abort(); await agent.dispose(); }
       else await this.settleChild(this.attemptHome(orderId, attemptId));
+      // A check the worker asked for and did not wait for ends with the call.
+      await endRuns?.();
     }
     const refused = this.refused.get(attemptId);
     this.refused.delete(attemptId);

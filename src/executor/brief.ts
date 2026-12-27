@@ -4,7 +4,7 @@
 // reached, and what it is told about its tools, is each adapter's own.
 import { WORK_ORDER_FIELDS, type Budget, type Criterion, type UsageEntry, type WorkOrder } from '../core/contracts.ts';
 import { CHECK_NAME_PATTERN } from '../project/checks-file.ts';
-import type { ContextDocument, ExecutorRequest, ExecutorResponse } from './adapter.ts';
+import type { ContextDocument, ExecutorRequest, ExecutorResponse, RunnableChecks } from './adapter.ts';
 import { ARBITER_VERDICTS, EVALUATOR_OUTPUT_CHARS, judgmentIds, MAX_JUDGE_COMMANDS, VERDICTS, type ArbitrateRequest, type CommandOutcome, type JudgeArtifact, type JudgeRequest, type NegotiateRequest, type ResolveRequest, type RoleRequest, type RoleRun } from './roles.ts';
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -414,6 +414,36 @@ Paths are relative to the project root, without a leading slash and without ".."
 export function checksSection(request: Pick<ExecutorRequest, 'checks'>): string {
   const lines = request.checks.map((c) => `- ${c.name}: ${c.expected}${c.appliesTo.length > 0 ? ` (applies to ${c.appliesTo.join(', ')})` : ''}`);
   return section('Registered checks you may name', lines.length === 0 ? 'None are registered for this project.' : lines.join('\n'));
+}
+
+// The tool that runs a check for the worker, as every agent is given it.
+export const RUN_CHECK = 'run_check';
+export const RUN_CHECK_DESCRIPTION =
+  "Have the service run one of the project's checks on your work as it stands now, by the check's name, and get its exit status and the end of its output. It can take minutes.";
+
+export function runCheckSchema(checks: RunnableChecks): { type: 'object'; properties: { name: object }; required: ['name']; additionalProperties: false } {
+  return { type: 'object', properties: { name: { type: 'string', enum: checks.checks.map((c) => c.name), description: 'The name of the check.' } }, required: ['name'], additionalProperties: false };
+}
+
+// The checks the worker may have run while it works.
+export function runnableSection(request: Pick<ExecutorRequest, 'runnable'>): string[] {
+  const runnable = request.runnable;
+  if (!runnable) return [];
+  const list = (ofOrder: boolean): string[] => runnable.checks.filter((c) => c.ofOrder === ofOrder).map((c) => `${c.name}: ${c.expected}`);
+  const own = list(true);
+  const others = list(false);
+  return [
+    section(
+      'The checks you can have run',
+      [
+        `The tool ${RUN_CHECK} has the service run one of these on your work as it stands, by its name, and gives you its exit status and the end of its output. The check cannot change your files and has no network, and it can take minutes: wait for it.`,
+        ...(own.length > 0 ? [`The service runs these on what you deliver, and sends the work back where one fails. Have each run once your work is there, before you answer "done", and put right what it finds:\n${bullets(own)}`] : []),
+        ...(others.length > 0 ? [`${own.length > 0 ? 'The project has these too, which are no part of this order. Have one run only where it helps you' : 'None of these is part of this order. Have one run where it helps you'}:\n${bullets(others)}`] : []),
+        ...(runnable.withoutGit ? ["The project's version control is out of reach of these runs: a check that asks git can fail here and pass in the service's own review. Do not change your work for that."] : []),
+        'Say in your summary which you had run, and which still fail and why. It decides nothing: the service runs its checks again. If you find no such tool, go on without it.',
+      ].join('\n\n'),
+    ),
+  ];
 }
 
 const EARLIER_RULE = `This work is one of a series and starts from what the orders done before it made. The service checks the points of those orders again after this one, under the IDs that start with "earlier:", so what they say has to stay true. Write no criterion under such an ID. Only where the request itself is meant to undo one of them, or cannot be done without that, does the proposal name it under "replaces", with the reason.`;

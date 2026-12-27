@@ -13,7 +13,7 @@ import { masked } from '../../src/executor/masking.ts';
 import { sentText } from '../../src/executor/model-api.ts';
 import { cleanup, queryDb, runCli, startService, waitFor, type Sandbox } from '../helpers/harness.ts';
 import { chooseModel, CREDENTIAL, filesHolding, scripted, setupModel, startFakeModel, STORED_KEY, told, type ModelDrill, type Scenario, type Seen, type Turn } from '../helpers/model.ts';
-import { decideOk, inState, pendingKind, report, status, submit, until } from '../helpers/orders.ts';
+import { acceptChecks, checksFile, decideOk, inState, pendingKind, report, status, submit, until } from '../helpers/orders.ts';
 
 afterEach(cleanup);
 
@@ -326,7 +326,7 @@ test('the owner names where the key is kept and agrees to who pays; a reference 
     credential: CREDENTIAL,
     budget: { maxTokens: 50000, maxAttempts: 2 },
     callTimeoutSeconds: 600,
-    permissions: { intake: ['list_files', 'read_file'], execute: ['list_files', 'read_file', 'write_file', 'compare_files'] },
+    permissions: { intake: ['list_files', 'read_file'], execute: ['list_files', 'read_file', 'write_file', 'compare_files', 'run_check'] },
     writes: 'mediated',
     chosenAt: '',
     chosenBy: '',
@@ -337,7 +337,7 @@ test('the owner names where the key is kept and agrees to who pays; a reference 
   const words = (await runCli(d.sb, d.project, ['config'])).stdout;
   assert.match(words, /Key kept at: secret-service:test-key/);
   assert.match(words, /Model: claude-opus-5-5/);
-  assert.match(words, /Tools at work: list_files, read_file, write_file, compare_files \(each carried out by the service, which decides every write as it is asked for\)/);
+  assert.match(words, /Tools at work: list_files, read_file, write_file, compare_files, run_check \(each carried out by the service, which decides every write as it is asked for\)/);
 
   // The model the owner names is the one asked for.
   const other = await chooseModel(d, ['--model', 'claude-sonnet-5-5']);
@@ -445,19 +445,23 @@ test('every action of the model goes through the service: a write outside the de
         { name: 'run_command', input: { command: 'id > out/id.txt' } },
       ],
     },
+    // The service runs a check of the project on what the call has written so far, and no command of the model's.
+    { calls: [{ name: 'run_check', input: { name: 'asked' } }, { name: 'run_check', input: { name: 'gone' } }, { name: 'run_check', input: { command: 'id' } }] },
     done,
   ];
   const d = await setupModel(scripted([{ match: 'a file', intake: [proposalFor('out/a.txt', { deliverables: [{ path: 'out', description: 'What is written.' }] })], execute: work }]), {
     'docs/guide.md': 'The guide.\n',
     'binary.bin': 'PK\u0000\u0001',
     'big.txt': 'x'.repeat(256 * 1024 + 1),
+    '.vigivela/checks.json': checksFile([{ name: 'asked', expected: 'The file says what was asked for', run: ['cat', 'out/a.txt'] }]),
   });
+  await acceptChecks(d);
   writeFileSync(join(d.sb.base, 'outside.txt'), 'kept from the model\n');
   symlinkSync(join(d.sb.base, 'outside.txt'), join(d.project, 'leak'));
   const orderId = await approved(d, 'Write a file');
   assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');
 
-  const [, afterReads, afterWrites, afterNonsense] = d.model.requests.filter((seen) => seen.purpose === 'execute');
+  const [, afterReads, afterWrites, afterNonsense, afterChecks] = d.model.requests.filter((seen) => seen.purpose === 'execute');
   assert.deepEqual(told(afterReads as Seen), [
     { content: '"../outside.txt" is not a path inside the project. Give it relative to the project root, without "..".', isError: true },
     { content: 'leak leads outside the project, so it is not read.', isError: true },
@@ -479,8 +483,12 @@ test('every action of the model goes through the service: a write outside the de
   assert.deepEqual(told(afterNonsense as Seen), [
     { content: '{"INVALID_JSON":"{\\"path\\":\\"out/half.txt\\"}"}', isError: true },
     { content: '{"INVALID_JSON":"{\\"path\\":7}"}', isError: true },
-    { content: 'There is no tool named "run_command" at this step. The tools are: list_files, read_file, write_file, compare_files.', isError: true },
+    { content: 'There is no tool named "run_command" at this step. The tools are: list_files, read_file, write_file, compare_files, run_check.', isError: true },
   ]);
+  const checked = told(afterChecks as Seen);
+  assert.deepEqual(checked.map((c) => c.isError), [false, true, true]);
+  assert.match(checked[0]?.content ?? '', /^Run run_\w+\nexit status: 0\nsignal: \(none\)\ntimed out: no\nthe end of the output:\nasked for\n$/);
+  assert.match(checked[1]?.content ?? '', /"gone"/);
   // No message says where the project is.
   for (const seen of d.model.requests) assert.equal(JSON.stringify(seen.body).includes(d.sb.base), false);
 
