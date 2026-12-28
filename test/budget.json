@@ -531,6 +531,10 @@
           "measured": 0.01,
           "ceiling": 5.1
         },
+        "test/unit/pauses.test.ts": {
+          "measured": 0.01,
+          "ceiling": 5.1
+        },
         "test/unit/peer.test.ts": {
           "measured": 0.04,
           "ceiling": 5.1
@@ -1193,6 +1197,10 @@
           "ceiling": 5.2
         },
         "test/unit/paths.test.ts": {
+          "measured": 0.01,
+          "ceiling": 5.1
+        },
+        "test/unit/pauses.test.ts": {
           "measured": 0.01,
           "ceiling": 5.1
         },
