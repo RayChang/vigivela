@@ -127,6 +127,10 @@
           "measured": 12.4,
           "ceiling": 18.6
         },
+        "test/integration/drill-find-checks.test.ts": {
+          "measured": 8.29,
+          "ceiling": 13.3
+        },
         "test/integration/drill-holdout-case-names.test.ts": {
           "measured": 0.02,
           "ceiling": 5.1
@@ -361,6 +365,10 @@
           "measured": 0.36,
           "ceiling": 5.4
         },
+        "test/unit/changed-scripts.test.ts": {
+          "measured": 0.02,
+          "ceiling": 5.1
+        },
         "test/unit/checks-file.test.ts": {
           "measured": 0.02,
           "ceiling": 5.1
@@ -429,8 +437,16 @@
           "measured": 2.5,
           "ceiling": 7.5
         },
+        "test/unit/find-checks.test.ts": {
+          "measured": 0.03,
+          "ceiling": 5.1
+        },
         "test/unit/format.test.ts": {
           "measured": 0.03,
+          "ceiling": 5.1
+        },
+        "test/unit/found-checks.test.ts": {
+          "measured": 0.02,
           "ceiling": 5.1
         },
         "test/unit/going-on.test.ts": {
@@ -637,6 +653,10 @@
           "measured": 0.83,
           "ceiling": 5.9
         },
+        "test/unit/trying.test.ts": {
+          "measured": 0.23,
+          "ceiling": 5.3
+        },
         "test/unit/turns.test.ts": {
           "measured": 0.04,
           "ceiling": 5.1
@@ -656,6 +676,10 @@
         "test/unit/wall.test.ts": {
           "measured": 0.13,
           "ceiling": 5.2
+        },
+        "test/unit/why-failed.test.ts": {
+          "measured": 0.03,
+          "ceiling": 5.1
         },
         "test/unit/words.test.ts": {
           "measured": 0.01,
@@ -801,6 +825,10 @@
         "test/integration/drill-executor-process.test.ts": {
           "measured": 11.61,
           "ceiling": 17.5
+        },
+        "test/integration/drill-find-checks.test.ts": {
+          "measured": 11.92,
+          "ceiling": 17.9
         },
         "test/integration/drill-holdout-case-names.test.ts": {
           "measured": 4.35,
@@ -1035,6 +1063,10 @@
           "measured": 0.16,
           "ceiling": 5.2
         },
+        "test/unit/changed-scripts.test.ts": {
+          "measured": 0.02,
+          "ceiling": 5.1
+        },
         "test/unit/checks-file.test.ts": {
           "measured": 0.01,
           "ceiling": 5.1
@@ -1103,7 +1135,15 @@
           "measured": 1.95,
           "ceiling": 7
         },
+        "test/unit/find-checks.test.ts": {
+          "measured": 0.01,
+          "ceiling": 5.1
+        },
         "test/unit/format.test.ts": {
+          "measured": 0.01,
+          "ceiling": 5.1
+        },
+        "test/unit/found-checks.test.ts": {
           "measured": 0.01,
           "ceiling": 5.1
         },
@@ -1311,6 +1351,10 @@
           "measured": 0.36,
           "ceiling": 5.4
         },
+        "test/unit/trying.test.ts": {
+          "measured": 0.23,
+          "ceiling": 5.3
+        },
         "test/unit/turns.test.ts": {
           "measured": 0.04,
           "ceiling": 5.1
@@ -1329,6 +1373,10 @@
         },
         "test/unit/wall.test.ts": {
           "measured": 0.1,
+          "ceiling": 5.1
+        },
+        "test/unit/why-failed.test.ts": {
+          "measured": 0.05,
           "ceiling": 5.1
         },
         "test/unit/words.test.ts": {
