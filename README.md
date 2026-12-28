@@ -159,6 +159,23 @@ An order begins when everything it depends on is done, from those results; nothi
 
 When an order waits for you, answer with `vigivela reply`, or decide with `approve`, `return`, `cancel`, `retry` or `fail`. One that has used up its attempts with little missing gets more with `vigivela retry <orderId> --attempts 2`. One that ended without a result can be taken up again: `vigivela submit "…" --from <orderId>` (or `vigivela series add <seriesId> "…" --from <orderId>`) places a new order that goes on from the files the closed one made, where orders have a branch of their own. `vigivela doctor` changes nothing and says what would block an order. `vigivela help` lists every command and option.
 
+**Being told when an order needs you.** An order that has a question, or that stopped, waits until you look. Vigivela can run a program of yours once each time that happens. It has none of its own: how you want to be reached is yours to say. On a Mac this one shows a notice on the screen. Save it as `vigivela-notify-me` in a directory on your `PATH`, such as `~/.local/bin`, and make it executable (`chmod +x`):
+
+```sh
+#!/bin/sh
+# Shows what Vigivela says as a notice on this Mac's screen.
+text=$(plutil -extract text raw -o - -) || exit 1
+osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "Vigivela" sound name "Glass"' -e 'end run' -- "$text"
+```
+
+Then name it. It is tried at once and kept only when that goes through:
+
+```sh
+vigivela setup --notify me
+```
+
+The program gets one JSON object on its standard input, whose `text` is a whole sentence, so any program that sends a mail or a chat message does as well. The Mac shows such a notice under the name of its Script Editor, and only where you let that show notices (System Settings, Notifications).
+
 When Claude Code reaches a usage limit of the subscription (the five-hour or the weekly one), the order uses none of its attempts: the service waits until the limit resets and goes on by itself.
 
 **Extra usage costs money.** If usage credits (extra usage) are turned on for your Claude account, Claude Code goes on past the plan's limits at pay-as-you-go prices, and Vigivela cannot tell from Claude Code when that happens. Turn them off, or set a monthly spending limit, in your Claude account if you want a subscription's work never to cost more.
