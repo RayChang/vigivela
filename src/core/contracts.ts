@@ -570,6 +570,51 @@ export interface ChecksView {
   ordersAgreedBefore?: OrderAgreedBefore[];
 }
 
+// What a check looks at; `all` where one command does several of these.
+export type CheckKind = 'lint' | 'format' | 'types' | 'test' | 'build' | 'all';
+
+// A command of the project that looks like one of its checks, found by reading its files (project/find-checks.ts).
+export interface FoundCheck {
+  // The name it gets among the project's checks.
+  name: string;
+  kind: CheckKind;
+  run: string[];
+  // Where in the project it stands, once for each place.
+  from: string[];
+  // When it is tried: 1 at once; 2 and 3 (one part of a kind, such as `test:unit`) only while nothing of its kind passed.
+  turn: 1 | 2 | 3;
+}
+
+// What looks like a check too and is not tried, with the reason.
+export interface LeftOut {
+  what: string;
+  from: string;
+  why: string;
+}
+
+// Why a command did not pass when it was tried. Only `project` may be a fault of the project's files.
+export interface FailedTry {
+  why: 'program' | 'version' | 'packages' | 'time' | 'project';
+  // One or two sentences, with the command that helps where there is one.
+  say: string;
+  // The last lines it printed.
+  tail: string[];
+}
+
+// `vigivela checks find --json`: nothing of it was run.
+export interface ChecksFound {
+  schemaVersion: typeof SCHEMA_VERSION;
+  projectId: ProjectId;
+  // The commit that was read, from which orders start; null where they work in the project's own directory.
+  commit: string | null;
+  found: FoundCheck[];
+  leftOut: LeftOut[];
+  // The accepted checks that run a command which was found.
+  registered: string[];
+  // Of `commit` and `found`: what the owner says yes to.
+  digest: string;
+}
+
 // An order that was agreed before its owner accepted `checks`. `held`: they are criteria of its agreement now. Otherwise
 // its result was made already: they become so when it is worked on again.
 export interface OrderAgreedBefore {
