@@ -38,6 +38,7 @@
 - [[decisions/judging-roles|The judging roles (resolver, evaluator, arbiter)]] — Stage 5 gives three gates to roles that judge: each is a separate call, the service checks what it returns, and a person stays the fallback.
 - [[decisions/machine-setup|Setting up a machine (setup, doctor, the try-out)]] — What is true of a machine is settled once and kept as machine settings with their history; the payer is always the owner's word, and a default is saved only after a try-out answered or was declined.
 - [[decisions/worker-runs-checks|The worker runs the project's checks]] — While it works the agent may have the accepted checks run by name, behind a second wall; how the request travels, what of version control it can read, and why both looks are always made.
+- [[decisions/orders-that-stop|What real orders showed, and what a call is told]] — Skills are named and opened when needed, questions have an allowance of their own, ready is not in need, a copy takes short turns, and what a check hides stays out of every output
 - [[decisions/owner-notices|Telling the owner that an order waits]] — A command that ends when an order waits serves everybody; a program the owner names is run once for each wait, told only fixed sentences, and can change nothing.
 
 ## lessons

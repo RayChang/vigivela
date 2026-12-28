@@ -5,10 +5,12 @@ Asked for on 2026-12-28: write the design, then have a fresh agent check it with
 - [x] Read the code for each of the eight; try what could be tried (`trials/results.md`)
 - [x] Write the design
 - [x] A fresh agent checked it (`review.md`), and it was corrected by what was found
-- [ ] `/cove` itself: only the user can start it (`disable-model-invocation`); their choice
-- [ ] The user agrees to the design and to the sentences of the specification
-- [ ] Slices 1, 3, 2 + 5 + 8, 4, 6, 7 (each red first, committed when done)
-- [ ] A fresh verifier; the whole suite once on both machines; one real order
+- [x] `/cove` itself: only the user can start it (`disable-model-invocation`). They began without it
+- [x] The user agrees to the design and to the sentences of the specification ("approve", 2026-12-28), with six small orders on the plan's quota for item 7. Pushing and releasing need their word again
+- [x] 1 (`3b85279`) · 3 (`55cc466`, `a0504af`) · 2 (`acbc811`) · 8 (`eb7bd04`) · 5 (`6b0e223`) · 4 (`802fc7d`, `3ed8fbb`) · 6 (`34be75f`) · 7 (`53d2aa5` sources left out, `59702c2` skills by name, after the trial)
+- [ ] A fresh verifier
+- [ ] By hand: a whole order on 54,000 files, with a client that asks all the while
+- [ ] The whole suite once on both machines; one real order
 - [ ] The user's word for the release
 
 ## Acceptance
@@ -19,7 +21,12 @@ Asked for on 2026-12-28: write the design, then have a fresh agent check it with
 
 ## Working notes
 
-- `node_modules` in this worktree is a link to the one of `feature-worker-runs-commands`; it is not to be committed. Run `bun install` before building in earnest.
+- Files up to 1 MB are copied in one step and larger ones with the asynchronous `copyFile`: the asynchronous one for every file took far longer for tens of thousands of small files, and one large file held the service. `OneAtATime` is exclusive for each directory: a copy and an import of the same one never overlap, two copies of it wait for each other too.
+- A comparison also ends at a stop of the service. What was not brought in is done again after the restart from the kept copy.
+- What the answer to placing says of the program that tells the owner is read at that moment and not kept with the answer (`withTeller`), so a repeated request is told how it is then.
+- A skill's text is compared with what the service's own reader would give at that path in the order's files; the reader for brokered executors is the narrowest one, so it decides for all.
+- The program for a Linux desktop (`notify-send`), which the design names for the README, is left out: there is none here to try it on, and it was to be tried before it is printed.
+- Trials that let Claude Code write must not lie below a `.claude` directory: it writes nothing there without an approval, and the order stops with a question. Two runs of the trial of item 7 were void for that.
 - Assumption: an order's files lie on a disk without copy-on-write clones on this server (ext4), so the copy cannot be made faster by cloning. To falsify: time `cp --reflink=always`.
 
 ## Results

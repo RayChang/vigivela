@@ -4,6 +4,9 @@
 
 ---
 
+## [2026-12-28] capture | What real orders showed
+- `decisions/orders-that-stop.md` (new): the reasons behind 0.6.1 and what its trials showed and did not.
+
 ## [2026-12-28] capture | The worker runs the project's checks
 - `decisions/worker-runs-checks.md` (new): the reasons and what the trials showed.
 - `decisions/sandbox-runtime-wall.md`: "The agent still runs no commands" is outdated in part.
