@@ -36,6 +36,7 @@ test('what a program checked is a point for every later order, what the evaluato
   const one = shown(1, [says('A', 'a.txt'), says('OPEN', 'a.txt'), judged('J'), person, runs('check:unit', 'unit', true)], ['a.txt'], {}, ['OPEN']);
   assert.deepEqual(ids(pointsOf([one], false)), ['earlier:1:A', 'earlier:1:check:unit']);
   assert.deepEqual(ids(pointsOf([one], true)), ['earlier:1:A', 'earlier:1:J', 'earlier:1:check:unit']);
+  assert.deepEqual(ids(pointsOf([shown(1, [judged('check:SCRIPTS')], ['package.json'])], true)), [], 'it speaks of the change of that order');
   assert.deepEqual(pointsOf([one], false)[0]?.criterion.from, { orderId: 'ord_1', place: 1, criterionId: 'A' });
 
   // The second carries the first's and gives one up: the third gets each point once, under the first's place.

@@ -90,6 +90,13 @@ test('what nothing confirmed comes with how to try it and what the second look s
   assert.match(asMarkdown(requestText(half, order('讓選單可以關閉'), 'x')), /^## 請注意\n\n有一個看過這份成果的 AI 無法判斷：It looks right on a phone\n\n/);
 });
 
+test("what an order changed of what the project's checks run stands at the top, old text and new", () => {
+  const changedScripts = [{ path: 'package.json', name: 'test', before: 'bun test', after: 'echo `date`' }, { path: 'package.json', name: 'lint', before: 'eslint .', after: null }, { path: 'Makefile', name: null, before: null, after: null }];
+  const first = (goal: string) => requestText({ ...report, finalReview: { ...report.finalReview, changedScripts } } as unknown as DeliveryReport, order(goal), 'x').parts[0];
+  assert.deepEqual(first('Let it close'), { about: 'note', heading: 'Please note', lines: ["This changes what the project's own checks run: `package.json`, test: `bun test` → `echo 'date'`; `package.json`, lint: `eslint .` → gone; `Makefile`"] });
+  assert.deepEqual(first('讓選單可以關閉')?.lines, ["這次改動了專案自己的檢查所執行的內容：`package.json` 的 test：`bun test` → `echo 'date'`；`package.json` 的 lint：`eslint .` → 已移除；`Makefile`"]);
+});
+
 test('where more than 1 in 10 of the last results had a fault, each request says so first', () => {
   const text = (goal: string, tooMany: boolean): string => asMarkdown(requestText(report, order(goal), 'x', { orders: 12, faults: 2, tooMany }));
   assert.match(text('Let the menu close.', true), /^## Please note\n\nOf the last 12 results taken in here, 2 had a fault: more than 1 in 10\.\n\n## What this does/);

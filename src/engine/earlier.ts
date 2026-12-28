@@ -14,6 +14,7 @@ import { getRevision } from '../store/engine.ts';
 import { listReviews } from '../store/execution.ts';
 import { getOrderById, type OrderRow } from '../store/orders.ts';
 import { placeInSeries } from '../store/series.ts';
+import { SCRIPTS_POINT } from './changed-scripts.ts';
 import { hiddenPathsOf, hiddenToolProblems } from './holdout.ts';
 import { acceptedTogether, evaluatorCriteria } from './judging.ts';
 import { commandCheckFrom, resolveCriteria, type ResolvedCriteria } from './registered.ts';
@@ -24,8 +25,9 @@ export const EARLIER_PREFIX = 'earlier:';
 // The ID under which a point of the order at a place goes on.
 export const earlierId = (place: number, criterionId: string): string => `${EARLIER_PREFIX}${place}:${criterionId}`;
 
-// The points an agreement has of its own.
-export const ownCriteria = (agreement: { criteria: readonly Criterion[] }): Criterion[] => agreement.criteria.filter((c) => c.from === undefined);
+// The points an agreement has of its own. Whether the checks still prove the same speaks of one order's change alone, and a
+// later order that changes them has that point itself.
+export const ownCriteria = (agreement: { criteria: readonly Criterion[] }): Criterion[] => agreement.criteria.filter((c) => c.from === undefined && c.id !== SCRIPTS_POINT);
 
 // An order whose result the next one starts from, and which of its criteria passed.
 export interface Shown {

@@ -1552,6 +1552,13 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE attempts ADD COLUMN checks_not_given TEXT;
     `,
   },
+  {
+    // reviews.changed_scripts (JSON): what the order had changed by then of the scripts that the project's checks run.
+    version: 36,
+    sql: `
+      ALTER TABLE reviews ADD COLUMN changed_scripts TEXT CHECK (changed_scripts IS NULL OR json_valid(changed_scripts));
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

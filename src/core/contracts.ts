@@ -1601,6 +1601,18 @@ export interface Review {
   removed?: string[];
   // Who looked at it, where the order is delivered without its owner being asked. Absent everywhere else.
   looks?: ReviewLook[];
+  // What the order changed, by then, of the scripts that the project's checks run. Absent where it changed none.
+  changedScripts?: ChangedScript[];
+}
+
+// A script that a check of the project may run, as it was when the order began and as the review found it.
+export interface ChangedScript {
+  path: string;
+  // The script of a package.json; null for a file that is compared as a whole, whose text is not given.
+  name: string | null;
+  // Null where there was no such script, or is none any more.
+  before: string | null;
+  after: string | null;
 }
 
 // One of the two looks at a result: made (`why` is null), or why it was not. A look nothing asked for is not listed.

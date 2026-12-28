@@ -30,6 +30,8 @@ const FILES = {
   '.github/workflows/ci.yml': ['on: [push]', 'jobs:', '  all:', '    runs-on: ubuntu-latest', '    steps:', '      - uses: actions/checkout@v4', '      - run: sh tools/lint.sh', '      - run: sh tools/check.sh', '      - run: sh tools/test.sh', ''].join('\n'),
   // Needs what git ignores.
   'tools/lint.sh': 'sh installed/tool.sh\n',
+  // Any of the scripts above might call this.
+  'package.json': '{"scripts":{"generate":"echo one"}}\n',
   // Writes beside the files it reads.
   'tools/check.sh': 'cat app.txt > .cache || exit 1\n',
   // Fails until data.txt is put right.
@@ -55,6 +57,7 @@ test.skipIf(!canTalk)('the checks of a project are found, tried at one word of i
       writes: 'work_copy',
       scenarios: [
         { match: 'does not pass on the project', intake: [drafted('Put the data right', 'data.txt', [named('tools-test')])], execute: [writes('data.txt', 'right\n')] },
+        { match: 'generator', intake: [drafted('Change the generator', 'package.json', [exists('package.json')])], execute: [writes('package.json', '{"scripts":{"generate":"true","more":"echo"}}\n')] },
         { match: 'reword', intake: [drafted('Reword the app', 'app.txt', [exists('app.txt')])], execute: [writes('app.txt', 'bad\n'), writes('app.txt', 'good, and reworded\n')] },
       ],
     },
@@ -141,5 +144,17 @@ test.skipIf(!canTalk)('the checks of a project are found, tried at one word of i
   const orderId = await submit(d, 'Please reword the app');
   assert.equal((await finished(orderId)).outcome, 'succeeded');
   assert.deepEqual(queryDb(d.sb, "SELECT criterion_id, json_extract(result, '$.exitCode') AS exit_code FROM check_runs WHERE order_id = ? AND check_name = 'tools-lint' ORDER BY rowid", orderId), [{ criterion_id: 'check:tools-lint', exit_code: 1 }, { criterion_id: 'check:tools-lint', exit_code: 0 }]);
+  // One that changes what a check may run passes them all, and still waits for its owner: nobody else looked at that.
+  const quiet = await submit(d, 'Please change the generator');
+  const proposed = await until(d, quiet, 'the proposal', pendingKind('approve_revision'));
+  await decideOk(d, 'approve', quiet, proposed.stateVersion);
+  const asked = await until(d, quiet, 'the question about the checks', pendingKind('judge_criteria'));
+  assert.deepEqual(asked.latestReview?.criteria.map((c) => [c.criterionId, c.result]), [['A', 'pass'], ['check:tools-check', 'pass'], ['check:tools-lint', 'pass'], ['check:tools-test', 'pass'], ['check:SCRIPTS', 'pending']]);
+  assert.deepEqual(asked.latestReview?.changedScripts, [{ path: 'package.json', name: 'generate', before: 'echo one', after: 'true' }]);
+  assert.match((await runCli(d.sb, d.project, ['status', quiet])).stdout, /This order changed what the project's own checks run[\s\S]*package\.json, script generate: was "echo one", is now "true"/);
+  await decideOk(d, 'approve', quiet, asked.stateVersion);
+  await decideOk(d, 'take', quiet, (await until(d, quiet, 'the result', pendingKind('take_in'))).stateVersion);
+  await until(d, quiet, 'closure', inState('closed'));
+  assert.match((await runCli(d.sb, d.project, ['report', quiet])).stdout, /^ {2}checks changed: package\.json, script generate: was "echo one", is now "true"$/m);
   await waitFor('the directory of the order to go', async () => (treesOf(d).length === 1 ? true : undefined));
 });

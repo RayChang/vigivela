@@ -11,6 +11,7 @@ import {
   type CriterionReview,
   type DeliveryReport,
   type LeftOutChange,
+  type ChangedScript,
   type ReviewLook,
   type Observation,
   type ObservationKind,
@@ -288,9 +289,9 @@ export function listArtifacts(db: Database, orderId: string, attemptId?: string)
 
 export function insertReview(db: Database, orderId: string, attemptId: string, review: Review): void {
   db.query(
-    `INSERT INTO reviews (review_id, order_id, revision, attempt_id, sequence, artifacts, created_at, looks)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(review.reviewId, orderId, review.revision, attemptId, review.attempt, JSON.stringify(review.artifacts), review.createdAt, review.looks ? JSON.stringify(review.looks) : null);
+    `INSERT INTO reviews (review_id, order_id, revision, attempt_id, sequence, artifacts, created_at, looks, changed_scripts)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(review.reviewId, orderId, review.revision, attemptId, review.attempt, JSON.stringify(review.artifacts), review.createdAt, review.looks ? JSON.stringify(review.looks) : null, review.changedScripts ? JSON.stringify(review.changedScripts) : null);
   for (const c of review.criteria) {
     db.query(
       `INSERT INTO criterion_results (review_id, criterion_id, result, tested_version, evidence, reviewer, decided_at)
@@ -344,8 +345,8 @@ export function judgeCriterion(
 
 export function listReviews(db: Database, orderId: string, revision?: number): Review[] {
   const reviews = db
-    .query<{ review_id: string; revision: number; sequence: number; artifacts: string; created_at: string; looks: string | null; candidate: number; import: string | null }, [string]>(
-      `SELECT r.review_id, r.revision, r.sequence, r.artifacts, r.created_at, r.looks, a.number AS candidate, a.import AS import
+    .query<{ review_id: string; revision: number; sequence: number; artifacts: string; created_at: string; looks: string | null; changed_scripts: string | null; candidate: number; import: string | null }, [string]>(
+      `SELECT r.review_id, r.revision, r.sequence, r.artifacts, r.created_at, r.looks, r.changed_scripts, a.number AS candidate, a.import AS import
        FROM reviews r JOIN attempts a ON a.attempt_id = r.attempt_id WHERE r.order_id = ? ORDER BY r.revision, r.sequence`,
     )
     .all(orderId)
@@ -376,6 +377,7 @@ export function listReviews(db: Database, orderId: string, revision?: number): R
       leftOut: r.import ? (JSON.parse(r.import) as { leftOut: LeftOutChange[] }).leftOut : [],
       removed: r.import ? (JSON.parse(r.import) as { removed: string[] }).removed : [],
       ...(r.looks ? { looks: JSON.parse(r.looks) as ReviewLook[] } : {}),
+      ...(r.changed_scripts ? { changedScripts: JSON.parse(r.changed_scripts) as ChangedScript[] } : {}),
     };
   });
 }

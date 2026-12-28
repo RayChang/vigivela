@@ -1,5 +1,5 @@
 // Words a person reads for what the records hold: the service's sentences and the command line use the same ones.
-import type { Brief, HostingService, OrderView, ProjectRemote, StalePackages } from './contracts.ts';
+import type { Brief, ChangedScript, HostingService, OrderView, ProjectRemote, StalePackages } from './contracts.ts';
 
 // An executor by the name a person knows it by. Where a person is to type the name, it stays as it is stored.
 export const executorName = (executor: string): string => (executor === 'claude-code' ? 'Claude Code' : executor === 'model-api' ? 'the model API' : executor === 'codex-cli' ? 'Codex CLI' : executor);
@@ -51,4 +51,11 @@ export function staleWords({ lock, count, packages }: StalePackages): string {
   const each = packages.map((p) => `${p.name}${p.in === '' ? '' : ` for ${p.in}`} is ${p.installed ?? 'not installed'}${p.installed === null ? '' : ` and not ${p.wanted}`}`);
   const more = count - packages.length;
   return `the packages installed in the project are not the ones in ${lock}: ${each.join(', ')}${more > 0 ? `, and ${more} more` : ''}`;
+}
+
+// What an order changed of the scripts that the project's checks run, one line for each.
+export function changeWords({ path, name, before, after }: ChangedScript): string {
+  if (name === null) return `${path} was changed`;
+  const now = after === null ? 'is gone' : `is now ${JSON.stringify(after)}`;
+  return `${path}, script ${name}: ${before === null ? 'is new' : `was ${JSON.stringify(before)}`}, ${before === null ? `and ${now}` : now}`;
 }

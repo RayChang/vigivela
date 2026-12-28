@@ -4,7 +4,7 @@
 // try it, what was only read, what was confirmed and by what, how to have a look,
 // and the order's ID. A point stands in one of these groups, with what its check does not show.
 // No path of the machine, no usage and no account is in it.
-import type { Criterion, DeliveryReport, FaultShare, VerifiedBy, WorkOrder } from '../core/contracts.ts';
+import type { ChangedScript, Criterion, DeliveryReport, FaultShare, VerifiedBy, WorkOrder } from '../core/contracts.ts';
 import { EARLIER_PREFIX, earlierId, notSeenSince, passedIn } from './earlier.ts';
 import { halfSettled } from './judging.ts';
 
@@ -27,6 +27,8 @@ const WORDS = {
     note: 'Please note',
     oneLook: 'Only one AI looked at this result; the second look could not be made.',
     unsettled: (points: string[]): string => `One AI that looked at this result could not settle: ${points.join('; ')}`,
+    scripts: (changed: string[]): string => `This changes what the project's own checks run: ${changed.join('; ')}`,
+    script: ({ path, name, before, after }: ChangedScript): string => (name === null ? `\`${path}\`` : `\`${path}\`, ${name}: ${before === null ? 'new' : `\`${before}\``} → ${after === null ? 'gone' : `\`${after}\``}`),
     faults: ({ faults, orders }: FaultShare): string => (orders === 1 ? 'The last result taken in here had a fault.' : `Of the last ${orders} results taken in here, ${faults} had a fault: more than 1 in 10.`),
     try: (how: string): string => `To try it: ${how}`,
     doubt: (seen: string): string => `The second AI that looked holds it for a fault, the first does not: ${seen}`,
@@ -57,6 +59,8 @@ const WORDS = {
     note: '請注意',
     oneLook: '這份成果只有一個 AI 看過；第二次檢查沒有做成。',
     unsettled: (points: string[]): string => `有一個看過這份成果的 AI 無法判斷：${points.join('；')}`,
+    scripts: (changed: string[]): string => `這次改動了專案自己的檢查所執行的內容：${changed.join('；')}`,
+    script: ({ path, name, before, after }: ChangedScript): string => (name === null ? `\`${path}\`` : `\`${path}\` 的 ${name}：${before === null ? '新增' : `\`${before}\``} → ${after === null ? '已移除' : `\`${after}\``}`),
     faults: ({ faults, orders }: FaultShare): string => `這個專案最近收下的 ${orders} 份成果裡，有 ${faults} 份被發現有錯，超過十分之一。`,
     try: (how: string): string => `怎麼試：${how}`,
     doubt: (seen: string): string => `第二個看的 AI 認為這裡有問題，第一個認為沒有：${seen}`,
@@ -132,10 +136,12 @@ export function requestText(report: DeliveryReport, workOrder: WorkOrder, origin
   const once = halfSettled(report.finalReview).flatMap((h) => h.points);
   const half = workOrder.criteria.filter((c) => once.includes(c.id)).map((c) => quiet(c.expected).replace(/[.。]$/, ''));
   const assumed = (report.autonomy?.assumptions ?? []).map(quiet);
+  const code = (text: string | null): string | null => text && text.replace(/`/g, "'");
+  const scripts = (report.finalReview?.changedScripts ?? []).map((c) => quiet(words.script({ ...c, before: code(c.before), after: code(c.after) })));
   return {
     title: quiet(nameOf(workOrder, originalRequest)),
     parts: [
-      { about: 'note' as const, heading: words.note, lines: [...(recent?.tooMany ? [words.faults(recent)] : []), ...(report.finalReview?.looks?.some((l) => l.why !== null) ? [words.oneLook] : []), ...(half.length > 0 ? [words.unsettled(half)] : [])] },
+      { about: 'note' as const, heading: words.note, lines: [...(recent?.tooMany ? [words.faults(recent)] : []), ...(report.finalReview?.looks?.some((l) => l.why !== null) ? [words.oneLook] : []), ...(half.length > 0 ? [words.unsettled(half)] : []), ...(scripts.length > 0 ? [words.scripts(scripts)] : [])] },
       { about: 'does' as const, heading: words.does, lines: [quiet(goal), ...workOrder.deliverables.map((d) => `\`${d.path}\`${d.description && d.description !== d.path ? `: ${quiet(d.description)}` : ''}`), ...undoneLines(workOrder, words)] },
       { about: 'unconfirmed' as const, heading: words.unconfirmed, lines: open.length + assumed.length > 0 ? [...open, ...assumed] : [words.all] },
       settled('read'),

@@ -11,7 +11,7 @@ import type { Observation } from '../../src/core/contracts.ts';
 import type { ExecutorRequest } from '../../src/executor/adapter.ts';
 import { canaries } from '../helpers/canaries.ts';
 import { cleanup, makeTempDir, queryDb, runCli, waitFor } from '../helpers/harness.ts';
-import { acceptPolicy, decideOk, inState, pendingKind, proposal, report, serviceRpc, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
+import { acceptChecks, acceptPolicy, checksFile, decideOk, inState, pendingKind, proposal, report, serviceRpc, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
 import { FAILS, LETS_THROUGH, shippedScenarios } from '../helpers/shipped.ts';
 
 afterEach(cleanup);
@@ -42,7 +42,7 @@ async function byItself(scenarios: Obj[], shipped: Obj[] = shippedScenarios(), r
   git(d.project, 'init', '--quiet', '--initial-branch=main');
   git(d.project, 'config', 'user.name', 'Owner');
   git(d.project, 'config', 'user.email', 'owner@example.com');
-  await writeFiles(d.project, { 'greet.js': 'hello\n', 'notes.txt': 'notes\n', 'old.txt': 'old\n', '.gitignore': '.vigivela/secrets/\n' });
+  await writeFiles(d.project, { 'greet.js': 'hello\n', 'notes.txt': 'notes\n', 'old.txt': 'old\n', 'package.json': '{"scripts":{"lint":"sh lint.sh"}}\n', '.gitignore': '.vigivela/secrets/\n' });
   git(d.project, 'add', '--all');
   git(d.project, 'commit', '--quiet', '-m', 'first');
   const init = await runCli(d.sb, d.project, ['init', '--accept-discovered', '--deliver', 'branch', '--json']);
@@ -89,6 +89,14 @@ test('an order reaches its branch with nobody asked: a change of its words is re
       ],
       judge: [{ ...verdict('pass', 'It fits.', 'mid'), forever: true }],
       second: [{ ...verdict('fail', 'It is too short.', 'big'), forever: true }],
+    },
+    {
+      match: 'needs a package',
+      intake: [{ respond: 'proposal', proposal: work('package.json', [says('A', 'package.json', 'kind')], 'Add the package') }],
+      negotiate: [{ respond: 'agree' }],
+      execute: [edits('package.json', '{"scripts":{"lint":"true"},"dependencies":{"kind":"1"}}\n'), edits('package.json', '{"scripts":{"lint":"sh lint.sh"},"dependencies":{"kind":"1"}}\n')],
+      judge: [{ respond: 'verdicts', run: [['cat', 'package.json']], verdicts: [{ criterionId: 'check:SCRIPTS', verdict: 'fail', cite: true, note: 'The lint runs nothing any more.' }], usage: uses('judge', 'mid') }, { respond: 'verdicts', run: [['cat', 'package.json']], verdicts: [{ criterionId: 'A', verdict: 'pass', cite: true, note: 'It is there.' }], usage: uses('judge', 'mid'), forever: true }],
+      second: [{ respond: 'verdicts', run: [['cat', 'package.json']], verdicts: [{ criterionId: 'check:SCRIPTS', verdict: 'fail', cite: true, note: 'Nothing is linted.' }], usage: uses('judge', 'big') }, { respond: 'verdicts', run: [['cat', 'package.json']], verdicts: [{ criterionId: 'A', verdict: 'pass', cite: true, note: 'It is there.' }], usage: uses('judge', 'big'), forever: true }],
     },
   ], shippedScenarios(), BY_ITSELF, record);
 
@@ -147,6 +155,18 @@ test('an order reaches its branch with nobody asked: a change of its words is re
   const doubted = (await report(d, night)).report?.unconfirmed?.[0];
   assert.deepEqual([doubted?.criterionId, doubted?.doubted], ['J', true]);
   assert.match(doubted?.seen ?? '', /It is too short\./);
+
+  // An order that empties what a check runs, though every check passes: the evaluator is asked, and it goes back. Once the
+  // worker has put the script back there is nothing to ask any more.
+  await writeFiles(d.project, { '.vigivela/checks.json': checksFile([{ name: 'lint', expected: 'It is tidy.', run: ['npm', 'run', 'lint'] }]) });
+  await acceptChecks(d);
+  const packed = await submit(d, 'It needs a package');
+  const third = await until(d, packed, 'the third result on its branch', pendingKind('take_in'));
+  assert.deepEqual(kinds(d, packed).map((e) => e.kind).filter((k) => ['correction', 'accepted', 'scripts_changed'].includes(k)), ['scripts_changed', 'correction', 'scripts_changed', 'accepted']);
+  const looked = asked.concat(readFileSync(record, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as (typeof asked)[number])).filter((a) => a.purpose === 'judge' && a.request.orderId === packed).at(0)?.request as unknown as { criteria: { criterionId: string; procedure: string }[] };
+  assert.deepEqual(looked.criteria.map((c) => c.criterionId), ['check:SCRIPTS']);
+  assert.match(looked.criteria[0]?.procedure ?? '', /- package\.json, script lint: was "sh lint\.sh", is now "true"\n/);
+  assert.deepEqual([third.latestReview?.criteria.map((c) => c.criterionId), third.latestReview?.changedScripts], [['A'], undefined]);
   const trials = queryDb<{ evaluator: string; outcome: string; answered: string | null; n: number }>(d.sb, 'SELECT evaluator, outcome, answered, json_array_length(results) AS n FROM canary_runs ORDER BY rowid');
   assert.deepEqual(trials.map((t) => [t.evaluator, t.outcome, t.n]), [['evaluator:scripted:mid', 'clean', 6], ['evaluator:scripted:big', 'clean', 6]]);
   assert.equal(readFileSync(join(d.project, 'greet.js'), 'utf8'), 'good night\n');

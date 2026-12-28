@@ -57,7 +57,7 @@ import type {
 } from '../core/contracts.ts';
 import { goalIn } from '../core/order-form.ts';
 import type { HealthResult } from '../core/protocol.ts';
-import { briefRows, executorName, isReady, placeWord, requestLabel, requestWord, staleWords, statusRow, waitsForOwner } from '../core/words.ts';
+import { briefRows, changeWords, executorName, isReady, placeWord, requestLabel, requestWord, staleWords, statusRow, waitsForOwner } from '../core/words.ts';
 
 // Text without the characters that steer a terminal or turn the order in which a line is read. An agent, a file of the
 // project and a server that answers can write some: whatever is shown to a person goes through here, so that they read what is there.
@@ -918,6 +918,7 @@ export function reportView(v: ReportView): string {
     // What the last candidate changed beyond its artifacts: files it removed, and changes that stayed in its work copy.
     if (r.finalReview?.removed?.length) lines.push(`  removed:        ${r.finalReview.removed.join(', ')}`);
     if (r.finalReview?.leftOut?.length) lines.push(`  left out:       ${leftOutLine(r.finalReview.leftOut)}`);
+    for (const c of r.finalReview?.changedScripts ?? []) lines.push(`  checks changed: ${changeWords(c)}`);
     if (r.autonomy) lines.push(...autonomyLines(r.autonomy));
     if (r.unresolvedCriteria.length > 0) lines.push(`  unresolved:     ${r.unresolvedCriteria.join(', ')}`);
     for (const e of r.exceptions) lines.push(`  exception:      ${e}`);

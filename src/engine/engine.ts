@@ -23,6 +23,7 @@ import type {
   CanarySource,
   CanaryVariant,
   CanaryVariantResult,
+  ChangedScript,
   ChecksTried,
   CommandRun,
   ContextVersion,
@@ -193,6 +194,7 @@ import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolver
 import { additionsOf, admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
 import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS } from './arbiter.ts';
 import { carryOver, objectionText, withAgreement } from './negotiation.ts';
+import { changedIn, holdsScripts, runsByName, scriptsPoint, SCRIPTS_POINT } from './changed-scripts.ts';
 import { CheckTrying, leftTrying, noteTrying, type TryPlace } from './trying.ts';
 import type { Machine } from './why-failed.ts';
 import { evaluatorCriteria, failedBeside, findingsInProject, judgedReviews, judgeFailureSentence, judgeRequest, judgmentConclusion, leftToPerson, RUN_CAP, RUN_EMPTY, RUN_NOT_ALLOWED, RUNS_PER_CALL, runSeconds, type CallRun, type JudgmentConclusion } from './judging.ts';
@@ -2980,6 +2982,34 @@ export class Engine {
     });
   }
 
+  // What the order changed by now of the scripts that the project's accepted checks run (changed-scripts.ts). The point of
+  // the agreement that somebody has to judge for that is made, brought up to date, or taken back where the worker did.
+  private withChangedScripts(row: OrderRow): ChangedScript[] {
+    const root = filesOf(this.db, row);
+    const checks = (latestCheckSet(this.db, row.projectId)?.checks ?? []).filter(runsByName).map((c) => c.name);
+    const paths = checks.length === 0 ? [] : [...latestPerPath(listArtifacts(this.db, row.orderId)).map((a) => a.path), ...this.takenOut(row.orderId, root)];
+    const changed = [...new Set(paths)].filter(holdsScripts).flatMap((path) => {
+      try {
+        const before = readBefore(this.beforeBase, row.orderId, landingPath(root, path));
+        // Nothing is known of what it was: that it was written is all there is to tell.
+        if (before === null) return [{ path, name: null, before: null, after: null }];
+        return changedIn(path, before === 'none' ? null : Buffer.from(before).toString('utf8'), existsSync(join(root, path)) ? readFileSync(resolveForRead(root, path), 'utf8') : null);
+      } catch {
+        return [{ path, name: null, before: null, after: null }];
+      }
+    });
+    const point = changed.length === 0 ? null : scriptsPoint(changed, checks);
+    const held = getRevision(this.db, row.orderId, row.revision)?.workOrder.criteria.find((c) => c.id === SCRIPTS_POINT) ?? null;
+    if (!isDeepStrictEqual(point, held)) {
+      const now = this.now();
+      transaction(this.db, () => {
+        insertAgreementPoint(this.db, row.orderId, row.revision, SCRIPTS_POINT, point, now);
+        this.note(loadOrder(this.db, row.orderId), 'scripts_changed', point === null ? "The scripts that the project's checks run are as they were when the order began." : "The order changed what the project's checks run, so whether they still prove the same is judged too.", { changed });
+      });
+    }
+    return changed;
+  }
+
   // The files the order took out, as far as they are still gone. One that it made itself was never there.
   private takenOut(orderId: string, root: string): string[] {
     const paths = new Set(listOrderAttempts(this.db, orderId, 'execute').flatMap((a) => a.import?.removed ?? []));
@@ -3838,6 +3868,7 @@ export class Engine {
     const attempt = listAttempts(this.db, row.orderId, row.revision, 'execute')
       .filter((a) => a.appliedAt && a.response?.kind === 'result')
       .at(-1);
+    const changedScripts = attempt ? this.withChangedScripts(row) : [];
     const revision = getRevision(this.db, row.orderId, row.revision);
     if (!attempt || !revision) {
       const at = this.now();
@@ -3942,6 +3973,7 @@ export class Engine {
         total: criteria.length,
         createdAt: now,
         ...(looks ? { looks } : {}),
+        ...(changedScripts.length > 0 ? { changedScripts } : {}),
       };
       insertReview(this.db, row.orderId, attempt.attemptId, review);
       this.log(`order ${row.orderId}: review ${sequence}: ${passed}/${review.total} criteria pass`);
