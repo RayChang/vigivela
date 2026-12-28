@@ -6,13 +6,14 @@ import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, posix, relative, sep } from 'node:path';
-import { SCHEMA_VERSION, type CheckEvidence, type CheckSet, type CommandCheck, type Criterion, type CriterionReview, type RegisteredCheck, type Review, type WorkOrder } from '../../src/core/contracts.ts';
+import { SCHEMA_VERSION, type CheckEvidence, type CheckSet, type CommandCheck, type LeftOutChange, type Criterion, type CriterionReview, type RegisteredCheck, type Review, type WorkOrder } from '../../src/core/contracts.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
 import { digestOf } from '../../src/core/workspace.ts';
 import { reviewCriteria, takeBaseline } from '../../src/engine/checks.ts';
 import { hiddenAt, hiddenDeliverableProblems, hiddenFailure, hiddenPathsOf, hiddenPlaces, hiddenToolProblems, hiddenWriteRefusal, KEPT_BACK, type HiddenPath, workerCriterion, workerReview } from '../../src/engine/holdout.ts';
 import { listProjectDir, readProjectFile, ViewRefusal } from '../../src/engine/projectview.ts';
 import { draftProblems, notRunNow, resolveCriteria, writeRefusal } from '../../src/engine/registered.ts';
+import { failedReview, withoutOutput } from '../../src/engine/sent-back.ts';
 import { additions } from '../../src/engine/sandbox-runtime.ts';
 import { bwrapCommand, type BwrapOptions } from '../../src/engine/wall.ts';
 import { createWorkCopy, workCopyAt } from '../../src/engine/workcopy.ts';
@@ -183,6 +184,23 @@ test('the worker\'s copy of a review leaves the stored review as it is', () => {
   assert.equal(copy.criteria[1]?.evidence?.observed, 'exit 2.');
   assert.equal(copy.criteria[1]?.evidence?.runs?.length, 1, 'a check that hides nothing keeps its runs');
   assert.deepEqual({ ...copy, criteria: [] }, { ...review, criteria: [] });
+});
+
+test('a kept reason is told without any output once a check hides a path, whatever text was kept, and with what was added after it', () => {
+  const failed = reviewOf('P', 'fail', 'plain: exit 1.');
+  const evidence = failed.evidence as CheckEvidence;
+  const run = { ...(evidence.runs?.[0] as NonNullable<CheckEvidence['runs']>[number]), outputTail: 'wants beta-7731\n' };
+  const review: Review = { reviewId: 'rev_1', revision: 1, attempt: 2, candidate: 2, artifacts: [], criteria: [{ ...failed, evidence: { ...evidence, runs: [run] } }], passed: 0, total: 1, createdAt: NOW };
+  const criteria = [criterion('P', plain, 'The suite passes.')];
+  const leftOut = [{ path: 'b.txt', change: 'write', reason: 'out_of_scope', detail: '', digest: null } as LeftOutChange];
+  const then = failedReview(review, criteria, leftOut, false);
+  assert.match(then, /^Review 2: 0\/1 criteria pass\. Failed: P \(plain: exit 1\. Its output ends: wants beta-7731\)\. Not brought into .*: b\.txt \(outside the deliverables\)$/);
+  const now = failedReview(review, criteria, leftOut, true);
+  assert.equal(now, then.replace('Its output ends: wants beta-7731', `${KEPT_BACK} Passing shows: The suite passes.`));
+  assert.equal(withoutOutput(then, review, criteria, leftOut), now);
+  assert.equal(withoutOutput(`${then}. Two reviews in a row failed the same.`, review, criteria, leftOut), `${now}. Two reviews in a row failed the same.`);
+  assert.equal(withoutOutput(`${now}. Two reviews in a row failed the same.`, review, criteria, leftOut), `${now}. Two reviews in a row failed the same.`, 'kept without output already');
+  assert.equal(withoutOutput('Words of an earlier version: wants beta-7731', review, criteria, leftOut), now, 'nothing is taken over from a text it does not know');
 });
 
 test('the brief says the sentence for a hidden check and the return reason as given, with no output', () => {

@@ -114,11 +114,27 @@ test('`vigivela checks` shows the hidden paths of a check, and the draft carries
   assert.match(text.stdout, /H: The hidden expectation holds\. \[runs sh tools\/check\.sh; check holdout, hidden check\]/);
 });
 
-test('a check set accepted without `hidden` hides nothing: the field reads as an empty list', async () => {
-  const d = await setup(script([]), { ...FILES, [CHECKS]: checksFile([{ name: 'holdout', expected: EXPECTED, run: ['sh', 'tools/check.sh'], dependsOn: ['tools'] }]) });
+test('a check set accepted without `hidden` hides nothing, and once one that hides is accepted, an order that was sent back before is told no output either', async () => {
+  const PLAIN = { name: 'holdout', expected: EXPECTED, run: ['sh', 'tools/check.sh'], dependsOn: ['tools'] };
+  const { executorScript, requests } = await recording([
+    { match: 'fail before', intake: [{ respond: 'proposal', proposal: holdoutProposal({ budget: budget(5) }) }], execute: [WRONG, WRONG, CORRECT] },
+  ]);
+  const d = await setup(executorScript, { ...FILES, [CHECKS]: checksFile([PLAIN]) }, { limits: { reviewRounds: 9 } });
   const view = await checks(d);
   assert.deepEqual(view.accepted?.checks[0]?.hidden, []);
   assert.doesNotMatch((await runCli(d.sb, d.project, ['checks'])).stdout, /hidden:/);
+
+  const orderId = await approved(d, 'fail before');
+  const stopped = await until(d, orderId, 'the stop', inState('blocked'));
+  assert.equal(stopped.waiting?.cause, 'no_progress');
+  assert.ok(String(requests('execute')[1]?.returnReason).includes(SECRET), 'nothing was hidden then: the worker is told what the check printed');
+  await writeFiles(d.project, { [CHECKS]: checksFile([{ ...PLAIN, name: 'later', hidden: HIDDEN }, PLAIN]) });
+  await acceptChecks(d);
+  await decideOk(d, 'retry', orderId, stopped.stateVersion);
+  await until(d, orderId, 'the end', inState('closed'));
+  const third = requests('execute')[2];
+  assert.equal(JSON.stringify(third).includes(SECRET), false, JSON.stringify(third?.returnReason));
+  assert.match(String(third?.returnReason), /^Review 2: 0\/1 criteria pass\. Failed: H \(holdout: exit 1\. .*kept back.*\)\. .*Two reviews in a row/);
 });
 
 // --- 1. Kept from the worker ------------------------------------------------------------------------------

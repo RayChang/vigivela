@@ -201,6 +201,7 @@ import { checkWarnings, draftProblems, notRunNow, pipelinesTouched, pipelineWarn
 import { criteriaOf, earlierPoints, givenUpWords, ownCriteria, passedWords, pointsToTakeOver, type AgreementCriteria } from './earlier.ts';
 import { GOES_ON, goesOnFrom, goingOnFor, TOOK_OVER, tookOver, withTakenOver, type GoesOn, type TookOver } from './going-on.ts';
 import { hiddenAt, hiddenPathsOf, hiddenPlaces, workerCriterion, workerReview } from './holdout.ts';
+import { failedReview, withoutOutput } from './sent-back.ts';
 import { keepFiles, keepNewestCases, readCaseFile, referredVariant, removeCaseFiles, runOutcome, STEERING_NOTE, STEERING_NOTE_PATH, variantResult } from './canaries.ts';
 import { changedLines, dropBefore, keepBefore, keptOrders, readBefore } from './before.ts';
 import { carryExecutable, createWorkCopy, diffWorkCopy, digestOfOpen, readManifest, recordCopyEdit, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy, type WorkCopyDiff } from './workcopy.ts';
@@ -394,6 +395,8 @@ interface CallRefusals extends AttemptRefusals {
 
 // Events whose reason tells the next attempt why the work came back.
 const RETURN_KINDS: readonly string[] = ['correction', 'change_rejected', 'change_denied', 'no_progress', 'rounds', 'out_of_scope', 'protected', 'resolved', 'budget_extended', 'secret_found', CLASHED];
+// Those of them whose reason says what a review failed.
+const OF_A_REVIEW: readonly string[] = ['correction', 'no_progress', 'rounds', 'resolved', 'budget_extended'];
 
 // What the event of a clash holds: the commit that was made from `base`, and the files of the project in it that did not go on top.
 interface ClashPayload {
@@ -2485,7 +2488,7 @@ export class Engine {
     const returned = listEvents(this.db, row.orderId)
       .filter((e) => e.revision === row.revision && (RETURN_KINDS.includes(e.kind) || e.kind === 'change_admitted' || givenAttempts(e) > 0))
       .at(-1);
-    const returnReason = returned?.kind === 'change_admitted' ? changeMade((returned.payload as { kept?: string[] }).kept ?? []) : (returned?.reason ?? null);
+    const returnReason = returned?.kind === 'change_admitted' ? changeMade((returned.payload as { kept?: string[] }).kept ?? []) : returned?.reason ? this.asToldNow(row, returned.kind, returned.reason) : null;
     this.log(`order ${row.orderId}: claim ${claim.claimId} (fence ${claim.fence}) starts execute attempt ${attempt.number}`);
     try {
       await this.bringOver(row, claim, attempt);
@@ -2571,6 +2574,15 @@ export class Engine {
       return { ...review, criteria: review.criteria.filter((c) => same.includes(c.criterionId)) };
     }
     return null;
+  }
+
+  // Why the work came back, as the worker may know it now: a check that hides a path may have been accepted since the
+  // reason was written down with what a check printed.
+  private asToldNow(row: OrderRow, kind: string, reason: string): string {
+    const review = OF_A_REVIEW.includes(kind) && this.hides(row.projectId) ? listReviews(this.db, row.orderId).at(-1) : undefined;
+    if (!review) return reason;
+    const leftOut = listAttempts(this.db, row.orderId, review.revision, 'execute').find((a) => a.number === review.candidate)?.import?.leftOut ?? [];
+    return withoutOutput(reason, review, getRevision(this.db, row.orderId, review.revision)?.workOrder.criteria ?? [], leftOut);
   }
 
   // For an order that was sent back over a clash: its own change to the files that clashed, which stand as the other left them.
@@ -3927,7 +3939,7 @@ export class Engine {
       } else if (failed.length > 0) {
         // A change that was left out may be why a criterion fails: the executor is told.
         const leftOut = attempt.import?.leftOut ?? [];
-        const reason = `Review ${sequence}: ${passed}/${review.total} criteria pass. Failed: ${failed.map((c) => `${c.criterionId} (${failureDetail(workerCriterion(c, revision.workOrder.criteria.find((x) => x.id === c.criterionId), this.hides(row.projectId)))})`).join('; ')}${leftOutNote(leftOut)}`;
+        const reason = failedReview(review, revision.workOrder.criteria, leftOut, this.hides(row.projectId));
         const limits = remainingLimits(this.db, row.orderId, grant);
         // With rules in force the work loop has caps of its own: so many
         // reviews of one order, and two in a row that fail the same criteria.
@@ -7255,34 +7267,6 @@ function endedBecause(refusals: AttemptRefusals): string {
   return refusals.ended === 'refusals_per_attempt'
     ? `${paths.length} writes were refused in this call (${shown}).`
     : `the last writes in a row were all refused (${shown}).`;
-}
-
-const FAILURE_OUTPUT_CHARS = 800;
-
-// What a failed criterion says to the executor that must correct the work. A
-// failed command adds the end of its output: the exit status alone does not
-// say what to fix.
-// What the candidate changed that was not brought into the project, as a
-// sentence for the executor; empty when nothing was left out.
-function leftOutNote(leftOut: readonly LeftOutChange[]): string {
-  if (leftOut.length === 0) return '';
-  const shown = leftOut.slice(0, 20).map((c) => `${c.path} (${c.change === 'delete' ? 'its removal: ' : ''}${LEFT_OUT_WORDS[c.reason]})`);
-  const more = leftOut.length > shown.length ? ` and ${leftOut.length - shown.length} more` : '';
-  return `. Not brought into the project from the work copy: ${shown.join('; ')}${more}`;
-}
-
-const LEFT_OUT_WORDS: Record<LeftOutChange['reason'], string> = {
-  out_of_scope: 'outside the deliverables',
-  protected: 'protected',
-  not_regular: 'not a plain file',
-  too_large: 'too large',
-  conflict: 'the project file changed meanwhile',
-};
-
-function failureDetail(c: CriterionReview): string {
-  const observed = c.evidence?.observed ?? 'no evidence';
-  const output = c.evidence?.runs?.at(-1)?.outputTail.trim() ?? '';
-  return output === '' ? observed : `${observed} Its output ends: ${output.slice(-FAILURE_OUTPUT_CHARS)}`;
 }
 
 // Paths whose version differs between two readings of the same artifacts.
