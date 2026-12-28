@@ -16,7 +16,8 @@ const NAMES: [Kind, RegExp][] = [
   ['all', /^(check|verify|validate|ci)$/],
 ];
 const NOT_A_CHECK = /[:-](watch|ui|coverage|e2e|browser|update|debug|open|headed|dev)\b/;
-const CHANGES = /(^|\s)--(remote|watch|fix|write|update|ui)\b|\|\|\s*(true|exit 0|:)/;
+const CHANGES = /(^|\s)--(remote|watch|fix|write|apply|update|ui)\b|\|\|\s*(true|exit 0|:)/;
+const INSTALL = /^(npm|pnpm|yarn|bun) (ci|install|i)\b|^(python3? -m )?pip3? install\b|^uv sync\b/;
 const EMPTY = /no test specified/;
 const LOCKS: [string, string][] = [['bun.lock', 'bun'], ['bun.lockb', 'bun'], ['pnpm-lock.yaml', 'pnpm'], ['yarn.lock', 'yarn'], ['package-lock.json', 'npm']];
 
@@ -52,19 +53,24 @@ export function find(root: string): { candidates: Candidate[]; left: Left[] } {
     for (const [jobName, job] of Object.entries<any>(flow.jobs ?? {})) for (const step of job.steps ?? []) {
       if (typeof step.run !== 'string') continue;
       const dir = step['working-directory'] ?? job.defaults?.run?.['working-directory'] ?? flow.defaults?.run?.['working-directory'] ?? null;
-      for (const line of step.run.split('\n').map((l: string) => l.trim()).filter(Boolean)) {
+      // One step is one command or none: lines that go on are joined, installing is dropped, and what then has more than one
+      // line (a `cd`, a variable, a loop) is not taken apart.
+      const lines = step.run.replace(/\\\n\s*/g, ' ').split('\n').map((l: string) => l.trim()).filter((l: string) => l !== '' && !l.startsWith('#') && !INSTALL.test(l));
+      if (lines.length > 1) { if (lines.some((l: string) => /\b(test|lint|check|typecheck|build|pytest|vitest|tsc)\b/.test(l))) left.push({ what: lines.join(' ; '), from: `.github/workflows/${file}, job ${jobName}`, why: 'a step of several commands' }); continue; }
+      for (const line of lines) {
         const from = `.github/workflows/${file}, job ${jobName}`;
         const words = line.split(/\s+/);
         const m = /^(?:bun|npm|pnpm|yarn)\s+(?:run\s+)?(?:--?\S+\s+(?:@\S+\s+)?)*([\w:-]+)/.exec(line);
         const tool = /^(?:bunx |npx |uv run |python3? -m |poetry run |hatch run )?(pytest|ruff check|ruff format --check|mypy|pyright|tsc|eslint|biome|vitest|jest|go test|go vet|cargo test|cargo clippy|cargo fmt|make)\b/.exec(line);
         const file2 = /^(?:(?:bash|sh)\s+)?(\.?[\w.\/-]*(test|lint|check)[\w.-]*\.sh)$/.exec(line);
         const kind = file2 ? (file2[2] === 'lint' ? 'lint' : file2[2] === 'test' ? 'test' : 'all') : tool ? ({ pytest: 'test', 'ruff check': 'lint', 'ruff format --check': 'format', mypy: 'types', pyright: 'types', tsc: 'types', eslint: 'lint', biome: 'lint', vitest: 'test', jest: 'test', 'go test': 'test', 'go vet': 'lint', 'cargo test': 'test', 'cargo clippy': 'lint', 'cargo fmt': 'format', make: kindOf(words[1] ?? '') } as Record<string, Kind | null>)[tool[1] as string] ?? null : /^bun test\b/.test(line) ? 'test' : m ? kindOf(m[1] as string) : null;
-        if (kind === null || /^(npm|pnpm|yarn|bun) (ci|install|i)\b/.test(line)) continue;
+        if (kind === null) { if (/\b(test|lint|check|typecheck|pytest|vitest|tsc)\b/.test(line)) left.push({ what: line, from, why: 'not understood' }); continue; }
+        if (/^cargo fmt\b(?!.*--check)/.test(line)) { left.push({ what: line, from, why: 'rewrites files' }); continue; }
         if (/\$|<<|>/.test(line)) { left.push({ what: line, from, why: 'needs a value that only the CI has' }); continue; }
         if (CHANGES.test(line)) { left.push({ what: line, from, why: 'changes something' }); continue; }
         const needs = [...Object.keys(job.services ?? {}).map((n) => `the service ${n}`), ...Object.keys(step.env ?? {}).map((n) => `the variable ${n}`)].join(', ');
         const shell = dir !== null || /[*|;&'"]/.test(line);
-        add({ kind, run: shell ? ['sh', '-c', dir === null ? line : `cd ${dir} && ${line}`] : words, from, script: null, ci: true, ...(needs ? { needs } : {}) });
+        add({ kind, run: shell ? ['sh', '-c', dir === null ? line : `cd ${/^[\w./@-]+$/.test(dir) ? dir : `'${dir.replaceAll("'", `'\\''`)}'`} && ${line}`] : words, from, script: null, ci: true, ...(needs ? { needs } : {}) });
       }
     }
   }

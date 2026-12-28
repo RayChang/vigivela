@@ -7,6 +7,7 @@ Asked for by the user on 2026-12-29 ("開始規劃「新專案自動找出該跑
 - [x] Try: the commands found in three of them, behind the real wall (`trials/try.ts`)
 - [x] Write the design
 - [x] A fresh agent checked it (`review.md`), and it was corrected by what was found
+- [x] The user asked for `/cove` by a clean agent (2026-12-29). The skill refused the agent; what the agent checked in its place is in `review.md`, and the design was corrected again
 - [ ] The user agrees to the design and to the sentences of the specification; they may start `/cove` on it first
 - [ ] Then: a dispatch table for the six slices, and this file gets its acceptance commands for each
 
@@ -21,9 +22,10 @@ Asked for by the user on 2026-12-29 ("開始規劃「新專案自動找出該跑
 - The trials ran on copies under the job's own temporary directory. No command that deploys, migrates or seeds was run (one build is a `--dry-run`). Every command found ran behind the wall, without network; what ran outside it to compare is in `trials/results.md`.
 - Assumption: the owner's yes before the trying is as good as a yes after it, because they cannot judge a command. To falsify: an owner who, shown the result, wants to leave one out. They can take it out of the file afterwards.
 - Assumption: `"."` for every check found costs time only. To falsify: the length of a review in a project with slow checks, for an order that touches documents only.
-- For slice 3: one helper for "applies to this path", used in `standingChecks`, `writeRefusal` and `takeBaseline`. `covers` is shared with `hidden` and `dependsOn` and must not learn `"."`.
+- For slice 3: one helper for "applies to this path", used in `standingChecks` and `writeRefusal`; `takeBaseline` passes over `"."`. `covers` is shared with `hidden` and `dependsOn` and must not learn `"."`.
 - Dropped: a check that becomes a gate by itself once its repair is in the main line (`review.md`, 4).
-- The trials call the wall directly and copy with `cpSync`; the product is to go through `commandChecksOn` and `copyForRun`.
+- The trials call the wall directly and copy with `cpSync`; the product is to share what lies below the rule in `commandChecksOn` (`stillAccepted`), and `copyForRun`.
+- The CI files are read with `Bun.YAML`, so no package is added. A checker saw it work in Bun 1.3.14 (the oldest supported) and 1.4.5, and in a compiled program.
 
 ## Follow-ups for `tasks/open-items.md`, entered when a task commits there
 

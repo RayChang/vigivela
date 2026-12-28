@@ -1,6 +1,6 @@
 # A new project finds its own checks
 
-Status: **proposed, waits for the user's decision.** Nothing is built. Branch `feature/find-project-checks`, from `develop` at `4090948` (0.6.2). A fresh agent checked the first version against the code (`review.md`), and this one is corrected by it. Proposed version: 0.7.0, which moves the rows below it in `tasks/open-items.md` by one, as 0.6.0 did.
+Status: **proposed, waits for the user's decision.** Nothing is built. Branch `feature/find-project-checks`, from `develop` at `4090948` (0.6.2). Two fresh agents checked it one after the other (`review.md`), and it is corrected by what they found. Proposed version: 0.7.0, which moves the rows below it in `tasks/open-items.md` by one, as 0.6.0 did.
 
 **Tried** means seen in a run on 2026-12-29 (`trials/results.md`), **read** means seen in the code only.
 
@@ -31,7 +31,7 @@ The finder read 14 real projects (JavaScript with Bun, npm and pnpm; Python; Mak
 | | Seen | What it means for the design |
 |---|---|---|
 | 1 | In all 14 at least one command was found, by reading files only | No model is needed to find them |
-| 2 | Project A has four checks set by hand. Three were found as they are, and the fourth is contained in a larger command that was found. All passed, and four more | Finding by rule is as good as what an agent wrote by hand |
+| 2 | Project A has four checks set by hand. Two were found as they are, one as another command that does the same, and the fourth is contained in a larger command that was found. All passed, and four more | Finding by rule is as good as what an agent wrote by hand |
 | 3 | Type checks and builds that failed on read-only files passed in a copy they may write to | Try twice: read-only, then in a copy (`writes`) |
 | 4 | Run in the owner's directory, the tests of project B stopped at once and its format check named 85 files. In a tree made as an order's is, the tests ran and the format check named 1 file | Try in what an order would be given, not in the owner's directory |
 | 5 | A build failed because `node` behind the wall was the system's 20, while the owner uses 24 from their home directory. With the owner's directory shown and named on the `PATH` it passed. With it shown, but on the `PATH` through a link as `fnm` puts it, it still failed | A failure is not always the project's fault, and Vigivela must be able to say so. The link is a fault of Vigivela's own |
@@ -46,13 +46,13 @@ The finder read 14 real projects (JavaScript with Bun, npm and pnpm; Python; Mak
 
 `vigivela init`, and `vigivela checks find` for a project that is registered already, read the files of the commit that orders start from (of the directory itself, where results go straight into it):
 
-1. **What the CI runs on a push or a pull request** (GitHub Actions, GitLab CI): the steps whose command is one of the project's scripts, a known checking tool, or a script file of the project named for a test, lint or check. A step with a directory of its own becomes `sh -c "cd <directory> && <command>"`, as in the trial; one whose directory lies outside the project is left out.
+1. **What the CI runs on a push or a pull request** (GitHub Actions, GitLab CI): the steps whose command is one of the project's scripts, a known checking tool, or a script file of the project named for a test, lint or check. A step with a directory of its own becomes `sh -c "cd '<directory>' && <command>"`; one whose directory lies outside the project is left out. A step is taken only where one command is left of it, after its continued lines are joined and lines that install packages are dropped: Vigivela does not take a longer script apart, because a `cd` or a variable in it would be lost. When the CI runs the step (branches, paths, `if`) does not matter here, since each command is tried.
 2. **Scripts and targets by name** (`package.json`, `Makefile`, `justfile`): lint, format check, type check, test, build, check.
 3. **The usual command of a tool the project configures** (`pyproject.toml`, `go.mod`, `Cargo.toml`), with the tool from the project's own `.venv` where it is there.
 
 Every command found names the line of the project it comes from. Vigivela invents none, and no model is asked.
 
-Tried first is what the CI runs, and a plain script of a kind the CI has none of. A part of a script (`test:unit`) is tried only where nothing of its kind passed. Left out, and listed as left out: what never ends (`watch`, `ui`, `dev`), what rewrites files (`--fix`, `--write`), what cannot fail (`|| true`).
+Tried first is what the CI runs, and a plain script of a kind the CI has none of. Every other script of a kind, the plain one where the CI has another and parts such as `test:unit`, is tried only where nothing of its kind passed. Left out, and listed as left out: what never ends (`watch`, `ui`, `dev`), what rewrites files (`--fix`, `--write`, `--apply`, `cargo fmt` without `--check`), what cannot fail (`|| true`), and each step of the CI that names a check and was not understood.
 
 ### 2. Ask once
 
@@ -70,7 +70,7 @@ Without a terminal nothing is run: `init --accept-discovered` stays as it is and
 
 A tree is made as an order's is: the commit orders start from, with the ignored files (installed packages) copied in. Where results go straight into the project's directory, it is a copy of that directory with all that lies in it, because that is what an order there gets.
 
-Each command runs behind the wall as a check does, by the same code (`commandChecksOn`), one after another: first read-only, then, if it failed, in a copy it may write to. The limit for each is 600 seconds. The run is a job of the service that the command line asks after, as for the canaries, so that each line is printed as it ends and nobody else waits. Ctrl-C cancels it, removes the tree and saves nothing; a tree left by a service that was killed is removed at its next start.
+Each command runs behind the same wall and with the same limits as a check, one after another. `commandChecksOn` runs only what is accepted already, and that rule stays as it is; the trying gets a way of its own beside it, which shares the code below that rule and runs nothing but the list the owner said yes to: first read-only, then, if it failed, in a copy it may write to. The limit for each is 600 seconds. The run is a job of the service that the command line asks after, as for the canaries, so that each line is printed as it ends and nobody else waits. Ctrl-C cancels it, removes the tree and saves nothing; a tree left by a service that was killed is removed at its next start.
 
 At the end the command line writes `.vigivela/checks.json` and has it accepted:
 
@@ -79,7 +79,7 @@ At the end the command line writes `.vigivela/checks.json` and has it accepted:
 - `writes`: where only the second run passed.
 - `timeoutSeconds`: five times what it took, at least 300, at most 3600.
 
-`"."` is understood where `appliesTo` is compared with a path (`standingChecks`, `writeRefusal`, `takeBaseline`) and nowhere else: `hidden` and `dependsOn` still refuse it. A check with `"."` does not count as one that reads a certain deliverable, so an order that no evaluator judges still goes to its owner when nothing looks at what it delivers. Orders under way take the new checks over, as they do since 0.6.2, and the command names them. A Vigivela before 0.7.0 refuses a file with `"."`.
+`"."` is understood where it is decided which orders carry a check (`standingChecks`, `writeRefusal`) and nowhere else: `hidden` and `dependsOn` still refuse it. The baseline (`takeBaseline`) passes over it, because a check of the whole project does not show that it reads a certain deliverable. So an order that no evaluator judges still goes to its owner when nothing looks at what it delivers. Orders under way take the new checks over, as they do since 0.6.2, and the command names them. A Vigivela before 0.7.0 refuses a file with `"."`.
 
 ### 4. Say why something did not pass
 
@@ -91,7 +91,7 @@ At the end the command line writes `.vigivela/checks.json` and has it accepted:
 | It took longer than the limit | That, and how to raise it |
 | Anything else | The last lines of what it printed |
 
-With it goes the repair of the fault in row 5 of the trials: a directory on the `PATH` that is a link to one the wall shows is put on the `PATH` behind the wall by its real name.
+With it goes the repair of the fault in row 5 of the trials: a directory on the `PATH` that is a link to one the wall shows is put on the `PATH` behind the wall by its real name. The real name is looked up when the service starts and kept, because such a link belongs to one terminal and can be gone when that is closed.
 
 In a project where nothing was found, or nothing passed, `init` and `doctor` say so plainly: results will be judged by reading alone. A project that starts empty gets its scripts from its first orders: while no check is accepted, `doctor` and the report of an order that was taken in say when there is something to find, and name the command.
 

@@ -10,13 +10,15 @@ On the Linux server (4 cores), with Bun 1.4.5 for the trial's own code and the `
 |---|---|---|---|---|
 | A, monorepo, Bun | yes | 9 | 1 | 0 |
 | B, web application, Bun | yes | 5 | 4 | 3 |
-| C, Python | yes | 3 | 1 | 0 |
+| C, Python | yes | 2 | 1 | 1 |
 | D, this repository | no | 3 | 2 | 0 |
 | E to N, ten more | 4 of them | 1 to 3 each | 0 to 2 each | 0 to 2 each |
 
 The first version of the finder also left out what had a word such as "release" or "migrate" inside the script. That threw out the lint of project A, which only names a directory. A script named `build` in the same project runs `wrangler deploy --dry-run`. So words inside a script are not used any more, only what makes a command never end, rewrite files, or unable to fail.
 
 In the CI files, `env` of a step and `services` of a job marked two commands, for `NODE_ENV` and `FORCE_COLOR`, which by their names set a mode and the colours (neither command was run without them), and not the one that needs a database.
+
+After the second check (`review.md`) the finder takes a step of the CI only where one command is left of it. The table is of that version; the lists of A and B did not change, and C lost a second form of its tests that stands in a step of two commands.
 
 ## Trying (`try.ts`, behind the real wall)
 

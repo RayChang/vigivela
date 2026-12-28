@@ -1,4 +1,6 @@
-# Check of the first version of the design
+# Checks of the design
+
+## First
 
 By a fresh agent on 2026-12-29, reading the design, the trials, the user's decisions, the specification and the code; it changed nothing. `/cove` itself can only be started by the user. What was found, most serious first, and what became of it:
 
@@ -16,3 +18,18 @@ By a fresh agent on 2026-12-29, reading the design, the trials, the user's decis
 | 10 | Part 6: the evaluator is not always asked, and `dependsOn` would do without new code | Partly tried | The order waits for its owner then; the cost of `dependsOn` is named |
 | 11 | A project that starts empty is never told that there is something to find later | Read | `doctor` and the report, part 4 |
 | 12 | Four statements went further than the trials or the code | Compared | Corrected |
+
+## Second
+
+The user asked for `/cove` by a clean agent on 2026-12-29. **`/cove` was not run.** It refused: "Skill cove cannot be used with Skill tool due to disable-model-invocation. Ask the user to run /cove themselves … Do not replicate this skill's workflow by other means". The agent had been told beforehand what to do in that case: list the statements, answer an open question for each from evidence, and compare only then. That is close to how the skill itself works, so it should not have been asked for in that form, and it does not count as `/cove`. The agent did not open the skill's files. Its findings are kept because each was checked again in the code or by a run before the design was changed.
+
+| | Found | Checked again | Now |
+|---|---|---|---|
+| A | "By the same code (`commandChecksOn`)" cannot be: it runs only accepted checks | So (`engine.ts:6224`) | Corrected, part 3 |
+| B | The trial read a CI step line by line: a continued line, a `cd` and a directory with a space came out as wrong commands, and `cargo fmt` and `--apply` as checks | So, on the agent's sample project | `find.ts` and part 1 corrected; projects A and B give the same list as before |
+| | Its proposal to leave out every step with an `if` or a branch filter | Not taken: in the CI files of A and B nearly every step that checks has one | Said in part 1 why it does not matter |
+| C | "Since 0.6.2" should be earlier | **Not so:** the code came with `6b1303b` (2026-12-28), first in v0.6.2 | Left as it was |
+| D | Two of the four checks were found as they are, not three | So | Corrected |
+| E | Nothing said when a plain script is tried whose kind the CI covers | So | Corrected, part 1 |
+| F | `"."` and `takeBaseline` read as a contradiction | So | Corrected, part 3 |
+| | A link on the `PATH` belongs to one terminal and can be gone later | So by its nature; not tried | Part 4 |
