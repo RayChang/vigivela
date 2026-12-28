@@ -183,6 +183,7 @@ import { BunSqliteSaver } from './checkpointer.ts';
 import { Turns } from './turns.ts';
 import { attemptsUsed, blockOrder, checkWriteClaim, claimStep, limitBeforeApproval, limitCommands, limitsBlock, limitUsedUp, remainingLimits, SERVICE_ACTOR, SERVICE_ERROR, serviceErrorReason, type ClaimOutcome, type LimitBeforeApproval, type Limits } from './claims.ts';
 import { callsAsMade, limitPlan, limitRow, limitSentence, limitWaitOf, passingOf, timerMs, usableUntil, usesNoAttempt, type LimitWait } from './limit-wait.ts';
+import { takeOverChecks } from './later-checks.ts';
 import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause, withoutPlace } from './ladder.ts';
 import { additionsOf, admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
 import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS } from './arbiter.ts';
@@ -2410,10 +2411,18 @@ export class Engine {
     return { approach: found.approach, evidence: found.evidence ?? [] };
   }
 
+  // What the owner accepted since the order was agreed is part of it before it is worked on (again).
+  private withLaterChecks(row: OrderRow): void {
+    const now = this.now();
+    const names = transaction(this.db, () => takeOverChecks(this.db, row, now));
+    if (names.length > 0) this.log(`order ${row.orderId}: takes over ${names.join(', ')}, accepted after it was agreed`);
+  }
+
   private async startExecution(queued: OrderRow): Promise<void> {
     if (this.reconcileIntents(queued)) return;
     const row = loadOrder(this.db, queued.orderId);
     if (row.state !== 'queued') return;
+    this.withLaterChecks(row);
     const executor = this.requireExecutor(row.projectId);
     // Authorized for another executor than the one chosen now: not started.
     if (this.authorizedElsewhere(row) !== null) return;
@@ -3824,11 +3833,18 @@ export class Engine {
     const judged = this.judgedBefore(row, revision.workOrder, artifacts);
     const twice = judged ? null : this.deliversByItself(row) ? await this.judgeTwice(row, attempt, revision.workOrder, root, artifacts, checks) : null;
     const judging = judged || twice ? null : await this.judgeReview(row, attempt, revision.workOrder, root, artifacts, checks);
+    let again = false;
     transaction(this.db, () => {
       const current = loadOrder(this.db, row.orderId);
       if (current.stateVersion !== row.stateVersion) {
         // Overtaken by a decision: what the evaluator said is of no use.
         for (const call of twice?.calls ?? (judging ? [judging.call] : [])) markRoleCallApplied(this.db, call.callId, now);
+        return;
+      }
+      // The owner accepted a check meanwhile, which this review did not run: it is made again.
+      if ((getRevision(this.db, row.orderId, row.revision)?.workOrder.criteria.length ?? 0) !== revision.workOrder.criteria.length) {
+        for (const call of twice?.calls ?? (judging ? [judging.call] : [])) markRoleCallApplied(this.db, call.callId, now);
+        again = true;
         return;
       }
       for (const call of twice?.calls ?? []) {
@@ -4150,6 +4166,7 @@ export class Engine {
         });
       }
     });
+    if (again) return this.reviewNode(values);
     if (loadOrder(this.db, row.orderId).state === 'closed') this.dropStaleBefores();
     return {};
   }

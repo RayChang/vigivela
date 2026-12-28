@@ -26,6 +26,7 @@ import type {
   JournalView,
   LeftOutChange,
   OrderCallsView,
+  OrderAgreedBefore,
   OrderList,
   OrderPlace,
   OrderRequest,
@@ -483,7 +484,20 @@ export function checksView(v: ChecksView): string {
     for (const check of v.file.checks) lines.push(...checkLines(check));
     lines.push(`To accept it: vigivela checks accept --digest ${v.file.digest}`);
   }
+  lines.push(...agreedBeforeLines(v.ordersAgreedBefore ?? []));
   return lines.join('\n');
+}
+
+// After an acceptance: which orders under way it reaches.
+function agreedBeforeLines(orders: readonly OrderAgreedBefore[]): string[] {
+  const list = (held: boolean, heading: string): string[] => {
+    const some = orders.filter((o) => o.held === held);
+    return some.length === 0 ? [] : [heading, ...some.map((o) => `  ${o.orderId}: ${o.checks.join(', ')}  (${o.goal})`)];
+  };
+  return [
+    ...list(true, 'Orders under way that are held to these checks too from now on:'),
+    ...list(false, 'Orders whose work was done before, so that these checks were not run on it. They are run once the order is worked on again (vigivela return):'),
+  ];
 }
 
 // A grant by a rule of the owner's policy names the rule and the policy; one a person gave does not.

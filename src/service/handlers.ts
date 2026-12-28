@@ -91,6 +91,7 @@ import type { ExecutorAdapter } from '../executor/adapter.ts';
 import type { RolePurpose } from '../executor/roles.ts';
 import { resultWords } from '../engine/report.ts';
 import { briefFor } from '../engine/ladder.ts';
+import { reachOrdersAgreedBefore } from '../engine/later-checks.ts';
 import { blockRecord, listBlocks, listOpenBlocks } from '../store/blocks.ts';
 import { getQuestion, getRevision, listOrderAttemptResponses, openAttempt } from '../store/engine.ts';
 import { openRoleCall } from '../store/roles.ts';
@@ -455,20 +456,22 @@ export function handleChecksAccept(ctx: ServiceContext, params: ChecksAcceptPara
       { path: CHECKS_FILE, reviewed: params.digest, found: file.digest },
     );
   }
-  transaction(db, () => {
+  const ordersAgreedBefore = transaction(db, () => {
     // Accepting what is already in force adds nothing.
     const inForce = latestCheckSet(db, project.projectId)?.digest ?? null;
     act?.record(db, { path: CHECKS_FILE, digest: file.digest, replaced: inForce, added: inForce !== file.digest });
-    if (inForce === file.digest) return;
+    if (inForce === file.digest) return [];
+    const now = ctx.now();
     insertCheckSet(db, newId('cks'), project.projectId, {
       path: CHECKS_FILE,
       digest: file.digest,
       checks: file.checks,
       acceptedBy: `person:${params.requester ?? 'unknown'}`,
-      acceptedAt: ctx.now(),
+      acceptedAt: now,
     });
+    return reachOrdersAgreedBefore(db, project.projectId, now);
   });
-  return checksView(db, project);
+  return { ...checksView(db, project), ...(ordersAgreedBefore.length > 0 ? { ordersAgreedBefore } : {}) };
 }
 
 // `via` is the interface the submission was admitted through. The act's payload holds the request ID, not the request:

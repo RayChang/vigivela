@@ -542,6 +542,18 @@ export interface ChecksView {
   // True when the file in the project is the accepted one, or when there is
   // neither a file nor an accepted set.
   upToDate: boolean;
+  // In the answer to an acceptance: the orders that were agreed before it and deliver where a check of it applies.
+  // Absent where there are none.
+  ordersAgreedBefore?: OrderAgreedBefore[];
+}
+
+// An order that was agreed before its owner accepted `checks`. `held`: they are criteria of its agreement now. Otherwise
+// its result was made already: they become so when it is worked on again.
+export interface OrderAgreedBefore {
+  orderId: OrderId;
+  goal: string;
+  checks: string[];
+  held: boolean;
 }
 
 export interface Criterion {

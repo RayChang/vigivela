@@ -6,11 +6,11 @@
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { symlink, writeFile } from 'node:fs/promises';
+import { rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ErrorRecord } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
-import { cleanup, runCli } from '../helpers/harness.ts';
+import { cleanup, queryDb, runCli, waitFor } from '../helpers/harness.ts';
 import { acceptChecks, checksFile, decide, decideOk, inState, pendingKind, proposal, report, script, setup as wallOnSetup, status, submit, until, type Drill } from '../helpers/orders.ts';
 
 // These drills run with the wall turned off (VIGIVELA_WALL=off): their check
@@ -336,7 +336,7 @@ test('a work order that lists a protected file may change it, and the person is 
   assert.equal((await status(d, later)).state, 'waiting_for_person');
 });
 
-test('a check registered after a draft was written stops its approval, and after approval stops writes where it applies', async () => {
+test('a check registered after a draft was written stops its approval, and an order at work is held to it from then on', async () => {
   const source = (match: string, execute: unknown[]): Record<string, unknown> => ({
     match,
     intake: [{ respond: 'proposal', proposal: proposal({ deliverables: [{ path: 'src/new.txt', description: 'New source.' }], criteria: [fileExists('A', 'src/new.txt')], budget: { maxTokens: null, maxAttempts: 1 } }) }],
@@ -351,11 +351,19 @@ test('a check registered after a draft was written stops its approval, and after
         intake: [{ respond: 'proposal', proposal: proposal({ deliverables: [{ path: 'alias/new.txt', description: 'New source.' }], criteria: [fileExists('A', 'alias/new.txt')] }) }],
         execute: [],
       },
+      // Its result is made, and waits for a person to judge it.
+      {
+        match: 'judged order',
+        intake: [
+          { respond: 'proposal', proposal: proposal({ deliverables: [{ path: 'src/judged.txt', description: 'Words.' }], criteria: [{ id: 'A', expected: 'It reads well.', check: { kind: 'human', instructions: 'Read it.' } }] }) },
+        ],
+        execute: ['one\n', 'two\n'].map((content) => ({ respond: 'artifacts', files: [{ path: 'src/judged.txt', content }] })),
+      },
       // The executor works until the file "go" appears, then writes and reports success whatever happened.
       source('running order', [{ respond: 'artifacts', spawn: ['sh', '-c', 'while [ ! -e go ]; do sleep 0.05; done'], ignorePublishErrors: true, files: [{ path: 'src/new.txt', content: 'unchecked\n' }] }]),
     ]),
     // At first only lint is registered: nothing applies to src.
-    { ...FILES, [CHECKS]: checksFile([{ name: 'lint', expected: 'The style rules hold.', run: ['sh', './tools/lint.sh'] }]) },
+    { ...FILES, 'src/a.txt': 'ok\n', 'test/unit.sh': `while [ -e hold ]; do sleep 0.05; done\n${UNIT_SH}`, hold: '', [CHECKS]: checksFile([{ name: 'lint', expected: 'The style rules hold.', run: ['sh', './tools/lint.sh'] }]) },
   );
   await acceptChecks(d);
   const draft = await submit(d, 'The draft order');
@@ -371,13 +379,17 @@ test('a check registered after a draft was written stops its approval, and after
     linkedDraft.workOrder?.criteria.map((c) => c.id),
     ['A'],
   );
+  const judged = await submit(d, 'The judged order');
+  await approveDraft(d, judged);
+  const made = await until(d, judged, 'the judgment', pendingKind('judge_criteria'));
   const running = await submit(d, 'The running order');
   await approveDraft(d, running);
   await until(d, running, 'the executor to start', inState('running'));
 
-  // The owner registers a check for src.
+  // The owner registers a check for src, and is told which orders it reaches.
   await writeFile(join(d.project, CHECKS), REGISTERED);
-  await acceptChecks(d);
+  const { ordersAgreedBefore } = await acceptChecks(d);
+  assert.deepEqual(ordersAgreedBefore?.map((o) => [o.orderId, o.checks, o.held]), [[judged, ['unit'], false], [running, ['unit'], true]]);
 
   // The waiting draft was written without it: it cannot be approved as it is.
   const refused = await decide(d, 'approve', draft, proposed.stateVersion);
@@ -390,12 +402,25 @@ test('a check registered after a draft was written stops its approval, and after
   assert.equal(refusedLink.code, EXIT.conflict, refusedLink.stdout);
   assert.match(refusedLink.json<ErrorRecord>().error.message, /the check unit now applies to its deliverables and is not among its criteria/);
 
-  // The running order was approved without it: its write to src is refused.
+  // The running order was approved without it: it may go on writing to src, and its review runs the check.
   await writeFile(join(d.project, 'go'), '');
-  const blocked = await until(d, running, 'the block', inState('blocked'));
-  assert.equal(blocked.waiting?.cause, 'limit_reached');
-  assert.equal(existsSync(join(d.project, 'src/new.txt')), false);
-  assert.match(d.service.log(), new RegExp(`order ${running}: refused a write of src/new\\.txt by attempt 1: src/new\\.txt is under src, where the check unit applies, and this revision does not carry that check`));
+  await waitFor('the review to run the check', async () => (queryDb(d.sb, 'SELECT run_id FROM check_runs WHERE order_id = ?', running).length > 0 ? true : undefined));
+  // One more, while that review runs: the review is made again, with both.
+  await writeFile(join(d.project, CHECKS), checksFile([...(JSON.parse(REGISTERED) as { checks: unknown[] }).checks, { name: 'words', expected: 'The words are right.', run: ['true'], appliesTo: ['src'] }]));
+  assert.deepEqual((await acceptChecks(d)).ordersAgreedBefore?.map((o) => [o.orderId, o.checks, o.held]), [[judged, ['unit', 'words'], false], [running, ['words'], true]]);
+  await rm(join(d.project, 'hold'));
+  const closed = await until(d, running, 'the order to close', inState('closed'));
+  assert.equal(closed.outcome, 'succeeded');
+  const { finalReview } = (await report(d, running)).report ?? {};
+  assert.deepEqual(finalReview?.criteria.map((c) => [c.criterionId, c.result]), [['A', 'pass'], ['check:unit', 'pass'], ['check:words', 'pass']]);
+  assert.equal(finalReview?.attempt, 1, 'the review that lacked one of the checks is not kept');
+
+  // The result that was made before stays as it is, and is held to both once it is returned.
+  assert.deepEqual((await status(d, judged)).workOrder?.criteria.map((c) => c.id), ['A']);
+  await decideOk(d, 'return', judged, made.stateVersion, 'Say more.');
+  const again = await until(d, judged, 'the second judgment', (s) => s.stateVersion > made.stateVersion && pendingKind('judge_criteria')(s));
+  assert.deepEqual(again.latestReview?.criteria.map((c) => [c.criterionId, c.result]), [['A', 'pending'], ['check:unit', 'pass'], ['check:words', 'pass']]);
+  assert.equal(read(d, 'src/judged.txt'), 'two\n');
 });
 
 test('a deliverable in other letters or behind a link gets the check, and a draft that no longer shows what is accepted cannot be approved', async () => {
