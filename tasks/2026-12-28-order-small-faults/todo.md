@@ -27,6 +27,8 @@ Asked for on 2026-12-28: write the design, then have a fresh agent check it with
 - A skill's text is compared with what the service's own reader would give at that path in the order's files; the reader for brokered executors is the narrowest one, so it decides for all.
 - The program for a Linux desktop (`notify-send`), which the design names for the README, is left out: there is none here to try it on, and it was to be tried before it is printed.
 - Trials that let Claude Code write must not lie below a `.claude` directory: it writes nothing there without an approval, and the order stops with a question. Two runs of the trial of item 7 were void for that.
+- The whole run on the Mac was over its ceiling (161 s of 156.3 s) without a file that had become slower: the version before took 168 s in the same hour. Bun gives each worker a run of neighbours by name, and the two longest files stood in one. `scripts/test-suite.ts` now hands Bun the measured times of `test/budget.json` (`--timings`), and no ceiling of the whole run was raised.
+- A small gap left on purpose: an approach a resolver gave before a hiding check was accepted is handed on in its own words, and those could quote an output. It needs a check set accepted between the resolver's answer and the next attempt, which follows at once.
 - Assumption: an order's files lie on a disk without copy-on-write clones on this server (ext4), so the copy cannot be made faster by cloning. To falsify: time `cp --reflink=always`.
 
 ## Results
