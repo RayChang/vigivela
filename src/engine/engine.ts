@@ -9,7 +9,7 @@
 import { execFile } from 'node:child_process';
 import { chmodSync, closeSync, fstatSync, existsSync, mkdirSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { Annotation, Command, END, interrupt, START, StateGraph } from '@langchain/langgraph';
 import type {
@@ -193,7 +193,7 @@ import { evaluatorActor, Trials, type Evaluator, type RunAsked, type Standing } 
 import { lookTwice, type Looker, type Looks } from './two-looks.ts';
 import { readChecksFile } from '../project/checks-file.ts';
 import { checkEnvironment, OUTPUT_TAIL_CHARS, runCommand } from './command.ts';
-import { listProjectDir, readProjectFile, replaceCopyFile, ViewRefusal } from './projectview.ts';
+import { listProjectDir, readProjectFile, replaceCopyFile, skillToOpen, ViewRefusal } from './projectview.ts';
 import { openCanonicalDescriptor, readCanonicalLink } from './view-descriptor.ts';
 import { AgentBroker, brokeredTools, type AgentActions, type AgentChild } from '../executor/agent-tools.ts';
 import { realPath, recordedWalls, within, type Wall, type WallView } from './wall.ts';
@@ -1874,7 +1874,7 @@ export class Engine {
         return {};
       }
       const project = this.requireProject(row.projectId);
-      const { documents, versions } = this.contextFor(row.projectId);
+      const { documents, versions } = this.contextFor(row.projectId, filesOf(this.db, row));
       const attemptId = newId('att');
       const number = listAttempts(this.db, row.orderId, row.revision, 'intake').length + 1;
       transaction(this.db, () =>
@@ -2259,7 +2259,7 @@ export class Engine {
       const fresh = loadOrder(this.db, row.orderId);
       if (fresh.stateVersion !== row.stateVersion) return;
       const project = this.requireProject(row.projectId);
-      const { documents } = this.contextFor(row.projectId);
+      const { documents } = this.contextFor(row.projectId, filesOf(this.db, row));
       const base = this.baseRequest(row, project.root, documents);
       const kept = this.keptOf(row);
       const round = this.answeredNegotiations(row).length + 1;
@@ -2418,7 +2418,7 @@ export class Engine {
     return this.turnsFor(executor.name).within('attempt', row.orderId, row.orderId, async () => {
       await this.prepared(executor);
       const project = this.requireProject(row.projectId);
-      const { documents, versions } = this.contextFor(row.projectId);
+      const { documents, versions } = this.contextFor(row.projectId, filesOf(this.db, row));
       const workers = [`${executor.name}@${process.pid}`];
       if (this.faults.has('race_second_worker')) workers.push(`${executor.name}@${process.pid}/second`);
       await Promise.all(
@@ -4634,7 +4634,7 @@ export class Engine {
       // The order may have been decided while the executor was looked at.
       if (loadOrder(this.db, row.orderId).stateVersion !== row.stateVersion) return null;
       const project = this.requireProject(row.projectId);
-      const { documents } = this.contextFor(row.projectId);
+      const { documents } = this.contextFor(row.projectId, filesOf(this.db, row));
       const askedIds = new Set(asked.map((c) => c.criterionId));
       let roots = (): string[] => [];
       const told = this.withChanges(row.orderId, root, this.delivered(row.orderId, root, input.artifacts));
@@ -5442,7 +5442,7 @@ export class Engine {
       const fresh = loadOrder(this.db, row.orderId);
       if (fresh.stateVersion !== row.stateVersion) return;
       const project = this.requireProject(row.projectId);
-      const { documents } = this.contextFor(row.projectId);
+      const { documents } = this.contextFor(row.projectId, filesOf(this.db, row));
       const base = this.baseRequest(row, project.root, documents);
       const kept = this.keptOf(row);
       const limits = remainingLimits(this.db, row.orderId, grant);
@@ -5735,7 +5735,7 @@ export class Engine {
           break;
         }
         case 'change': {
-          const { proposed, changed, resolved } = this.readProposal(row, this.contextFor(row.projectId).versions, response.proposal);
+          const { proposed, changed, resolved } = this.readProposal(row, this.contextFor(row.projectId, filesOf(this.db, row)).versions, response.proposal);
           if (changed.length === 0) {
             const sentence = 'The resolver proposed a change that alters nothing of the agreement. A person decides.';
             const blocked = this.toPerson(row, asked, sentence, now);
@@ -5853,7 +5853,7 @@ export class Engine {
       return;
     }
     if (response.kind === 'change') {
-      const { proposed, changed, resolved } = this.readProposal(row, this.contextFor(row.projectId).versions, response.proposal);
+      const { proposed, changed, resolved } = this.readProposal(row, this.contextFor(row.projectId, filesOf(this.db, row)).versions, response.proposal);
       if (changed.length === 0) {
         const sentence = 'The resolver proposed a change that alters nothing of the agreement. A person answers.';
         const waiting = this.questionToPerson(row, question, block, sentence, now);
@@ -6526,7 +6526,7 @@ export class Engine {
         artifacts,
         evidence: checks.criteria.filter((x) => !askedIds.has(x.criterionId)).map((x) => workerCriterion(x, c.contract.criteria.find((y) => y.id === x.criterionId), this.hides(projectId))),
         mayRun: run.rules.acceptance.evaluatorMayRun,
-        context: this.contextFor(projectId).documents,
+        context: this.contextFor(projectId, tree).documents,
         answers: listWorkAnswers(this.db, c.orderId, c.revision),
       });
       const count = (entry: Omit<UsageEntry, 'phase'>): void => {
@@ -6623,7 +6623,8 @@ export class Engine {
   }
 
   // A document under a hidden path of a holdout check is left out: no role that reads is given it.
-  private contextFor(projectId: ProjectId): { documents: ContextDocument[]; versions: ContextVersion[] } {
+  // `files`: where the executor reads the project. Its own directory, for an order that has one.
+  private contextFor(projectId: ProjectId, files: string): { documents: ContextDocument[]; versions: ContextVersion[] } {
     const project = this.requireProject(projectId);
     const hidden = hiddenPathsOf(latestCheckSet(this.db, projectId));
     const sources = getSources(this.db, projectId);
@@ -6638,10 +6639,12 @@ export class Engine {
       if (inspection.status !== 'ok') continue;
       // By where the file really lies: a link to a hidden file, or a path through a link to a hidden directory, is hidden.
       if (hiddenAt(project.root, file, hidden) !== null) continue;
-      documents.push({ kind: source.kind, path: source.path, digest: inspection.digest, content: inspection.content });
+      const toOpen = source.kind === 'skill' ? skillToOpen(source.name, inspection.content, relative(realPath(project.root), inspection.realPath), files, this.dirsAt(files, files !== project.root)) : null;
+      documents.push({ kind: source.kind, path: source.path, digest: inspection.digest, content: inspection.content, ...toOpen });
     }
     return { documents, versions: documents.map((d) => ({ path: d.path, digest: d.digest })) };
   }
+
 
   private baseRequest(
     row: OrderRow,

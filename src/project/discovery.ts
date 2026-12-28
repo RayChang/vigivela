@@ -64,9 +64,29 @@ export function inspectFile(root: string, relPath: string): Inspection {
   };
 }
 
+const frontMatter = (content: string): string | undefined => /^---\r?\n([\s\S]*?)\r?\n---/.exec(content)?.[1];
+
+const MAX_DESCRIPTION_CHARS = 2_000;
+
+// What a skill says it is for, on one line: the `description:` of its front matter. Null where there is none that can be
+// read, or one too long to stand for the text.
+export function skillDescription(content: string): string | null {
+  const block = frontMatter(content);
+  if (block === undefined) return null;
+  let said: unknown;
+  try {
+    said = (Bun.YAML.parse(block) as { description?: unknown } | null)?.description;
+  } catch {
+    // Often written as plain text that is no YAML, such as one with a colon in it.
+    said = /^description:[ \t]*([^\s>|"'].*)$/m.exec(block)?.[1];
+  }
+  const text = typeof said === 'string' ? said.replace(/\s+/g, ' ').trim() : '';
+  return text === '' || text.length > MAX_DESCRIPTION_CHARS ? null : text;
+}
+
 // The `name:` field of a SKILL.md front matter block, if present.
 export function skillName(content: string, fallback: string): string {
-  const block = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content)?.[1];
+  const block = frontMatter(content);
   const line = block?.split(/\r?\n/).find((l) => /^name:\s*\S/.test(l));
   const name = line
     ?.replace(/^name:\s*/, '')

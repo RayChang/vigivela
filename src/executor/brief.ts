@@ -369,9 +369,13 @@ export function shared(request: Pick<ExecutorRequest, 'originalRequest' | 'answe
 
 export function contextSection(request: Pick<ExecutorRequest, 'context'>): string[] {
   if (request.context.length === 0) return [];
-  const documents = request.context.map((d) => `## ${d.path} (${d.kind})\n\n${d.content.trim()}`).join('\n\n');
-  return [section('Project documents the service selected for this order', documents)];
+  const documents = request.context.filter((d) => d.toOpen === undefined).map((d) => `## ${d.path} (${d.kind})\n\n${d.content.trim()}`);
+  const skills = request.context.flatMap((d) => (d.toOpen ? [`- ${d.toOpen.name}, in \`${d.toOpen.at}\`: ${d.content.trim()}`] : []));
+  if (skills.length > 0) documents.push(`## Skills to open when you need them\n\n${SKILLS_TO_OPEN}\n\n${skills.join('\n')}`);
+  return [section('Project documents the service selected for this order', documents.join('\n\n'))];
 }
+
+const SKILLS_TO_OPEN = `Each of these is a guide of this project for one kind of work, in a file that is not printed here. Before you plan, do or judge work of the kind that one of them describes, also where it is only a part of what you do, open its file and read it whole: what it says binds you as much as the documents above. Leave the others closed.`;
 
 // What the kept copy of a call's text holds in place of a document given as context (the audit trail, slice 3): its
 // path and digest, never its content, which is the project's (the attempt records both in `context_versions`).

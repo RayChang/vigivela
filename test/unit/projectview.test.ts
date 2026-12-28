@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { closeSync, linkSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { listProjectDir, readProjectFile, replaceCopyFile, VIEW_MAX_ENTRIES, VIEW_MAX_FILE_BYTES, ViewRefusal } from '../../src/engine/projectview.ts';
+import { listProjectDir, readProjectFile, replaceCopyFile, VIEW_MAX_ENTRIES, VIEW_MAX_FILE_BYTES, skillToOpen, ViewRefusal } from '../../src/engine/projectview.ts';
+import { contextSection, keptRequest } from '../../src/executor/brief.ts';
 import { openCanonicalDescriptor, descriptorEntries } from '../../src/engine/view-descriptor.ts';
 import { digestOf } from '../../src/core/workspace.ts';
 import { secretsDirOf } from '../../src/project/secrets.ts';
@@ -220,4 +221,39 @@ test('a resolved descriptor path refuses an ancestor replaced by a symlink', asy
   symlinkSync(outside, approvedDirectory);
   assert.throws(() => openCanonicalDescriptor(approvedFile, false), /could not be opened/);
   assert.throws(() => descriptorEntries(openCanonicalDescriptor(approvedDirectory, true)), /could not be opened/);
+});
+
+test('a skill is told by what it is for where the executor finds its text, and is given whole where it would not', async () => {
+  const { root } = await project();
+  const at = '.agents/skills/refunds/SKILL.md';
+  const text = '---\nname: refunds\ndescription: How refunds are made.\n---\n\nKeep 15 cents.\n';
+  const write = (content: string): void => { mkdirSync(join(root, at, '..'), { recursive: true }); writeFileSync(join(root, at), content); };
+  const told = (content = text, hidden: string[] = []): unknown => skillToOpen('refunds', content, at, root, hidden);
+  assert.equal(told(), null, 'not in the files of the order');
+  write(`${text}More.\n`);
+  assert.equal(told(), null, 'another text there');
+  write(text);
+  const named = { content: 'How refunds are made.', toOpen: { name: 'refunds', at } };
+  assert.deepEqual(told(), named);
+  assert.equal(told(text, [join(root, '.agents')]), null, 'kept from the executor');
+  const plain = '# Refunds\n';
+  write(plain);
+  assert.equal(told(plain), null, 'it does not say what it is for');
+  const long = `${text}${'x'.repeat(VIEW_MAX_FILE_BYTES)}`;
+  write(long);
+  assert.equal(told(long), null, 'more than the service reads out');
+
+  // In the text of a call: the documents whole, then the skills, one line each. The copy that is kept holds neither text.
+  const digest = `sha256:${'0'.repeat(64)}`;
+  const context = [
+    { kind: 'skill' as const, path: at, digest, ...named },
+    { kind: 'instructions' as const, path: 'AGENTS.md', digest, content: '# Rules\n' },
+    { kind: 'skill' as const, path: 'old/SKILL.md', digest, content: plain },
+  ];
+  const [section = ''] = contextSection({ context });
+  assert.match(section, /## AGENTS\.md \(instructions\)\n\n# Rules\n\n## old\/SKILL\.md \(skill\)\n\n# Refunds\n\n## Skills to open when you need them\n\n[^\n]*open its file and read it whole[^\n]*\n\n- refunds, in `\.agents\/skills\/refunds\/SKILL\.md`: How refunds are made\./);
+  const [kept = ''] = contextSection(keptRequest({ context }));
+  assert.match(kept, /- refunds, in `\.agents\/skills\/refunds\/SKILL\.md`: \[The content of/);
+  assert.doesNotMatch(kept, /How refunds are made|# Rules/);
+  assert.doesNotMatch(contextSection({ context: context.slice(1) })[0] ?? '', /Skills to open/);
 });

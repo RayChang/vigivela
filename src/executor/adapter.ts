@@ -57,6 +57,9 @@ export interface ContextDocument {
   path: string;
   digest: string;
   content: string;
+  // A skill that the executor opens itself when it does work of its kind: `content` is what the skill says it is for, and
+  // this is its name and where it lies in the files the executor reads.
+  toOpen?: { name: string; at: string };
 }
 
 export interface AnsweredQuestion {

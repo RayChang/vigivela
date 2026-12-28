@@ -4,7 +4,7 @@ import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { numbersLeftOut } from '../../src/cli/interactive.ts';
 import type { SourceSet } from '../../src/core/contracts.ts';
-import { discoverSources, inspectFile, skillName } from '../../src/project/discovery.ts';
+import { discoverSources, inspectFile, skillDescription, skillName } from '../../src/project/discovery.ts';
 import { selectSources } from '../../src/project/selection.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
@@ -20,6 +20,16 @@ test('skillName reads the front matter name and falls back to the directory', ()
   assert.equal(skillName('---\nname: "quoted name"\n---\n', 'dir'), 'quoted name');
   assert.equal(skillName('no front matter\nname: nope', 'dir'), 'dir');
   assert.equal(skillName('---\ndescription: x\n---\n', 'dir'), 'dir');
+});
+
+test('what a skill is for is read from its front matter, on one line, or not at all', () => {
+  const of = (...lines: string[]): string | null => skillDescription(`---\nname: x\n${lines.join('\n')}\n---\nbody\n`);
+  assert.equal(of('description: How refunds are made.'), 'How refunds are made.');
+  assert.equal(of('description: "Quoted: with a colon"', 'license: MIT'), 'Quoted: with a colon');
+  assert.equal(of('description: >-', '  Folded over', '  two lines.', 'other: 1'), 'Folded over two lines.');
+  assert.equal(of('description: Use when: the text is no YAML'), 'Use when: the text is no YAML');
+  for (const lines of [['license: MIT'], ['description:'], ['description: 3'], [`description: ${'x'.repeat(2_001)}`]]) assert.equal(of(...lines), null);
+  assert.equal(skillDescription('description: no front matter\n'), null);
 });
 
 test('broken links, directories named like files and identical files are reported, not saved', async () => {

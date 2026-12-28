@@ -10,6 +10,8 @@ import { closeSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readSyn
 import { randomBytes } from 'node:crypto';
 import { dirname, join, relative, sep } from 'node:path';
 import { digestOf, normalizeRelativePath, resolveForRead, WorkspacePathError } from '../core/workspace.ts';
+import type { ContextDocument } from '../executor/adapter.ts';
+import { skillDescription } from '../project/discovery.ts';
 import { isSecretsDir } from '../project/secrets.ts';
 import { realPath, samePath, within } from './wall.ts';
 import { NOT_COPIED } from './workcopy.ts';
@@ -186,5 +188,21 @@ export function replaceCopyFile(root: string, path: string, content: string, exp
   } catch (error) {
     if (error instanceof ViewRefusal) throw error;
     throw new ViewRefusal('The work-copy file could not be replaced.');
+  }
+}
+
+// A skill told by what it is for, which the executor opens when it does work of that kind: what goes into its call in
+// place of the text. Null where that would not do and the whole text is given: the skill does not say what it is for, or
+// the executor, who reads `files`, would not find this very text at that place there (the directory of an order lacks
+// what its owner did not commit).
+export function skillToOpen(name: string, content: string, at: string, files: string, hidden: readonly string[]): Required<Pick<ContextDocument, 'content' | 'toOpen'>> | null {
+  const description = skillDescription(content);
+  if (description === null) return null;
+  try {
+    // As an executor that reads through the service is given it, which is the narrowest way there is.
+    return readProjectFile(files, at, hidden, [], true) === content ? { content: description, toOpen: { name, at } } : null;
+  } catch (error) {
+    if (!(error instanceof ViewRefusal)) throw error;
+    return null;
   }
 }
