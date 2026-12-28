@@ -20,6 +20,8 @@ export interface Machine {
   // Never to be shown: the directories of the service.
   hidden: readonly string[];
   versionOf?: (file: string) => Promise<string | null>;
+  // On a Mac, where git, make and python3 of the system really are; null where they are not installed.
+  appleTools?: string | null;
 }
 
 export interface Ended {
@@ -42,6 +44,8 @@ const NOT_THERE = [
   /^make: ([\w.+-]+): No such file or directory/m,
   /No module named [‘'"]?([\w-]+)/,
 ];
+// What /usr/bin/git, make and python3 of a Mac say when they do not find Apple's tools, which they only start.
+const NO_APPLE_TOOLS = /^xcode-select: (?:error|note): /m;
 const TAIL_LINES = 6;
 const LINE_CHARS = 200;
 
@@ -62,6 +66,8 @@ const askVersion = (file: string): Promise<string | null> =>
     execFile(file, ['--version'], { cwd: tmpdir(), timeout: 5_000, maxBuffer: 64 * 1024, encoding: 'utf8' }, (error, stdout) => resolve(error === null ? (/\d+(?:\.\d+)+/.exec(stdout)?.[0] ?? null) : null)).stdin?.end();
   });
 
+const appleTools = (): string | null => ['/var/db/xcode_select_link', '/Library/Developer/CommandLineTools'].filter((dir) => existsSync(dir)).map(realPath)[0] ?? null;
+
 // What the wall has to show for a program of the owner's: the directory it is installed under, where that is its own, or
 // the one it lies in. Null where that would show what no process may see.
 export function dirToShow(file: string, machine: Pick<Machine, 'home' | 'hidden'>): string | null {
@@ -78,8 +84,7 @@ export async function whyFailed(ended: Ended, machine: Machine): Promise<FailedT
   if (ended.timedOut) return { why: 'time', say: `It did not end within ${ended.limitSeconds} seconds.`, tail };
   const showing = machine.shown.map(realPath);
   const isShown = (file: string): boolean => [...SYSTEM_DIRS, ...SYSTEM_DIRS.map(realPath), ...machine.shown, ...showing].some((dir) => within(file, dir));
-  const toShow = (file: string): string => {
-    const dir = dirToShow(file, machine);
+  const toShow = (file: string, dir = dirToShow(file, machine)): string => {
     if (dir === null) return 'Install it where the whole machine has its programs.';
     // It replaces the list, so what is shown already is named again.
     const all = [...new Set([...machine.shown, dir])];
@@ -95,6 +100,9 @@ export async function whyFailed(ended: Ended, machine: Machine): Promise<FailedT
     const say = own === null ? `The program "${absent}" is not installed.` : `The program "${absent}" is installed in ${dirname(own)}, which the wall does not show. ${toShow(own)}`;
     return { why: 'program', say, tail };
   }
+  const apple = NO_APPLE_TOOLS.test(Bun.stripANSI(ended.output)) ? (machine.appleTools === undefined ? appleTools() : machine.appleTools) : undefined;
+  if (apple === null) return { why: 'program', say: "Apple's command line tools (git, make, python3) are not installed. To install them: xcode-select --install", tail };
+  if (apple !== undefined && !isShown(apple)) return { why: 'program', say: `Apple's command line tools (git, make, python3) are in ${apple}, which the wall does not show. ${toShow(apple, apple)}`, tail };
   if (ended.refused !== null) return { why: 'program', say: ended.refused, tail };
 
   const command = ended.run.join(' ');

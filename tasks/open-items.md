@@ -131,6 +131,7 @@ In no version yet: other model providers (12) and handing an order to another ex
   - An order shows as `ready` although a reviewer's comment on its request asks for changes (seen on 2026-12-29).
   - Nothing says with which `PATH` the service was started, though its checks run with it (seen on 2026-12-28).
   - A check that fails for a reason that is not the order's (a date that passed, a test that fails now and then, an updated program) uses up the order's attempts. Proposed: run it once on the order's start.
+  - On a Mac the wall does not show Apple's command line tools, so `git`, `make` and `python3` of the system fail in every check and for the evaluator there (tried on 2026-12-29). `checks find` says so with the command that shows them (`vigivela setup --wall-dir /Library/Developer/CommandLineTools`, tried). To decide by the user: whether the wall shows that directory by itself; it holds Apple's programs and nothing of the owner's.
   - The title of a request, and the subject of its commit, stay cut for an order that was agreed before 0.6.2 (seen on 2026-12-29).
   - Where an order's work is put on newer results of its series, what another order changed in the same file counts as its own, for the changed lines and the changed scripts told to the evaluator (`readBefore`, `src/engine/before.ts`; read). It is told too much, never too little.
 - A canary case does not say what its order changed, so in a replay a fault older than that order still counts against the candidate (`tasks/2026-12-23-older-faults/`, D4).

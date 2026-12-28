@@ -45,6 +45,18 @@ test('a program that is not there is named, with where the owner has it', async 
   assert.equal((await whyFailed(ended({ output: 'GET /x: not found\n1 failed\n' }), { ...m, path: join(m.home, 'tools') })).why, 'project');
 });
 
+// Seen on a Mac: git, make and python3 of the system are names that start Apple's tools, which lie elsewhere.
+test("where Apple's own tools are not shown it is said with the command that shows them, and nobody is offered an order for it", async () => {
+  const m = await machine();
+  const output = '$ make lint\nxcode-select: error: No developer tools were found and no install could be requested (possibly because there is no active GUI session).\nerror: script "lint" exited with code 1\n';
+  const tools = join(m.home, 'CommandLineTools');
+  const absent = await whyFailed(ended({ output }), { ...m, appleTools: null });
+  assert.deepEqual([absent.why, absent.say], ['program', "Apple's command line tools (git, make, python3) are not installed. To install them: xcode-select --install"]);
+  const hidden = await whyFailed(ended({ output }), { ...m, appleTools: tools });
+  assert.deepEqual([hidden.why, hidden.say], ['program', `Apple's command line tools (git, make, python3) are in ${tools}, which the wall does not show. To show it: vigivela setup --wall-dir ${join(m.home, 'tools')} --wall-dir ${tools}`]);
+  assert.equal((await whyFailed(ended({ output }), { ...m, appleTools: tools, shown: [tools] })).why, 'project');
+});
+
 test('another version behind the wall is told, with the whole command that shows the own one', async () => {
   const m = await machine();
   const seen = await whyFailed(ended({ run: ['bun', 'run', 'build'], output: 'needs at least Node.js v22\n' }), m);
