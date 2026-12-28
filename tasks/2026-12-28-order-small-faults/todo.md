@@ -11,7 +11,7 @@ Asked for on 2026-12-28: write the design, then have a fresh agent check it with
 - [x] Two fresh verifiers, one for items 1 and 3 and one for the others. One fault: a reason kept from before a hiding check was accepted was handed on with its output (item 1; red test in `drill-holdout.test.ts`, fixed). One line of the kept text of a call was wrong about skills (fixed). Nothing else was found; what they did not check: macOS, and `numbersLeftOut` only read (it has unit tests)
 - [x] By hand: a whole order on 54,000 files, with a client that asks all the while: the slowest of 3,007 answers took 120 ms (`trials/large-order.ts`)
 - [x] The whole suite on both machines, green at `8fc8ee6`. Real orders: the three of the trial of item 7 with the new way, built from this branch before the last fixes
-- [ ] The user's word for the release
+- [x] The release, on the user's word ("approve", 2026-12-28): develop, main, tag v0.6.1, both machines
 
 ## Acceptance
 
@@ -33,7 +33,7 @@ Asked for on 2026-12-28: write the design, then have a fresh agent check it with
 
 ## Results
 
-Branch `bugfix/order-small-faults` from `8597fe5` (0.6.0), version 0.6.1. Local only: nothing was pushed.
+Branch `bugfix/order-small-faults` from `8597fe5` (0.6.0), version 0.6.1, released 2026-12-28.
 
 | Check | Result |
 |---|---|
