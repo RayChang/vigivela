@@ -96,6 +96,12 @@ export function titleOf(goal: string): string {
   return line.length > 72 ? `${line.slice(0, 71).trimEnd()}…` : line;
 }
 
+// What an order is called wherever a line has to do: by its title, else by its goal, else by what was asked for.
+export const nameOf = (workOrder: Pick<WorkOrder, 'title' | 'goal'> | undefined, asked: string): string => titleOf(workOrder?.title ?? workOrder?.goal ?? asked);
+
+// The title of a draft as the agreement keeps it. One that says nothing is none.
+export const titled = (title: string | undefined): { title?: string } => (title === undefined || oneLine(title) === '' ? {} : { title: titleOf(title) });
+
 // What an order gave up of the earlier ones of its series.
 const undoneLines = (workOrder: WorkOrder, words: (typeof WORDS)['en' | 'zh']): string[] => (workOrder.replaces ?? []).map((r) => words.undone(quiet(r.expected).replace(/[.。]$/, ''), quiet(r.reason).replace(/[.。]$/, '')));
 
@@ -124,7 +130,7 @@ export function requestText(report: DeliveryReport, workOrder: WorkOrder, origin
   const half = workOrder.criteria.filter((c) => once.includes(c.id)).map((c) => quiet(c.expected).replace(/[.。]$/, ''));
   const assumed = (report.autonomy?.assumptions ?? []).map(quiet);
   return {
-    title: quiet(titleOf(goal)),
+    title: quiet(nameOf(workOrder, originalRequest)),
     parts: [
       { about: 'note' as const, heading: words.note, lines: [...(recent?.tooMany ? [words.faults(recent)] : []), ...(report.finalReview?.looks?.some((l) => l.why !== null) ? [words.oneLook] : []), ...(half.length > 0 ? [words.unsettled(half)] : [])] },
       { about: 'does' as const, heading: words.does, lines: [quiet(goal), ...workOrder.deliverables.map((d) => `\`${d.path}\`${d.description && d.description !== d.path ? `: ${quiet(d.description)}` : ''}`), ...undoneLines(workOrder, words)] },

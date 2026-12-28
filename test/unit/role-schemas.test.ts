@@ -97,7 +97,7 @@ test('an answer with an unknown kind, an unnamed property or a value of the wron
 
 // The proposal of a worker's schema with a criterion of every check, and a null scope.
 // What a draft says besides, and a change does not have to.
-const DRAFTED = { context: null, doNotTouch: [] };
+const DRAFTED = { title: 'T', context: null, doNotTouch: [] };
 
 const EVERY_CHECK = {
   goal: 'Write the entry.',

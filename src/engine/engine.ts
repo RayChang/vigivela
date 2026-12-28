@@ -184,6 +184,7 @@ import { Turns } from './turns.ts';
 import { attemptsUsed, blockOrder, checkWriteClaim, claimStep, limitBeforeApproval, limitCommands, limitsBlock, limitUsedUp, remainingLimits, SERVICE_ACTOR, SERVICE_ERROR, serviceErrorReason, type ClaimOutcome, type LimitBeforeApproval, type Limits } from './claims.ts';
 import { callsAsMade, limitPlan, limitRow, limitSentence, limitWaitOf, passingOf, timerMs, usableUntil, usesNoAttempt, type LimitWait } from './limit-wait.ts';
 import { takeOverChecks } from './later-checks.ts';
+import { titled } from './request-text.ts';
 import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause, withoutPlace } from './ladder.ts';
 import { additionsOf, admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
 import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS } from './arbiter.ts';
@@ -1955,6 +1956,7 @@ export class Engine {
       revision,
       source: { kind: row.sourceKind, interface: row.sourceInterface, requester: row.requester },
       originalRequest: row.originalRequest,
+      ...titled(current ? current.title : proposal.title),
       goal: proposal.goal,
       context: current ? (current.context ?? null) : (proposal.context ?? null),
       scope: proposal.scope,

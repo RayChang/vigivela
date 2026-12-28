@@ -12,7 +12,7 @@ import { getRevision, insertAgreementPoint, insertEvent } from '../store/engine.
 import { listOpenOrderIds, type OrderRow } from '../store/orders.ts';
 import { filesOf } from './ordertree.ts';
 import { commandCheckFrom, STANDING_PREFIX, standingChecks } from './registered.ts';
-import { titleOf } from './request-text.ts';
+import { nameOf } from './request-text.ts';
 import { hasJoined } from './series.ts';
 import { loadOrder } from './transitions.ts';
 
@@ -63,6 +63,6 @@ export function reachOrdersAgreedBefore(db: Database, projectId: ProjectId, now:
     // What waits for its owner was reviewed already, or waits for their word on something else first.
     const held = row.state !== 'waiting_for_person' && !hasJoined(db, orderId);
     if (held) takeOverChecks(db, row, now);
-    return [{ orderId: row.orderId as OrderId, goal: titleOf(getRevision(db, orderId, row.revision)?.workOrder.goal ?? row.originalRequest), checks, held }];
+    return [{ orderId: row.orderId as OrderId, goal: nameOf(getRevision(db, orderId, row.revision)?.workOrder, row.originalRequest), checks, held }];
   });
 }

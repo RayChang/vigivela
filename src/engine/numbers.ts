@@ -9,7 +9,7 @@ import { getRevision, listEvents, listUsage, type OrderEvent } from '../store/en
 import { listObservations } from '../store/execution.ts';
 import { listOrders, type OrderRow } from '../store/orders.ts';
 import { JOINED } from './report.ts';
-import { titleOf } from './request-text.ts';
+import { nameOf } from './request-text.ts';
 import { summarizeUsage } from './usage.ts';
 
 const LAST = 10;
@@ -87,7 +87,7 @@ export const faultShare = (counted: readonly Pick<NumberedOrder, 'outcome' | 'fa
 function* endedOrders(db: Database, projectId: ProjectId): Generator<EndedOrder> {
   const closed = listOrders(db, projectId).filter((o) => o.closedAt !== null);
   for (const row of closed.sort((a, b) => (b.closedAt ?? '').localeCompare(a.closedAt ?? ''))) {
-    const goal = titleOf(getRevision(db, row.orderId, row.revision)?.workOrder.goal ?? row.originalRequest);
+    const goal = nameOf(getRevision(db, row.orderId, row.revision)?.workOrder, row.originalRequest);
     yield { order: { orderId: row.orderId, outcome: row.outcome, closedAt: row.closedAt, goal }, events: listEvents(db, row.orderId), observations: listObservations(db, row.orderId), usage: summarizeUsage(listUsage(db, row.orderId)) };
   }
 }

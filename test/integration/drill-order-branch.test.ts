@@ -31,6 +31,8 @@ const drafted = (path: string, criteria: unknown[], goal = `Change ${path}`, mor
   respond: 'proposal',
   proposal: proposal({ goal, deliverables: [path, ...more].map((p) => ({ path: p, description: p })), criteria }),
 });
+const LONG_GOAL = 'The second line of app.txt stands there in capital letters, and every other line of it reads as it did before';
+const titled = (title: string, draft: Record<string, unknown>): Record<string, unknown> => ({ ...draft, proposal: { ...(draft.proposal as Record<string, unknown>), title } });
 const edits = (...list: unknown[]): Record<string, unknown> => ({ respond: 'artifacts', edits: list });
 const agent = (scenarios: unknown[], record?: string): Record<string, unknown> => ({ ...(record ? { record } : {}), name: 'scripted', version: '1', capabilities: ['workspace.write'], writes: 'work_copy', scenarios });
 
@@ -104,7 +106,8 @@ test('the owner goes on in their own files; the accepted result waits on a branc
     [
       {
         match: 'two',
-        intake: [drafted('app.txt', [contains('A', 'app.txt', 'TWO'), { id: 'B', expected: 'it works', check: { kind: 'command', name: 'works' } }], 'Shout the second line', ['src', 'old.txt', 'local.cfg'])],
+        // Its goal is longer than a line of a commit takes; the draft has a title for that.
+        intake: [titled('Shout the second line', drafted('app.txt', [contains('A', 'app.txt', 'TWO'), { id: 'B', expected: 'it works', check: { kind: 'command', name: 'works' } }], LONG_GOAL, ['src', 'old.txt', 'local.cfg']))],
         execute: [{ ...edits({ path: 'app.txt', content: 'one\nTWO\nthree\n' }, { path: 'src/new.txt', content: 'new\n' }, { path: 'old.txt', remove: true }, { path: 'local.cfg', content: 'x\n' }), checks: ['works', 'other'], checksDetached: ['slow'] }],
       },
     ],
@@ -134,6 +137,7 @@ test('the owner goes on in their own files; the accepted result waits on a branc
   assert.deepEqual(waiting.place, { branch, mainLine: 'main', directory: treeOf(d, orderId), commit: git(d.project, 'rev-parse', branch), ignored: ['local.cfg'], ignoredIn: null, branchKept: null, request: null });
   assert.equal(git(d.project, 'diff', '--name-status', 'main', branch), 'M\tapp.txt\nD\told.txt\nA\tsrc/new.txt');
   assert.equal(git(d.project, 'log', '-1', '--format=%s|%an|%(trailers:key=Vigivela-Order,valueonly,separator=)', branch), `Shout the second line|Owner|${orderId}`);
+  assert.equal(git(d.project, 'log', '-1', '--format=%b', branch), `${LONG_GOAL}\n\nVigivela-Order: ${orderId}`);
   assert.match(waiting.waiting?.detail ?? '', /because git ignores them: local\.cfg/);
   assert.match(waiting.nextAction.description, new RegExp(`vigivela take ${orderId} --at ${waiting.stateVersion}`));
   assert.equal(read(treeOf(d, orderId), 'node_modules/dep/index.js'), 'installed\n', 'the owner can start the app in the directory of the order');

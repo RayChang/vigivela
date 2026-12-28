@@ -182,6 +182,7 @@ function formParts(w: WorkOrder): { name: string; items: FormItem[] }[] {
   const one = (name: string, text: string | null | undefined): { name: string; items: FormItem[] } => ({ name, items: text ? [{ is: name, text }] : [] });
   const list = (name: string, entries: readonly (readonly [string, string])[]): { name: string; items: FormItem[] } => ({ name, items: entries.map(([is, more]) => ({ is: `- ${is}`, text: `- ${is}${more}` })) });
   return [
+    one('Title', w.title),
     one('Goal', w.goal),
     one('Context', w.context),
     one('Limits', w.scope),
@@ -335,6 +336,7 @@ export function orderStatus(s: OrderStatus): string {
     ...(s.outcome ? ([['outcome', s.outcome]] as [string, string][]) : []),
     ...(s.workOrder
       ? ([
+          ...(s.workOrder.title ? [['title', s.workOrder.title]] : []),
           ['goal', s.workOrder.goal ?? '(none yet)'],
           ...(s.workOrder.context ? [['context', s.workOrder.context]] : []),
           ...(s.workOrder.doNotTouch?.length ? [['not to touch', s.workOrder.doNotTouch.join(', ')]] : []),

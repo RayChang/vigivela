@@ -630,6 +630,9 @@ export interface WorkOrder {
   revision: number;
   source: OrderSource;
   originalRequest: string;
+  // What the order is called: its request and its commit are named by it. No part of the agreement, and absent where the
+  // draft gave none, or was stored before it had one.
+  title?: string;
   goal: string | null;
   // Why it is wanted and what is there already, as far as the owner said it. Absent on a revision stored before the form had it.
   context?: string | null;

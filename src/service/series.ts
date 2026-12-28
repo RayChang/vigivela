@@ -9,7 +9,7 @@ import { MAX_SERIES_ORDERS, type Interface, type OrdersSubmitParams, type Series
 import { placeWord, requestWord, waitsForOwner } from '../core/words.ts';
 import { endBlocks, isWorkLoop } from '../engine/blocks.ts';
 import { closeOrder, GONE_ON } from '../engine/report.ts';
-import { titleOf } from '../engine/request-text.ts';
+import { nameOf } from '../engine/request-text.ts';
 import { closeWithCarrier, seriesBranch, standingOf, toldAt, type Member, type Standing, type Stop } from '../engine/series.ts';
 import { transition } from '../engine/transitions.ts';
 import { transaction, type Database } from '../store/database.ts';
@@ -41,7 +41,7 @@ function orderIn(ctx: ServiceContext, place: SeriesPlace, places: readonly Serie
     nextAction,
     place: place.place,
     dependsOn: places.filter((p) => place.after.includes(p.orderId)).map((p) => p.place),
-    goal: titleOf(getRevision(ctx.db, row.orderId, row.revision)?.workOrder.goal ?? goalIn(row.originalRequest)),
+    goal: nameOf(getRevision(ctx.db, row.orderId, row.revision)?.workOrder, goalIn(row.originalRequest)),
     lookAfter: place.lookAfter,
     done: place.joinedAt !== null || row.outcome === 'succeeded',
   };

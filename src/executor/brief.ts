@@ -49,6 +49,7 @@ function toCheck(criterion: Record<string, unknown>): unknown {
 // what its adapter can enforce.
 export function toProposal(proposal: Record<string, unknown>, limits: { budget: Budget; impactStudy: WorkOrder['impactStudy'] }, capabilities: readonly string[]): unknown {
   return {
+    ...(proposal.title === undefined ? {} : { title: proposal.title }),
     goal: proposal.goal,
     ...(proposal.context === undefined ? {} : { context: proposal.context }),
     scope: proposal.scope ?? null,
@@ -205,11 +206,11 @@ const PROPOSAL_SCHEMA = {
   additionalProperties: false,
 } as const;
 
-// A draft says each part of the form. A change has no say in the context, and one that leaves out what is not to be touched leaves it as agreed.
+// A draft says each part of the form, and gives the order its title. A change has no say in either nor in the context, and one that leaves out what is not to be touched leaves it as agreed.
 const DRAFT_SCHEMA = {
   ...PROPOSAL_SCHEMA,
-  properties: { ...PROPOSAL_SCHEMA.properties, context: { type: ['string', 'null'] } },
-  required: [...PROPOSAL_SCHEMA.required, 'context', 'doNotTouch'],
+  properties: { title: { type: 'string' }, ...PROPOSAL_SCHEMA.properties, context: { type: ['string', 'null'] } },
+  required: ['title', ...PROPOSAL_SCHEMA.required, 'context', 'doNotTouch'],
 } as const;
 
 export const INTAKE_SCHEMA = {
@@ -400,6 +401,7 @@ export const ASKING_FOR_MORE = 'To be given another file, propose the work order
 
 export const PROPOSAL_RULES = `A proposal holds:
 
+- title: in a draft only, what the order is called, in the language of the request and in at most 60 characters: what becomes different, such as "Keep what was typed when a form is left". No path, no number of a ticket, no period.
 - goal: what is true when the work is done, in one or two sentences.
 - context: why it is wanted and what is there already, as far as the person said it, or null. Add nothing of your own.
 - scope: what is in and what is out, or null.

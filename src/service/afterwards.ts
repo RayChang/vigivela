@@ -5,7 +5,7 @@ import { VigivelaError } from '../core/errors.ts';
 import type { ListParams, StatusParams } from '../core/protocol.ts';
 import { numbersOf } from '../engine/numbers.ts';
 import { placeOf } from '../engine/ordertree.ts';
-import { titleOf } from '../engine/request-text.ts';
+import { nameOf } from '../engine/request-text.ts';
 import { textOf } from '../engine/requests.ts';
 import { joinedSeries } from '../engine/series.ts';
 import { pageCommandOf } from '../project/page.ts';
@@ -31,7 +31,7 @@ export function handleOpen(ctx: ServiceContext, params: StatusParams): OpenView 
     schemaVersion: SCHEMA_VERSION,
     projectId: project.projectId,
     orderId: row.orderId,
-    goal: titleOf(workOrder.goal ?? row.originalRequest),
+    goal: nameOf(workOrder, row.originalRequest),
     directory: place.directory,
     page: project.page,
     suggested: project.page === null ? pageCommandOf(project.root) : null,

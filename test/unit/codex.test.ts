@@ -231,7 +231,7 @@ test('an answer in strict form, nulls and all, comes back as the sample the orig
   const question = { question: 'q', evidence: [], expectedDecision: 'e', category: 'other' };
   const strictCriterion = { ...criterion, text: null, name: null, instructions: null, needsPerson: null };
   const strictProposal = { ...proposal, criteria: [strictCriterion] };
-  const drafted = { context: null, doNotTouch: ['src/old'] };
+  const drafted = { title: 'T', context: null, doNotTouch: ['src/old'] };
   const samples: [object, unknown, unknown][] = [
     [INTAKE_SCHEMA, { outcome: 'proposal', proposal: { ...proposal, ...drafted } }, { outcome: 'proposal', proposal: { ...strictProposal, ...drafted }, question: null }],
     [INTAKE_SCHEMA, { outcome: 'question', question }, { outcome: 'question', proposal: null, question }],

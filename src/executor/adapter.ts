@@ -159,6 +159,8 @@ export interface ProposedCriterion {
 // The contract fields an executor may propose at intake. The service fills in
 // identity, source, revision, authorization and context versions.
 export interface WorkOrderProposal {
+  // What the order is called, where a goal would be too long. A draft says it; a change has no say in it.
+  title?: string;
   goal: string;
   // These two may be left out: then the proposal says nothing of them, and what was agreed stays.
   context?: string | null;
@@ -604,6 +606,7 @@ export function parseProposal(value: unknown): WorkOrderProposal {
     return { criterion: str(r.criterion, `proposal.replaces[${i}].criterion`), reason };
   });
   return {
+    ...(value.title === undefined || value.title === null ? {} : { title: str(value.title, 'proposal.title') }),
     goal: str(value.goal, 'proposal.goal'),
     ...(value.context === undefined ? {} : { context: nullableStr(value.context, 'proposal.context') }),
     scope: nullableStr(value.scope, 'proposal.scope'),

@@ -61,11 +61,11 @@ export function placeOf(db: Database, orderId: string): OrderPlace | null {
 }
 
 // The message of an order's commit: what it was for, and the order it came from.
-export function commitMessage(goal: string, orderId: string, unfinished = false): string {
-  const line = goal.trim().replace(/\s+/g, ' ');
+export function commitMessage(goal: string, orderId: string, unfinished = false, called = goal): string {
+  const line = called.trim().replace(/\s+/g, ' ');
   const title = `${unfinished ? 'Unfinished: ' : ''}${line}`;
   const short = title.length > 72 ? `${title.slice(0, 71).trimEnd()}…` : title;
-  return `${short}\n\n${short === title ? '' : `${goal.trim()}\n\n`}Vigivela-Order: ${orderId}\n`;
+  return `${short}\n\n${short === title && called === goal ? '' : `${goal.trim()}\n\n`}Vigivela-Order: ${orderId}\n`;
 }
 
 export interface OrderTreesOptions {
@@ -205,9 +205,10 @@ export class OrderTrees {
   // looks at the change first. There and in a series, the commits that were not sent yet become one with it.
   commit(order: OrderRow, { unfinished = false, inspect = null }: { unfinished?: boolean; inspect?: Inspect | null } = {}): Promise<CommitResult> {
     const tree = this.treeOf(order.orderId);
-    const goal = getRevision(this.db, order.orderId, order.revision)?.workOrder.goal ?? order.originalRequest;
+    const agreed = getRevision(this.db, order.orderId, order.revision)?.workOrder;
+    const goal = agreed?.goal ?? order.originalRequest;
     const request = orderRequestOf(this.db, order.orderId);
-    const commit = (): Promise<CommitResult> => commitPaths(filesIn(tree), this.written(tree), commitMessage(goal, order.orderId, unfinished), inspect);
+    const commit = (): Promise<CommitResult> => commitPaths(filesIn(tree), this.written(tree), commitMessage(goal, order.orderId, unfinished, agreed?.title), inspect);
     const asOne = request !== undefined || placeInSeries(this.db, order.orderId) !== undefined;
     return this.inTurn(tree.gitDir, () => (asOne ? rolledUp(tree.tree, request?.there ?? request?.sent ?? tree.base, commit) : commit()));
   }

@@ -3,7 +3,7 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import type { DeliveryReport, WorkOrder } from '../../src/core/contracts.ts';
-import { asHtmlLine, asMarkdown, githubForm, gitlabOptions, opensRequest, requestText, seriesText } from '../../src/engine/request-text.ts';
+import { asHtmlLine, asMarkdown, githubForm, gitlabOptions, opensRequest, requestText, seriesText, titled } from '../../src/engine/request-text.ts';
 
 const order = (goal: string, more: Partial<WorkOrder> = {}): WorkOrder =>
   ({
@@ -38,6 +38,16 @@ test('the text says what it does, what was not confirmed before what was, and na
       'Vigivela-Order: ord_1',
     ].join('\n\n'),
   );
+});
+
+test('a request is called by the title of its draft, and says the whole goal in its text', () => {
+  const goal = 'In the web app a form that is left open keeps what was typed when a member changes to another page and comes back to it later.';
+  const text = requestText(report, order(goal, { title: 'Keep what was typed when a form is left' }), 'x');
+  assert.equal(text.title, 'Keep what was typed when a form is left');
+  assert.equal(text.parts[0]?.lines[0], goal);
+  // Without one it is the goal, which is cut.
+  assert.equal(requestText(report, order(goal), 'x').title, `${goal.slice(0, 71)}…`);
+  assert.deepEqual([titled(undefined), titled(' \n'), titled(' Keep\n it. ')], [{}, {}, { title: 'Keep it' }]);
 });
 
 test('an order in Chinese gets its headings in Traditional Chinese; a failed point stands first among the open ones', () => {
