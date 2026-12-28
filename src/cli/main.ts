@@ -139,7 +139,9 @@ Usage:
       project's checks file (.vigivela/checks.json) as it is now.
   vigivela checks accept [--digest <sha256>] [--json]
       Allow the service to run the commands of the checks file as acceptance
-      checks. --digest is the digest of the file you reviewed (shown by
+      checks. Orders under way take them over too, before their work is
+      reviewed; one whose result already waits for you does when you return it.
+      --digest is the digest of the file you reviewed (shown by
       "vigivela checks"); a file that changed since is refused (exit 6). In a
       terminal, leaving out --digest shows the checks and asks first. A later
       change to the file has no effect until you accept it again; "vigivela

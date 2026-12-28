@@ -23,11 +23,26 @@ Asked for on 2026-12-28 ("先做 0.6.2 的小修補"), from the list the user wa
 
 - **1.** The agreement of an approved revision stays as it is (a trigger guards it). A series has a way already to add a criterion to a running agreement (`agreement_points`), so an accepted standing check is added by it: at `checks accept` for an order whose work is not done yet, and before each attempt for every other one, which covers `return` and `retry`. The owner's acceptance is the approval; nothing is asked again. A result that waits for the owner was made before and is not held to the new check unless it is returned: that is said, not changed.
 - **2.** A flag and no list of paths: macOS cannot lay a writable directory over a read-only one, so a copy is needed in any case. The copy is made for each run and thrown away. It is read from the accepted checks when the command starts and is not frozen with the revision: it says where a check runs, not what it shows.
-- **3.** Only the direct dependencies of each package of the project are compared, with the exact versions of `bun.lock`, `package-lock.json` and `pnpm-lock.yaml`. It stops nothing: an order may not need them.
+- **3.** (Changed while building.) Named when the order is placed, not at its start: the lock file is read from the commit it starts from, and the owner is still there. An order's directory is made once, with the packages of that moment, so installing them afterwards would not have helped it: before each try and each review it gets the project's packages anew where those fit its lock file better. Only the direct dependencies of each package of the project are compared, with the exact versions of `bun.lock`, `package-lock.json` and `pnpm-lock.yaml`. It stops nothing: an order may not need them.
 - **4.** Nothing listening is told at once by the system; a service that listens and is slow is waited for as any other request is.
 - **5.** From the variables that Claude Code and Codex CLI set for the commands they start (`CLAUDECODE`, `CODEX_THREAD_ID`). A command the user typed with `!` in such a session looks the same, so the words are "in a session of", never "by the agent". It is what the client reports, not proof.
 - **6.** The intake writes the title with the draft. It is no part of the agreement: a change of it is no change request. An order without one is named by its goal as before.
 
 ## Working notes
+
+- Item 4 by hand, with the service held still for 4 s: 0.6.1 gave up after 2028 ms, the new build waited 4010 ms and answered.
+- Item 3 on the two real projects of this machine with a `bun.lock`: no false alarm, 2 to 8 ms.
+- A copy for a check that writes holds everything a work copy holds, installed packages too: in a project of 1.8 GB each run of such a check costs a copy of it, where the file system has no clones.
+- Left out: `yarn.lock` and `bun.lockb`; packages that packages ask for; a project whose lock file lies above it in the repository.
+
+## Proposed for `docs/vigivela-implementation-spec.md` (the user's word is needed)
+
+- `WorkOrder` (line 98), after "`goal`": "optional `title` (what the order is called, at most 72 characters, written with the draft; no part of the agreement: a change keeps it, and a request and a commit are named by it)".
+- Walls (245), after "find the project itself, read-only": "; a check that the owner lets write (`writes`) finds a copy of the files it checks, made for that run and removed after it, and may change it".
+- Checks that run a command (278), after "and `hidden` paths (...)": ", an optional `writes` (the command writes in the project, so each run of it has a copy of its own; read from the accepted checks when the command starts and not frozen with the revision)". And at the end of the paragraph: "Checks accepted while an order is under way reach it: a standing check that applies to its deliverables is added to the criteria of the revision in force, before its next attempt or its review, by the owner's acceptance and with no question; a result that already waits for the owner is held to it when it is returned. `vigivela checks accept` names the orders."
+- The checks at work (362), after "read-only,": "or, for a check that may write, on a copy of that copy,".
+- `JournalEntry` (115), in `caller`: "`agent`, the coding agent in whose session the command was given, with the session's ID, as the client reports it and not as proof".
+- Where results go (378), at the end: "An order's worktree gets what git ignores, installed packages among it, as the project has it when the worktree is made. Where they are not what the lock file of the order says (`bun.lock`, `package-lock.json` or `pnpm-lock.yaml`; direct dependencies by version), the submission, `doctor` and a failed check name them, and before each attempt and review the worktree gets the project's packages anew if those fit better. It stops nothing."
+
 
 ## Results

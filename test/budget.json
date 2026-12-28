@@ -528,6 +528,10 @@
           "measured": 0.24,
           "ceiling": 5.3
         },
+        "test/unit/packages.test.ts": {
+          "measured": 0.02,
+          "ceiling": 5.1
+        },
         "test/unit/paths.test.ts": {
           "measured": 0.01,
           "ceiling": 5.1
@@ -1197,6 +1201,10 @@
         "test/unit/openai-responses.test.ts": {
           "measured": 0.15,
           "ceiling": 5.2
+        },
+        "test/unit/packages.test.ts": {
+          "measured": 0.02,
+          "ceiling": 5.1
         },
         "test/unit/paths.test.ts": {
           "measured": 0.01,
