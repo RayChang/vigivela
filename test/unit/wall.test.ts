@@ -197,7 +197,7 @@ test("the service's own directories stay hidden even inside the project or a lis
   // And a work copy of such a project does not hold the state directory.
   writeFileSync(join(p.state, 'control-token'), 'not-for-executors\n');
   const copy = workCopyAt(join(p.base, 'elsewhere'), 'att_2');
-  const manifest = createWorkCopy(p.base, copy, [p.state, join(p.base, 'run')]);
+  const manifest = await createWorkCopy(p.base, copy, [p.state, join(p.base, 'run')]);
   assert.deepEqual(Object.keys(manifest).filter((path) => path.startsWith('state')), []);
   assert.ok(Object.keys(manifest).includes('project/scripts/check.sh'));
   // Nor itself: this copy lies inside the project it copies.

@@ -19,7 +19,7 @@ import { ROLE_SCHEMAS } from '../../src/executor/brief.ts';
 import { cleanup, queryDb, startService } from '../helpers/harness.ts';
 import { canaries, cleanRun, keepSeedCase, runCanaries, SEED_CRITERION, SEED_FILE, SEED_REQUEST } from '../helpers/canaries.ts';
 import { chooseModel, filesHolding, runIdsToldTo, scripted, setupModel, STORED_KEY, told, toldAll, type ModelDrill, type Scenario, type Seen, type Turn } from '../helpers/model.ts';
-import { acceptChecks, acceptPolicy, checksFile, inState, pendingKind, report, submit, until } from '../helpers/orders.ts';
+import { acceptChecks, acceptPolicy, checksFile, inState, pendingKind, report, submit, until, noWorkCopies } from '../helpers/orders.ts';
 import { ENGINES, engineMissing, ENGINE_NAME, MAC } from '../helpers/wall.ts';
 
 afterEach(cleanup);
@@ -352,9 +352,7 @@ for (const engine of ENGINES) {
     assert.equal(JSON.stringify(queryDb(d.sb, 'SELECT * FROM role_calls WHERE order_id = ?', orderId)).includes(HIDDEN_MARK), false);
     assert.equal(JSON.stringify((await report(d, orderId)).report).includes(HIDDEN_MARK), false);
     // The copy the commands ran in is gone when the call ends.
-    const copies = join(d.sb.stateDir, 'work');
-    const left = existsSync(copies) ? readdirSync(copies) : [];
-    assert.deepEqual(left, [], 'a copy of the project was left behind');
+    await noWorkCopies(d);
   });
 }
 

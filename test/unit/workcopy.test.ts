@@ -3,7 +3,7 @@
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, closeSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { digestOf } from '../../src/core/workspace.ts';
 import { carryExecutable, createWorkCopy, diffWorkCopy, IMPORT_MAX_FILE_BYTES, readManifest, removeWorkCopy, workCopyAt, type WorkCopy } from '../../src/engine/workcopy.ts';
@@ -46,7 +46,7 @@ const paths = (entries: { path: string }[]): string[] => entries.map((e) => e.pa
 
 test('the copy holds the files, the executable bit and the links of the project, and no version control metadata', async () => {
   const { root, copy } = await project();
-  const manifest = createWorkCopy(root, copy);
+  const manifest = await createWorkCopy(root, copy);
   assert.deepEqual(Object.keys(manifest).sort(), ['a.txt', 'link', 'run.sh', 'src/b.txt', 'src/deep/c.txt']);
   assert.deepEqual(manifest['a.txt'], { kind: 'file', digest: digestOf('a\n'), executable: false });
   assert.deepEqual(manifest['run.sh'], { kind: 'file', digest: digestOf('#!/bin/sh\n'), executable: true });
@@ -61,31 +61,31 @@ test('the copy holds the files, the executable bit and the links of the project,
   assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'a\n');
   // Nothing was done yet: an untouched copy shows no change.
   writeFileSync(join(copy.tree, 'a.txt'), 'a\n');
-  assert.deepEqual(diffWorkCopy(copy, manifest), { changed: [], deleted: [], irregular: [], oversized: [] });
-  removeWorkCopy(copy);
+  assert.deepEqual(await diffWorkCopy(copy, manifest), { changed: [], deleted: [], irregular: [], oversized: [] });
+  await removeWorkCopy(copy);
   assert.equal(existsSync(copy.dir), false);
   assert.equal(readManifest(copy), null);
 });
 
 test('a second copy for the same attempt starts clean', async () => {
   const { root, copy } = await project();
-  createWorkCopy(root, copy);
+  await createWorkCopy(root, copy);
   writeFileSync(join(copy.tree, 'stray.txt'), 'left by an earlier call\n');
-  const manifest = createWorkCopy(root, copy);
+  const manifest = await createWorkCopy(root, copy);
   assert.equal(existsSync(join(copy.tree, 'stray.txt')), false);
-  assert.deepEqual(diffWorkCopy(copy, manifest).changed, []);
+  assert.deepEqual((await diffWorkCopy(copy, manifest)).changed, []);
 });
 
 test('what changed is the new files, the edited files and a changed executable bit; what is gone is a deletion', async () => {
   const { root, copy } = await project();
-  const manifest = createWorkCopy(root, copy);
+  const manifest = await createWorkCopy(root, copy);
   writeFileSync(join(copy.tree, 'a.txt'), 'edited\n');
   mkdirSync(join(copy.tree, 'new/dir'), { recursive: true });
   writeFileSync(join(copy.tree, 'new/dir/n.txt'), 'new\n');
   chmodSync(join(copy.tree, 'src/b.txt'), 0o700);
   rmSync(join(copy.tree, 'src/deep'), { recursive: true });
   rmSync(join(copy.tree, 'link'));
-  const diff = diffWorkCopy(copy, manifest);
+  const diff = await diffWorkCopy(copy, manifest);
   assert.deepEqual(
     diff.changed.map((c) => [c.path, new TextDecoder().decode(c.bytes), c.digest, c.executable]),
     [
@@ -101,18 +101,18 @@ test('what changed is the new files, the edited files and a changed executable b
 
 test('a file that made way for a directory is a deletion, and the files of the directory are new', async () => {
   const { root, copy } = await project();
-  const manifest = createWorkCopy(root, copy);
+  const manifest = await createWorkCopy(root, copy);
   rmSync(join(copy.tree, 'a.txt'));
   mkdirSync(join(copy.tree, 'a.txt'));
   writeFileSync(join(copy.tree, 'a.txt/inner.txt'), 'inner\n');
-  const diff = diffWorkCopy(copy, manifest);
+  const diff = await diffWorkCopy(copy, manifest);
   assert.deepEqual(diff.deleted, ['a.txt']);
   assert.deepEqual(paths(diff.changed), ['a.txt/inner.txt']);
 });
 
 test('nothing is read through a link, a second name, a pipe or version control metadata', async () => {
   const { root, copy, outside } = await project();
-  const manifest = createWorkCopy(root, copy);
+  const manifest = await createWorkCopy(root, copy);
   // A link to a file outside, in place of a file and as a new entry.
   rmSync(join(copy.tree, 'a.txt'));
   symlinkSync(outside, join(copy.tree, 'a.txt'));
@@ -128,7 +128,7 @@ test('nothing is read through a link, a second name, a pipe or version control m
     writeFileSync(join(copy.tree, store, 'config'), '[core]\n');
   }
   // The link that was copied and not touched is no change.
-  const diff = diffWorkCopy(copy, manifest);
+  const diff = await diffWorkCopy(copy, manifest);
   assert.deepEqual(diff.changed, [], 'no content was read');
   assert.deepEqual(diff.deleted, [], 'a.txt holds something else: it is not a deletion');
   assert.deepEqual(
@@ -150,10 +150,10 @@ test('nothing is read through a link, a second name, a pipe or version control m
 
 test('a link that points elsewhere than before is not followed and not a deletion', async () => {
   const { root, copy, outside } = await project();
-  const manifest = createWorkCopy(root, copy);
+  const manifest = await createWorkCopy(root, copy);
   rmSync(join(copy.tree, 'link'));
   symlinkSync(outside, join(copy.tree, 'link'));
-  const diff = diffWorkCopy(copy, manifest);
+  const diff = await diffWorkCopy(copy, manifest);
   assert.deepEqual(diff.deleted, []);
   assert.deepEqual(diff.irregular, [{ path: 'link', detail: `it is a link (to ${outside})`, size: null }]);
 });
@@ -163,16 +163,16 @@ test('a file over the size limit is left unread; one that was that large before 
   // A sparse file: large in size, small on disk.
   writeFileSync(join(root, 'big.bin'), '');
   truncateSync(join(root, 'big.bin'), IMPORT_MAX_FILE_BYTES + 1);
-  const manifest = createWorkCopy(root, copy);
+  const manifest = await createWorkCopy(root, copy);
   assert.equal(manifest['big.bin']?.kind, 'file');
-  assert.deepEqual(diffWorkCopy(copy, manifest).oversized, [], 'untouched: not reported');
+  assert.deepEqual((await diffWorkCopy(copy, manifest)).oversized, [], 'untouched: not reported');
 
   writeFileSync(join(copy.tree, 'grown.bin'), '');
   truncateSync(join(copy.tree, 'grown.bin'), IMPORT_MAX_FILE_BYTES + 1);
   const fd = openSync(join(copy.tree, 'big.bin'), 'r+');
   writeSync(fd, 'x', 0);
   closeSync(fd);
-  const diff = diffWorkCopy(copy, manifest);
+  const diff = await diffWorkCopy(copy, manifest);
   assert.deepEqual(paths(diff.oversized), ['big.bin', 'grown.bin']);
   assert.equal(diff.oversized[0]?.size, IMPORT_MAX_FILE_BYTES + 1);
   assert.match(diff.oversized[0]?.detail ?? '', /^it is \d+ bytes; an imported file may be \d+$/);
@@ -189,7 +189,7 @@ test('an entry the service cannot read, and a special file, are not copied', asy
   chmodSync(join(root, 'locked-dir'), 0o000);
   assert.equal(spawnSync('mkfifo', [join(root, 'pipe')]).status, 0);
   try {
-    const manifest = createWorkCopy(root, copy);
+    const manifest = await createWorkCopy(root, copy);
     if (process.getuid?.() !== 0) {
       assert.equal('locked.txt' in manifest, false);
       assert.equal(existsSync(join(copy.tree, 'locked-dir')), false);
@@ -223,7 +223,7 @@ test('only the executable bit is carried to a file the service wrote', async () 
 test('a directory of the copy that cannot be read is left unread, hides no deletion, and is removed with the copy', async () => {
   if (process.getuid?.() === 0) return; // nothing is unreadable to root
   const { root, copy } = await project();
-  const manifest = createWorkCopy(root, copy);
+  const manifest = await createWorkCopy(root, copy);
   // The executor locks a directory that held project files, and makes a new locked one.
   chmodSync(join(copy.tree, 'src'), 0o000);
   mkdirSync(join(copy.tree, 'locked'));
@@ -233,12 +233,12 @@ test('a directory of the copy that cannot be read is left unread, hides no delet
   mkdirSync(join(copy.tree, 'listed'));
   writeFileSync(join(copy.tree, 'listed/in.txt'), 'x\n');
   chmodSync(join(copy.tree, 'listed'), 0o400);
-  const diff = diffWorkCopy(copy, manifest);
+  const diff = await diffWorkCopy(copy, manifest);
   assert.deepEqual(diff.changed, []);
   assert.deepEqual(diff.deleted, [], 'what is under a directory that cannot be read is unknown, not deleted');
   assert.deepEqual(paths(diff.irregular), ['listed/in.txt', 'locked', 'src']);
   assert.match(diff.irregular[1]?.detail ?? '', /^it could not be read \(EACCES\)$/);
-  removeWorkCopy(copy);
+  await removeWorkCopy(copy);
   assert.equal(existsSync(copy.dir), false);
 });
 
@@ -251,7 +251,7 @@ test('a secrets directory is not part of the copy, of this project or of one ins
     writeFileSync(join(secretsDirOf(dir), '.keys.env.swp'), 'TEAM=sk-made-up-key-0123\n');
   }
   writeFileSync(join(root, '.vigivela/policy.json'), '{}\n');
-  const manifest = createWorkCopy(root, copy, [secretsDirOf(root), secretsDirOf(nested)]);
+  const manifest = await createWorkCopy(root, copy, [secretsDirOf(root), secretsDirOf(nested)]);
   assert.equal(Object.keys(manifest).some((path) => path.includes('secrets')), false, Object.keys(manifest).join(' '));
   assert.ok(manifest['.vigivela/policy.json'], "the rest of the project's configuration is copied");
   assert.equal(existsSync(join(copy.tree, '.vigivela/secrets')), false);
@@ -260,7 +260,7 @@ test('a secrets directory is not part of the copy, of this project or of one ins
   // Nothing was there, so nothing reads as deleted; what the executor puts there is reported, for the import to refuse.
   mkdirSync(join(copy.tree, '.vigivela/secrets'), { recursive: true });
   writeFileSync(join(copy.tree, '.vigivela/secrets/keys.env'), 'TEAM=sk-made-up-other-456\n');
-  const diff = diffWorkCopy(copy, manifest);
+  const diff = await diffWorkCopy(copy, manifest);
   assert.deepEqual(paths(diff.changed), ['.vigivela/secrets/keys.env']);
   assert.deepEqual(diff.deleted, []);
 });
@@ -271,7 +271,7 @@ test.skipIf(process.platform !== 'darwin')('the copy holds no secrets directory 
   mkdirSync(join(root, '.Vigivela/Secrets'), { recursive: true });
   writeFileSync(join(root, '.Vigivela/Secrets/keys.env'), 'TEAM=sk-made-up-key-0123\n');
   writeFileSync(join(root, '.Vigivela/policy.json'), '{}\n');
-  const manifest = createWorkCopy(root, copy, [secretsDirOf(root)]);
+  const manifest = await createWorkCopy(root, copy, [secretsDirOf(root)]);
   assert.deepEqual(Object.keys(manifest).filter((p) => p.toLowerCase().includes('secrets')), []);
   assert.equal(manifest['.Vigivela/policy.json']?.kind, 'file');
 });
@@ -280,11 +280,54 @@ test('a brokered copy omits multiply linked source files, including aliases of a
   const { root, copy, outside } = await project();
   linkSync(outside, join(root, 'outside-alias'));
   linkSync(join(root, 'a.txt'), join(root, 'inside-alias'));
-  const manifest = createWorkCopy(root, copy, [], true);
+  const manifest = await createWorkCopy(root, copy, [], true);
   assert.equal(existsSync(join(copy.tree, 'outside-alias')), false);
   assert.equal(existsSync(join(copy.tree, 'inside-alias')), false);
   assert.equal(manifest['outside-alias'], undefined);
   assert.equal(manifest['inside-alias'], undefined);
   assert.equal(manifest['a.txt'], undefined);
   assert.equal(readFileSync(join(copy.tree, 'src/b.txt'), 'utf8'), 'b\n');
+});
+
+test('copying and comparing ask at every entry, and between the pieces of a large file, whether to go on; a stop leaves nothing half made in its place', async () => {
+  const { root, copy } = await project();
+  writeFileSync(join(root, 'large.bin'), new Uint8Array(3 * 1024 * 1024 + 1).fill(7));
+  const base = join(copy.dir, '..');
+  for (const brokered of [false, true]) {
+    let asked = 0;
+    const counted = (): undefined => void asked++;
+    const manifest = await createWorkCopy(root, copy, [], brokered, counted);
+    // Eight entries that are copied and four stores that are not, and the four pieces of the large file.
+    assert.ok(asked >= 8 + 4 + 4, `asked ${asked} times`);
+    asked = 0;
+    assert.deepEqual(await diffWorkCopy(copy, manifest, counted), { changed: [], deleted: [], irregular: [], oversized: [] });
+    assert.ok(asked >= 8 + 4, `asked ${asked} times`);
+    // Stopped at any of them: the caller hears of it, and what was made is removed by it.
+    for (const at of [1, 6, 12]) {
+      let left = at;
+      const stops = (): undefined => {
+        if (--left === 0) throw new Error('stopped');
+      };
+      await assert.rejects(createWorkCopy(root, copy, [], brokered, stops), /^Error: stopped$/);
+      assert.equal(readManifest(copy), null, 'no manifest: it is not taken for a whole copy');
+      assert.equal(await removeWorkCopy(copy), true);
+    }
+    assert.deepEqual(readdirSync(base), []);
+  }
+  // What is large is copied whole.
+  const manifest = await createWorkCopy(root, copy);
+  assert.deepEqual(manifest['large.bin'], { kind: 'file', digest: digestOf(readFileSync(join(root, 'large.bin'))), executable: false });
+  assert.deepEqual(readFileSync(join(copy.tree, 'large.bin')), readFileSync(join(root, 'large.bin')));
+});
+
+test('the place of a removed copy is free at once, for a new copy of the same attempt too', async () => {
+  const { root, copy } = await project();
+  await createWorkCopy(root, copy);
+  const gone = removeWorkCopy(copy);
+  assert.equal(existsSync(copy.dir), false);
+  const manifest = await createWorkCopy(root, copy);
+  assert.equal(await gone, true);
+  assert.deepEqual((await diffWorkCopy(copy, manifest)).deleted, [], 'the removal took nothing of the new copy');
+  assert.deepEqual(readdirSync(join(copy.dir, '..')), ['att_1']);
+  assert.equal(await removeWorkCopy(workCopyAt(join(copy.dir, '..'), 'att_none')), true, 'nothing there is nothing left');
 });

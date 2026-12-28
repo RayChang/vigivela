@@ -39,6 +39,9 @@ export const TEST_TIMES = [
   // The size, in bytes, the store of what calls sent and did keeps on a machine, past which the oldest closed work is
   // removed (2 GiB; src/store/calls.ts).
   'call_store_bytes',
+  // How long copying a project pauses at every entry of it, so that a small project takes long enough to stop its order
+  // meanwhile (src/engine/engine.ts, `pauses`).
+  'copy_pause_ms',
 ] as const;
 export type TestTime = (typeof TEST_TIMES)[number];
 

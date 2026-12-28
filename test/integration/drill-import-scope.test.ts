@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import type { LeftOutChange } from '../../src/core/contracts.ts';
 import { digestOf } from '../../src/core/workspace.ts';
 import { cleanup, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
-import { acceptChecks, checksFile, decideOk, inState, pendingKind, proposal, report, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
+import { acceptChecks, checksFile, decideOk, inState, pendingKind, proposal, report, setup, status, submit, until, writeFiles, type Drill, noWorkCopies } from '../helpers/orders.ts';
 
 afterEach(cleanup);
 
@@ -124,7 +124,7 @@ test('only what the work order delivers is brought into the project; every other
   assert.match(text.stdout, /\.vigivela\/checks\.json \(protected\)/);
 
   // The work copy is gone once its changes were brought in.
-  assert.deepEqual(existsSync(join(d.sb.stateDir, 'work')) ? readdirSync(join(d.sb.stateDir, 'work')) : [], []);
+  await noWorkCopies(d);
   assert.match(d.service.log(), new RegExp(`order ${orderId}: attempt 1: brought in 2 file\\(s\\), removed 1, left out 7`));
 });
 
@@ -311,7 +311,7 @@ test('nothing is brought in from a call that proposes another agreement, and its
   await until(d, orderId, 'the change decision', pendingKind('approve_change'));
   assert.equal(existsSync(join(d.project, 'a')), false, 'the candidate of the old agreement is not reviewed, so it is not brought in');
   assert.equal(existsSync(join(d.project, 'b')), false);
-  assert.deepEqual(existsSync(join(d.sb.stateDir, 'work')) ? readdirSync(join(d.sb.stateDir, 'work')) : [], []);
+  await noWorkCopies(d);
   assert.deepEqual(queryDb<{ import: string | null }>(d.sb, "SELECT import FROM attempts WHERE order_id = ? AND purpose = 'execute'", orderId), [{ import: null }]);
 });
 
@@ -366,7 +366,7 @@ test('a service stopped hard in the middle of the import brings the rest in afte
     queryDb<{ status: string }>(d.sb, 'SELECT status FROM operation_intents WHERE order_id = ? ORDER BY path', orderId).map((i) => i.status),
     ['completed', 'completed'],
   );
-  assert.deepEqual(readdirSync(join(d.sb.stateDir, 'work')), []);
+  await noWorkCopies(d);
 });
 
 test('a directory the executor made unreadable does not stop the order: it is left out, and the copy is removed', async () => {
@@ -397,7 +397,7 @@ test('a directory the executor made unreadable does not stop the order: it is le
     assert.deepEqual(leftOutOf(leftOut), [['a/locked', 'write', 'not_regular']]);
     assert.match(leftOut?.[0]?.detail ?? '', /it could not be read \(EACCES\)/);
   }
-  assert.deepEqual(readdirSync(join(d.sb.stateDir, 'work')), []);
+  await noWorkCopies(d);
 });
 
 test('an import that fails part of the way stops the order for a person with what is known, and never leaves it running', async () => {
@@ -435,7 +435,7 @@ test('an import that fails part of the way stops the order for a person with wha
     ['a/one.txt'],
   );
   assert.deepEqual(queryDb<{ status: string }>(d.sb, 'SELECT status FROM claims WHERE order_id = ?', orderId), [{ status: 'released' }]);
-  assert.deepEqual(readdirSync(join(d.sb.stateDir, 'work')), []);
+  await noWorkCopies(d);
 
   // A restart finds nothing to repeat, and retry runs the step again from the project as it is.
   await d.service.stop();
@@ -484,4 +484,41 @@ test('a service stopped hard right after an import broke off still stops the ord
   assert.equal(queryDb<{ n: number }>(d.sb, "SELECT count(*) AS n FROM attempts WHERE order_id = ? AND purpose = 'execute'", orderId)[0]?.n, 1);
   assert.equal(read(d, 'a/one.txt'), 'one\n');
   assert.equal(existsSync(join(d.project, 'a/two.txt')), false);
+});
+
+test('while a project is copied for one order the service answers, another order brings its changes in before or after and never in between, and a cancel ends the copy', async () => {
+  const waits = { respond: 'artifacts', spawn: WAIT_FOR_GO, edits: [{ path: 'a/first.txt', content: 'one\n' }, { path: 'z/last.txt', content: 'one\n' }] };
+  const order = (match: string, ...execute: unknown[]): unknown => ({
+    match,
+    intake: [{ respond: 'proposal', proposal: proposal({ deliverables: deliver('a', 'z'), criteria: [fileExists('A', 'a/first.txt')] }) }],
+    execute,
+  });
+  const between = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`m/${i}.txt`, 'between\n']));
+  const d = await setup(workCopyScript([order('first order', waits), order('second order', { respond: 'artifacts', spawn: WAIT_FOR_GO }), order('third order', { respond: 'artifacts' })]), { 'a/old.txt': 'old\n', ...between, 'z/old.txt': 'old\n' }, 'project', { VIGIVELA_TEST_TIMES: 'copy_pause_ms=60' });
+  const treeOf = async (orderId: string): Promise<string> =>
+    waitFor('the copy to begin', async () => {
+      const id = queryDb<{ attempt_id: string }>(d.sb, "SELECT attempt_id FROM attempts WHERE order_id = ? AND purpose = 'execute'", orderId)[0]?.attempt_id;
+      const tree = join(d.sb.stateDir, 'work', id ?? 'none', 'tree');
+      return existsSync(join(tree, 'm')) ? tree : undefined;
+    });
+
+  const first = await workCopyOf(d, await approved(d, 'Do the first order'));
+  const second = await approved(d, 'Do the second order');
+  const tree = await treeOf(second);
+  // The first order's call ends while the copy for the second is half made.
+  await first.release();
+  await until(d, second, 'an answer meanwhile', (s) => s.state === 'running');
+  assert.equal(existsSync(join(tree, '..', 'manifest.json')), false, 'the copy was still being made when the service answered');
+  await waitFor('the copy for the second order', async () => (existsSync(join(tree, '..', 'manifest.json')) ? true : undefined));
+  assert.deepEqual([existsSync(join(tree, 'a/first.txt')), existsSync(join(tree, 'z/last.txt'))], [false, false], 'none of the change of the first order, or all of it');
+  await waitFor('the change of the first order', async () => (existsSync(join(d.project, 'z/last.txt')) ? true : undefined));
+  await writeFile(join(tree, 'go'), '');
+
+  const third = await approved(d, 'Do the third order');
+  await treeOf(third);
+  await decideOk(d, 'cancel', third, (await status(d, third)).stateVersion, 'Not needed.');
+  assert.equal((await until(d, third, 'closure', inState('closed'))).outcome, 'cancelled');
+  await noWorkCopies(d);
+  const made = queryDb<{ response: string }>(d.sb, "SELECT response FROM attempts WHERE order_id = ? AND purpose = 'execute'", third);
+  assert.match(made[0]?.response ?? '', /The order was stopped before the call began\./, 'the executor was not called');
 });

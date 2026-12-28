@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EXIT } from '../../src/core/errors.ts';
 import { cleanup, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
-import { acceptPolicy, decideOk, inState, pendingKind, proposal, report, script, setup, status, submit, until, type Drill } from '../helpers/orders.ts';
+import { acceptPolicy, decideOk, inState, pendingKind, proposal, report, script, setup, status, submit, until, type Drill, noWorkCopies } from '../helpers/orders.ts';
 
 afterEach(cleanup);
 
@@ -120,7 +120,7 @@ test('the work copy of an attempt that an error stopped is gone when the order w
   const d = await setup({ ...script([{ ...WORK, execute: [edits, edits, edits] }]), writes: 'work_copy' }, {}, 'project', { ...SOON, VIGIVELA_TEST_FAULT: 'work_apply_error' });
   const orderId = await approved(d);
   const s = await until(d, orderId, 'the block', inState('blocked'));
-  assert.deepEqual(readdirSync(join(d.sb.stateDir, 'work')), []);
+  await noWorkCopies(d);
   await restart(d, { VIGIVELA_TEST_FAULT: undefined });
   await decideOk(d, 'retry', orderId, s.stateVersion);
   assert.equal((await until(d, orderId, 'closure', inState('closed'))).outcome, 'succeeded');

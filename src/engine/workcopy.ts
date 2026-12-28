@@ -8,10 +8,15 @@
 // After the call the service reads a directory the executor controlled, so
 // every entry is treated as hostile: nothing is followed, and only the bytes
 // of a plain file with one name are ever read.
-import { createHash } from 'node:crypto';
-import { chmodSync, closeSync, constants, copyFileSync, fchmodSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, rmSync, symlinkSync, writeFileSync, writeSync } from 'node:fs';
+//
+// A project can hold tens of thousands of files, and the service answers
+// commands on the same thread: copying and comparing pause as they go
+// (core/pauses.ts), and a removal goes on beside other work.
+import { createHash, randomBytes } from 'node:crypto';
+import { chmodSync, closeSync, constants, copyFileSync, fchmodSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { copyFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { digestOf } from '../core/workspace.ts';
+import { pauses, type Pause } from '../core/pauses.ts';
 import { samePath } from './wall.ts';
 import { descriptorEntries, openCanonicalDescriptor, readCanonicalLink } from './view-descriptor.ts';
 
@@ -52,10 +57,12 @@ function listed(dir: string): string[] {
   return readdirSync(dir).sort();
 }
 
+const PIECE_BYTES = 1024 * 1024;
+
 // The digest of an open file, read in pieces: a file may be too large to hold.
 export function digestOfOpen(fd: number): string {
   const hash = createHash('sha256');
-  const piece = new Uint8Array(1024 * 1024);
+  const piece = new Uint8Array(PIECE_BYTES);
   let at = 0;
   for (;;) {
     const n = readSync(fd, piece, 0, piece.length, at);
@@ -64,6 +71,24 @@ export function digestOfOpen(fd: number): string {
     at += n;
   }
   return `sha256:${hash.digest('hex')}`;
+}
+
+// The same with pauses, into `bytes` where they are to be held as well (then no
+// more than fits). The file stays open meanwhile, so what was looked at is what is read.
+async function readOpen(fd: number, pause: Pause, bytes: Uint8Array | null): Promise<{ digest: string; read: number }> {
+  const hash = createHash('sha256');
+  const piece = bytes === null ? new Uint8Array(PIECE_BYTES) : null;
+  let at = 0;
+  for (;;) {
+    const into = piece ?? (bytes as Uint8Array).subarray(at, at + PIECE_BYTES);
+    const n = into.length === 0 ? 0 : readSync(fd, into, 0, into.length, at);
+    if (n === 0) break;
+    hash.update(into.subarray(0, n));
+    at += n;
+    const wait = pause();
+    if (wait) await wait;
+  }
+  return { digest: `sha256:${hash.digest('hex')}`, read: at };
 }
 
 // The service cannot read the entry, or it went away while the copy was made.
@@ -75,7 +100,7 @@ function unreadable(error: unknown): boolean {
 // A broker's copy may be read by model-directed service tools. Do not turn an
 // alias to an excluded inode into a fresh regular file, and never copy through
 // a symlink that replaced a source ancestor in between inspecting and opening.
-function copyBrokerFile(source: string, target: string): ManifestEntry | undefined {
+async function copyBrokerFile(source: string, target: string, pause: Pause): Promise<ManifestEntry | undefined> {
   const fd = openCanonicalDescriptor(source, false);
   try {
     const stat = fstatSync(fd);
@@ -86,7 +111,7 @@ function copyBrokerFile(source: string, target: string): ManifestEntry | undefin
     let keep = false;
     try {
       const hash = createHash('sha256');
-      const piece = new Uint8Array(1024 * 1024);
+      const piece = new Uint8Array(PIECE_BYTES);
       let at = 0;
       while (at < stat.size) {
         const count = readSync(fd, piece, 0, Math.min(piece.length, stat.size - at), at);
@@ -99,6 +124,8 @@ function copyBrokerFile(source: string, target: string): ManifestEntry | undefin
           sent += n;
         }
         at += count;
+        const wait = pause();
+        if (wait) await wait;
       }
       if (fstatSync(fd).nlink !== 1) return undefined;
       fchmodSync(out, mode);
@@ -119,15 +146,18 @@ function copyBrokerFile(source: string, target: string): ManifestEntry | undefin
 // in the manifest is that of the copy, the version the executor starts from.
 // `hidden` lists directories that are never copied wherever they lie: the
 // service's own state and runtime directories, should a project contain them.
-export function createWorkCopy(root: string, copy: WorkCopy, hidden: readonly string[] = [], brokered = false): Manifest {
-  if (!removeWorkCopy(copy)) throw new Error(`an earlier work copy at ${copy.dir} could not be removed`);
+// It throws where `pause` does (the call was stopped), and leaves what it made to the caller.
+export async function createWorkCopy(root: string, copy: WorkCopy, hidden: readonly string[] = [], brokered = false, pause: Pause = pauses()): Promise<Manifest> {
+  if (!(await removeWorkCopy(copy))) throw new Error(`an earlier work copy at ${copy.dir} could not be removed`);
   mkdirSync(copy.tree, { recursive: true, mode: 0o700 });
   const manifest: Manifest = {};
   const namesIn = (dir: string): string[] => brokered
     ? descriptorEntries(openCanonicalDescriptor(dir, true)).map(entry => entry.name).sort()
     : listed(dir);
-  const walk = (from: string, to: string, rel: string): void => {
+  const walk = async (from: string, to: string, rel: string): Promise<void> => {
     for (const name of namesIn(from)) {
+      const wait = pause();
+      if (wait) await wait;
       if (rel === '' && (brokered ? [...NOT_COPIED].some(excluded => samePath(excluded, name)) : NOT_COPIED.has(name))) continue;
       const source = join(from, name);
       // Nor the copy itself, should it lie inside the project: it would be copied without end.
@@ -139,23 +169,24 @@ export function createWorkCopy(root: string, copy: WorkCopy, hidden: readonly st
         if (stat.isDirectory()) {
           const names = namesIn(source); // before the directory is made: an unreadable one is not copied
           mkdirSync(target, { mode: 0o700 });
-          if (names.length > 0) walk(source, target, path);
+          if (names.length > 0) await walk(source, target, path);
         } else if (stat.isSymbolicLink()) {
           const link = brokered ? readCanonicalLink(source) : readlinkSync(source);
           symlinkSync(link, target);
           manifest[path] = { kind: 'link', target: link };
         } else if (stat.isFile()) {
           if (brokered) {
-            const entry = copyBrokerFile(source, target);
+            const entry = await copyBrokerFile(source, target, pause);
             if (entry) manifest[path] = entry;
             continue;
           }
           const executable = isExecutable(stat.mode);
-          copyFileSync(source, target);
+          if (stat.size > PIECE_BYTES) await copyFile(source, target);
+          else copyFileSync(source, target);
           chmodSync(target, executable ? 0o700 : 0o600);
           const fd = openSync(target, constants.O_RDONLY | constants.O_NOFOLLOW);
           try {
-            manifest[path] = { kind: 'file', digest: digestOfOpen(fd), executable };
+            manifest[path] = { kind: 'file', digest: (await readOpen(fd, pause, null)).digest, executable };
           } finally {
             closeSync(fd);
           }
@@ -167,7 +198,7 @@ export function createWorkCopy(root: string, copy: WorkCopy, hidden: readonly st
   };
   // A hidden path that leads at the project's root itself (a link to ".") keeps all of it.
   const sourceRoot = brokered ? realpathSync(root) : root;
-  if (!hidden.some(dir => brokered ? samePath(dir, sourceRoot) : dir === root)) walk(sourceRoot, copy.tree, '');
+  if (!hidden.some(dir => brokered ? samePath(dir, sourceRoot) : dir === root)) await walk(sourceRoot, copy.tree, '');
   writeFileSync(join(copy.dir, MANIFEST), JSON.stringify(manifest), { mode: 0o600 });
   return manifest;
 }
@@ -200,7 +231,7 @@ export function readManifest(copy: WorkCopy): Manifest | null {
 }
 
 // Give the owner back every directory under `dir`, without following a link.
-function unlock(dir: string): void {
+async function unlock(dir: string, pause: Pause): Promise<void> {
   let names: string[];
   try {
     chmodSync(dir, 0o700);
@@ -209,24 +240,41 @@ function unlock(dir: string): void {
     return;
   }
   for (const name of names) {
+    const wait = pause();
+    if (wait) await wait;
     const file = join(dir, name);
     try {
-      if (lstatSync(file).isDirectory()) unlock(file);
+      if (lstatSync(file).isDirectory()) await unlock(file, pause);
     } catch {
       // Gone, or not ours: the removal below reports it.
     }
   }
 }
 
-// Remove a work copy. An executor can leave directories that nobody may
-// enter; the service owns them, so it opens them and tries again. Returns
-// whether the copy is gone, and never throws: a copy that stays must not stop
-// an order.
-export function removeWorkCopy(copy: WorkCopy): boolean {
+const GOING = /\.going-[0-9a-f]+$/;
+
+// Remove a work copy. Its place is free as soon as this returns: the directory
+// gets another name beside it, and what is under that is removed meanwhile. An
+// executor can leave directories that nobody may enter; the service owns them,
+// so it opens them and tries again. Tells whether the copy is gone, and never
+// fails: a copy that stays must not stop an order, and is found at the next
+// start, as one is that a stopped service left half removed.
+export function removeWorkCopy(copy: WorkCopy): Promise<boolean> {
+  let dir = `${copy.dir.replace(GOING, '')}.going-${randomBytes(6).toString('hex')}`;
+  try {
+    renameSync(copy.dir, dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return Promise.resolve(true);
+    dir = copy.dir;
+  }
+  return emptied(dir);
+}
+
+async function emptied(dir: string): Promise<boolean> {
   for (const opened of [false, true]) {
-    if (opened) unlock(copy.dir);
+    if (opened) await unlock(dir, pauses());
     try {
-      rmSync(copy.dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true });
       return true;
     } catch {
       // Opened and tried again below.
@@ -266,7 +314,7 @@ export interface WorkCopyDiff {
 // reason as a string when the entry is not a plain file with a single name. A
 // file over a size limit is not held, but its digest is taken, so that a large
 // file the executor did not touch is not taken for a change.
-function readPlain(file: string, remaining: number): { bytes: Uint8Array } | { refused: string; size: number | null; oversized?: string } {
+async function readPlain(file: string, remaining: number, pause: Pause): Promise<{ bytes: Uint8Array; digest: string } | { refused: string; size: number | null; oversized?: string }> {
   let fd: number;
   try {
     fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -278,16 +326,11 @@ function readPlain(file: string, remaining: number): { bytes: Uint8Array } | { r
     if (!stat.isFile()) return { refused: 'it is not a plain file', size: null };
     // A second name may be a file outside the work copy; its content is not the executor's.
     if (stat.nlink > 1) return { refused: `it has ${stat.nlink} names (a hard link)`, size: stat.size };
-    if (stat.size > IMPORT_MAX_FILE_BYTES) return { refused: `it is ${stat.size} bytes; an imported file may be ${IMPORT_MAX_FILE_BYTES}`, size: stat.size, oversized: digestOfOpen(fd) };
-    if (stat.size > remaining) return { refused: `the import would pass ${IMPORT_MAX_TOTAL_BYTES} bytes in all`, size: stat.size, oversized: digestOfOpen(fd) };
+    if (stat.size > IMPORT_MAX_FILE_BYTES) return { refused: `it is ${stat.size} bytes; an imported file may be ${IMPORT_MAX_FILE_BYTES}`, size: stat.size, oversized: (await readOpen(fd, pause, null)).digest };
+    if (stat.size > remaining) return { refused: `the import would pass ${IMPORT_MAX_TOTAL_BYTES} bytes in all`, size: stat.size, oversized: (await readOpen(fd, pause, null)).digest };
     const bytes = new Uint8Array(stat.size);
-    let read = 0;
-    while (read < bytes.length) {
-      const n = readSync(fd, bytes, read, bytes.length - read, read);
-      if (n === 0) break;
-      read += n;
-    }
-    return { bytes: read === bytes.length ? bytes : bytes.subarray(0, read) };
+    const { digest, read } = await readOpen(fd, pause, bytes);
+    return { bytes: read === bytes.length ? bytes : bytes.subarray(0, read), digest };
   } finally {
     closeSync(fd);
   }
@@ -298,8 +341,9 @@ function readPlain(file: string, remaining: number): { bytes: Uint8Array } | { r
 // order, so the result does not depend on the file system. It does not throw
 // for anything an executor can do to its copy: an entry that cannot be read
 // (a directory it closed to everyone) is reported as irregular, and what was
-// at or under it is unknown, so it is not reported as deleted.
-export function diffWorkCopy(copy: WorkCopy, manifest: Manifest): WorkCopyDiff {
+// at or under it is unknown, so it is not reported as deleted. It does throw
+// where `pause` does (the order was stopped).
+export async function diffWorkCopy(copy: WorkCopy, manifest: Manifest, pause: Pause = pauses()): Promise<WorkCopyDiff> {
   const diff: WorkCopyDiff = { changed: [], deleted: [], irregular: [], oversized: [] };
   const seen = new Set<string>();
   const unknown: string[] = [];
@@ -308,7 +352,7 @@ export function diffWorkCopy(copy: WorkCopy, manifest: Manifest): WorkCopyDiff {
     unknown.push(path);
   };
   let total = 0;
-  const walk = (dir: string, rel: string): void => {
+  const walk = async (dir: string, rel: string): Promise<void> => {
     let names: string[];
     try {
       names = listed(dir);
@@ -317,6 +361,8 @@ export function diffWorkCopy(copy: WorkCopy, manifest: Manifest): WorkCopyDiff {
       return;
     }
     for (const name of names) {
+      const wait = pause();
+      if (wait) await wait;
       const file = join(dir, name);
       const path = rel === '' ? name : `${rel}/${name}`;
       if (rel === '' && NOT_COPIED.has(name)) {
@@ -331,7 +377,7 @@ export function diffWorkCopy(copy: WorkCopy, manifest: Manifest): WorkCopyDiff {
         continue;
       }
       if (stat.isDirectory()) {
-        walk(file, path);
+        await walk(file, path);
         continue;
       }
       const before = manifest[path];
@@ -353,20 +399,20 @@ export function diffWorkCopy(copy: WorkCopy, manifest: Manifest): WorkCopyDiff {
         diff.irregular.push({ path, detail: 'it is not a plain file', size: null });
         continue;
       }
-      const read = readPlain(file, IMPORT_MAX_TOTAL_BYTES - total);
+      const read = await readPlain(file, IMPORT_MAX_TOTAL_BYTES - total, pause);
       const executable = isExecutable(stat.mode);
       if ('refused' in read) {
         if (read.oversized === undefined) diff.irregular.push({ path, detail: read.refused, size: read.size });
         else if (!(before?.kind === 'file' && before.digest === read.oversized && before.executable === executable)) diff.oversized.push({ path, detail: read.refused, size: read.size });
         continue;
       }
-      const digest = digestOf(read.bytes);
+      const { digest } = read;
       if (before?.kind === 'file' && before.digest === digest && before.executable === executable) continue;
       total += read.bytes.length;
       diff.changed.push({ path, bytes: read.bytes, digest, executable });
     }
   };
-  walk(copy.tree, '');
+  await walk(copy.tree, '');
   const isUnknown = (path: string): boolean => unknown.some((u) => u === '' || path === u || path.startsWith(`${u}/`));
   for (const path of Object.keys(manifest).sort()) if (!seen.has(path) && !isUnknown(path)) diff.deleted.push(path);
   return diff;

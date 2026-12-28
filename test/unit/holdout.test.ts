@@ -245,7 +245,7 @@ test('a reader kept from hidden paths is refused the file, the directory, a link
 test('the work copy holds no hidden file or directory, and keeps every other', async () => {
   const { root, base } = await project();
   const copy = workCopyAt(join(base, 'work'), 'att_1');
-  const manifest = createWorkCopy(root, copy, [join(root, 'test/holdout'), join(root, 'keys/holdout.key')]);
+  const manifest = await createWorkCopy(root, copy, [join(root, 'test/holdout'), join(root, 'keys/holdout.key')]);
   assert.equal(existsSync(join(copy.tree, 'test/holdout')), false);
   assert.equal(existsSync(join(copy.tree, 'keys/holdout.key')), false);
   assert.deepEqual(Object.keys(manifest).sort(), ['keys/dirlink', 'keys/other.key', 'peek', 'test/visible.txt']);
@@ -262,7 +262,7 @@ test('behind the wall a hidden directory is an empty one and a hidden file an em
   assert.equal(text.includes(`--tmpfs ${join(root, 'keys/holdout.key')}`), false, 'a tmpfs cannot cover a file');
   // Where the process is shown a copy, the hidden paths of the project are not in it: nothing to cover.
   const copy = workCopyAt(join(base, 'work'), 'att_1');
-  createWorkCopy(root, copy, [join(root, 'test/holdout'), join(root, 'keys/holdout.key')]);
+  await createWorkCopy(root, copy, [join(root, 'test/holdout'), join(root, 'keys/holdout.key')]);
   const walled = bwrapCommand(options, ['sh', '-c', 'true'], { root, source: copy.tree, writable: true, hidden: [join(root, 'test/holdout'), join(root, 'keys/holdout.key')] });
   assert.equal(asArgs(walled.argv).includes('/dev/null'), false);
   assert.equal(asArgs(walled.argv).includes(`--tmpfs ${join(root, 'test/holdout')}`), false);
@@ -516,11 +516,11 @@ test('the readers, given the places: the place a hidden link points at is refuse
 test('the work copy, given the places, holds neither a hidden link nor what it points at, nor a hidden path below a directory link', async () => {
   const { root, base, hidden } = await spelled();
   const copy = workCopyAt(join(base, 'work'), 'att_1');
-  const manifest = createWorkCopy(root, copy, absolute(root, hidden));
+  const manifest = await createWorkCopy(root, copy, absolute(root, hidden));
   for (const path of ['test/holdout', 'h', 'real', 'hk', 'keys/real.key', 'test/deep', 'away']) assert.equal(existsSync(join(copy.tree, path)) || Object.keys(manifest).some((p) => p === path || p.startsWith(`${path}/`)), false, path);
   assert.ok(manifest['test/visible.txt'] !== undefined && manifest['keys/other.key'] !== undefined);
   // Only the names: just the link itself would leave the place it points at in the copy.
-  const named = createWorkCopy(root, copy, hidden.map((h) => join(root, h.path)));
+  const named = await createWorkCopy(root, copy, hidden.map((h) => join(root, h.path)));
   assert.ok(named['real/expect.txt'] !== undefined, 'the spelling alone is not enough: why the engine gives the places');
 });
 
@@ -553,7 +553,7 @@ test('a hidden link that leads at the project root itself hides all of it: every
   assert.equal(hiddenAt(root, 'test/visible.txt', hidden)?.check, 'everything');
   assert.equal(hiddenWriteRefusal('result.txt', hidden, root), 'everything keeps all hidden');
   const copy = workCopyAt(join(base, 'work'), 'att_1');
-  assert.deepEqual(createWorkCopy(root, copy, absolute(root, hidden)), {});
+  assert.deepEqual(await createWorkCopy(root, copy, absolute(root, hidden)), {});
   refused(() => readProjectFile(root, 'test/visible.txt', [], absolute(root, hidden)), /is kept from you/);
 });
 

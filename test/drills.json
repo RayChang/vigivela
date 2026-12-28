@@ -172,7 +172,7 @@
     "test/integration/drill-import-scope.test.ts": {
       "covers": "What an approved work order delivers is brought from the executor's copy into the project, and every other change is left out with its reason on the report.",
       "whyNotUnit": "It needs real links, pipes, a locked directory and a service killed in the middle of an import and started again, on disk in a work copy an executor process edits.",
-      "services": 17,
+      "services": 18,
       "raisedLimits": []
     },
     "test/integration/drill-journal.test.ts": {

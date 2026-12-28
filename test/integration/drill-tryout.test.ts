@@ -16,7 +16,7 @@ import { readRuns } from '../../src/store/calls.ts';
 import { BILLING, SUBSCRIPTION, useFakeClaude, standInPaths, type FakeClaude, type FakeScript, type Seen } from '../helpers/claude.ts';
 import { cleanup, isAlive, makeSandbox, queryDb, startService, waitFor, type Sandbox, type ServiceHandle } from '../helpers/harness.ts';
 import { filesHolding, setupModel, type ModelDrill } from '../helpers/model.ts';
-import { serviceRpc } from '../helpers/orders.ts';
+import { serviceRpc, noWorkCopies } from '../helpers/orders.ts';
 import { MAC, wallEnv } from '../helpers/wall.ts';
 
 const leftovers: number[] = [];
@@ -133,7 +133,7 @@ test('Claude Code answers: the outcome has the time and the tokens, and the prog
   assert.deepEqual(seen.entries, [], 'an empty directory');
   assert.notEqual(seen.writeError, null, 'which it cannot write in');
   assert.ok(seen.cwd.startsWith(join(m.sb.stateDir, 'work')), `a directory of its own under the state directory: ${seen.cwd}`);
-  assert.deepEqual(readdirSync(join(m.sb.stateDir, 'work')), [], 'removed after the try-out');
+  await noWorkCopies(m);
 
   // Recorded like any process: the process was on record, and seen to end.
   const [row] = tryouts(m.sb);
@@ -305,7 +305,7 @@ test('the time limit passes: the process is stopped and recorded as ended, and t
   assert.notEqual(row?.process_ended_at, null, 'seen to end');
   assert.equal(row?.failure_kind, 'timeout');
   assert.deepEqual(await show(m.sb), before);
-  assert.deepEqual(readdirSync(join(m.sb.stateDir, 'work')), []);
+  await noWorkCopies(m);
 });
 
 test('the limit is the candidate\'s call limit, and at most 120 seconds', async () => {
@@ -336,7 +336,7 @@ test('the wall is unavailable: nothing starts, and it fails as confinement with 
   assert.doesNotMatch(failed.body.failure?.reason ?? '', /VIGIVELA_WALL=off/, 'never a way to turn the wall off');
   assert.equal(fake.prints().length, 0, 'nothing was started');
   assert.equal(settings(sb).length, 0);
-  assert.deepEqual(readdirSync(join(sb.stateDir, 'work')), [], 'the empty directory was removed');
+  await noWorkCopies({ sb });
 });
 
 test('where the owner turned the wall off, the program is started without one, as a work call is', async () => {

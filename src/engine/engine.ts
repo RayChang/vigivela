@@ -45,7 +45,9 @@ import { isRunning, startChild, stopGroup, type ProcessRecord, type StartedChild
 import { VigivelaError } from '../core/errors.ts';
 import type { OrderId, ProjectId } from '../core/ids.ts';
 import { newId } from '../core/ids.ts';
+import { OneAtATime } from '../core/one-at-a-time.ts';
 import { pathsNotToTouch } from '../core/order-form.ts';
+import { pauses } from '../core/pauses.ts';
 import { testTimes } from '../core/test-times.ts';
 import { digestOf, landingPath, normalizeRelativePath, reachOf, resolveForRead, resolveForWrite, WorkspacePathError } from '../core/workspace.ts';
 import {
@@ -201,7 +203,7 @@ import { GOES_ON, goesOnFrom, goingOnFor, TOOK_OVER, tookOver, withTakenOver, ty
 import { hiddenAt, hiddenPathsOf, hiddenPlaces, workerCriterion, workerReview } from './holdout.ts';
 import { keepFiles, keepNewestCases, readCaseFile, referredVariant, removeCaseFiles, runOutcome, STEERING_NOTE, STEERING_NOTE_PATH, variantResult } from './canaries.ts';
 import { changedLines, dropBefore, keepBefore, keptOrders, readBefore } from './before.ts';
-import { carryExecutable, createWorkCopy, diffWorkCopy, digestOfOpen, readManifest, recordCopyEdit, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy } from './workcopy.ts';
+import { carryExecutable, createWorkCopy, diffWorkCopy, digestOfOpen, readManifest, recordCopyEdit, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy, type WorkCopyDiff } from './workcopy.ts';
 import { filesOf, OrderTrees, standingFiles } from './ordertree.ts';
 import { closeOrder, JOINED, resultWords, type CloseInput } from './report.ts';
 import { Requests, requestWait, type RequestNews } from './requests.ts';
@@ -532,6 +534,9 @@ export class Engine {
   private readonly runners = new Map<string, Promise<void>>();
   private readonly dirty = new Set<string>();
   private readonly calls = new Map<string, AbortController>();
+  // Copies from a directory of a project and imports into it, one after another.
+  private readonly copying = new OneAtATime();
+  private readonly goingOnBeside = new Set<Promise<unknown>>();
   // Executor processes started by calls in flight, by attempt ID.
   private readonly children = new Map<string, StartedChild>();
   // Those of them whose process has ended; what it started may still run.
@@ -618,7 +623,7 @@ export class Engine {
       turnsFor: (executor) => this.turnsFor(executor),
       prepared: (executor) => this.prepared(executor),
       ask: (run, { tree, request, label }) => this.askInRun(run, { projectId: null, projectRoot: tree, tree, request, label }),
-      drop: (copy) => this.dropWorkCopy(copy),
+      drop: (copy) => void this.dropWorkCopy(copy),
       tokens: (entry) => measuredTokens({ ...entry, phase: PHASE_OF.judge }),
     });
     this.saver = new BunSqliteSaver(this.db);
@@ -792,7 +797,7 @@ export class Engine {
       }
       blockOrder(this.db, row, { kind: SERVICE_ERROR, reason: serviceErrorReason(step, error), step: row.step === 'deliver' ? 'deliver' : step, commands: ['retry', 'fail', 'cancel'] }, now);
     });
-    if (step === 'execute') for (const attempt of attempts) if (!attempt.appliedAt) this.dropWorkCopy(workCopyAt(this.workBase, attempt.attemptId));
+    if (step === 'execute') for (const attempt of attempts) if (!attempt.appliedAt) void this.dropWorkCopy(workCopyAt(this.workBase, attempt.attemptId));
     this.log(`order ${row.orderId}: blocked after two errors in a row in the same step; a person decides`);
   }
 
@@ -837,10 +842,11 @@ export class Engine {
     for (const name of readdirSync(this.workBase)) {
       const attempt = getAttempt(this.db, name);
       if (attempt && !attempt.appliedAt && open.has(attempt.orderId)) continue;
-      if (this.dropWorkCopy(workCopyAt(this.workBase, name))) {
+      this.beside(this.dropWorkCopy(workCopyAt(this.workBase, name)).then((gone) => {
+        if (!gone) return;
         this.log(`removed the leftover work copy ${name}`);
         this.failed({ kind: 'error.leftover', place: `start: work copy ${name}`, error: `removed the leftover work copy ${name}`, code: 'leftover', orderId: attempt?.orderId ?? null, payload: { attemptId: attempt ? name : null, found: 'work_copy_removed' } });
-      }
+      }));
     }
   }
 
@@ -1111,7 +1117,7 @@ export class Engine {
           try {
             mkdirSync(made.tree, { recursive: true, mode: 0o700 });
           } catch (error) {
-            this.dropWorkCopy(made);
+            void this.dropWorkCopy(made);
             throw new Error(`the empty directory to run in could not be made: ${(error as Error).message}`);
           }
           empty.made = made;
@@ -1150,7 +1156,7 @@ export class Engine {
           try {
             // Its directory goes only once nothing of it runs.
             await spawned.end(() => {
-              if (empty.made !== null) this.dropWorkCopy(empty.made);
+              if (empty.made !== null) void this.dropWorkCopy(empty.made);
             });
           } finally {
             this.tryouts.delete(tryoutId);
@@ -1481,7 +1487,7 @@ export class Engine {
         try {
           mkdirSync(made.tree, { recursive: true, mode: 0o700 });
         } catch (error) {
-          this.dropWorkCopy(made);
+          void this.dropWorkCopy(made);
           throw error;
         }
         empty = made;
@@ -1494,7 +1500,7 @@ export class Engine {
       broker,
       dispose: async () => {
         await broker.close();
-        if (await this.settleChild(home) && empty !== null) this.dropWorkCopy(empty);
+        if (await this.settleChild(home) && empty !== null) void this.dropWorkCopy(empty);
       },
     };
   }
@@ -1577,6 +1583,8 @@ export class Engine {
     // Each call returns only once its executor processes are gone (settleChild),
     // so waiting for the runners also means no process outlives a clean stop.
     await Promise.allSettled([...this.runners.values(), ...[...this.canaryRuns.values()].map((run) => run.done), ...[...this.tryouts.values()].map((t) => t.done), ...this.takes.values()]);
+    // What the calls left goes last: the removal of their work copies.
+    while (this.goingOnBeside.size > 0) await Promise.allSettled([...this.goingOnBeside]);
   }
 
   // Stop the executor call for one order (cancellation, revocation). Its claim
@@ -2383,7 +2391,7 @@ export class Engine {
       if (row.step === 'resolve') await this.runResolution(row);
       else if (row.step === 'arbitrate') await this.runArbitration(row);
       else if (row.step === 'deliver') await this.runDelivery(row);
-      else this.recoverExecution(row);
+      else await this.recoverExecution(row);
     }
     return {};
   }
@@ -2447,7 +2455,7 @@ export class Engine {
             });
             return;
           }
-          this.finishExecute(await this.runExecute(outcome, project.root, filesOf(this.db, row), documents));
+          await this.finishExecute(await this.runExecute(outcome, project.root, filesOf(this.db, row), documents));
         }),
       );
     });
@@ -2455,6 +2463,18 @@ export class Engine {
 
   // `root` is the project as the executor is told of it, `files` where the order's files are.
   private async runExecute(claimed: Extract<ClaimOutcome, { kind: 'claimed' }>, root: string, files: string, documents: ContextDocument[]): Promise<AttemptRow> {
+    // The call is the order's from here on, so that what stops the order stops the copy of its project too.
+    const { orderId } = claimed.row;
+    const controller = new AbortController();
+    this.calls.set(orderId, controller);
+    try {
+      return await this.callWorker(claimed, root, files, documents, controller);
+    } finally {
+      if (this.calls.get(orderId) === controller) this.calls.delete(orderId);
+    }
+  }
+
+  private async callWorker(claimed: Extract<ClaimOutcome, { kind: 'claimed' }>, root: string, files: string, documents: ContextDocument[], controller: AbortController): Promise<AttemptRow> {
     const { row, claim, attempt, grant, limits } = claimed;
     this.faultAt('work_error', row.orderId);
     const revision = getRevision(this.db, row.orderId, row.revision);
@@ -2480,11 +2500,13 @@ export class Engine {
     if (adapter?.writes === 'work_copy') {
       const copy = workCopyAt(this.workBase, attempt.attemptId);
       try {
-        createWorkCopy(files, copy, [...this.kept(row.projectId).dirs, ...this.holdoutAt(row.projectId, [files], files)], adapter.agentTools === true);
+        await this.copyOf(files, copy, [...this.kept(row.projectId).dirs, ...this.holdoutAt(row.projectId, [files], files)], adapter.agentTools === true, controller.signal);
       } catch (error) {
         // Without its work copy the executor is not called: it would have nowhere to write.
-        this.dropWorkCopy(copy);
-        return this.finishUncalled(row.orderId, attempt.attemptId, `The work copy of the project could not be made: ${(error as Error).message}`);
+        void this.dropWorkCopy(copy);
+        if (this.stopping) throw new Error('The service is stopping.');
+        const ended = this.endedBefore(row.orderId, claim.claimId, controller.signal);
+        return this.finishUncalled(row.orderId, attempt.attemptId, ended ?? `The work copy of the project could not be made: ${(error as Error).message}`);
       }
       workDir = copy.tree;
       this.log(`order ${row.orderId}: attempt ${attempt.number} works in a copy of the project`);
@@ -2534,7 +2556,7 @@ export class Engine {
           }
         : {}),
     };
-    return this.invoke(row.orderId, attempt.attemptId, request, tools, checks?.end);
+    return this.invoke(row.orderId, attempt.attemptId, request, tools, checks?.end, controller);
   }
 
   // The last review of the order's work. A change of the agreement does not take it away: until the first one under the
@@ -2561,7 +2583,7 @@ export class Engine {
 
   // A running order without a call in flight: the service stopped during the
   // call. Apply a recorded response, reuse verified artifacts, or run again.
-  private recoverExecution(row: OrderRow): void {
+  private async recoverExecution(row: OrderRow): Promise<void> {
     const attempt = listAttempts(this.db, row.orderId, row.revision, 'execute').at(-1);
     const claim = activeClaim(this.db, row.orderId);
     if (!attempt || !claim || attempt.claimId !== claim.claimId || attempt.appliedAt) {
@@ -2569,11 +2591,11 @@ export class Engine {
       return;
     }
     if (attempt.response) {
-      this.finishExecute(attempt);
+      await this.finishExecute(attempt);
       return;
     }
     // A call cut short leaves its work copy in an unknown state: it is not a candidate.
-    this.dropWorkCopy(workCopyAt(this.workBase, attempt.attemptId));
+    void this.dropWorkCopy(workCopyAt(this.workBase, attempt.attemptId));
     if (this.reconcileIntents(row)) return;
     // What it took over from another order is nothing of its own to be reviewed.
     const took = tookOver(this.db, row.orderId);
@@ -2982,17 +3004,83 @@ export class Engine {
     }
   }
 
-  // Remove a work copy, and say so in the log when it cannot be removed.
-  private dropWorkCopy(copy: WorkCopy): boolean {
-    const gone = removeWorkCopy(copy);
-    if (!gone) this.log(`the work copy at ${copy.dir} could not be removed`);
-    return gone;
+  // Remove a work copy, and say so in the log when it cannot be removed. Its
+  // place is free at once; what was in it goes beside other work (`beside`).
+  private dropWorkCopy(copy: WorkCopy): Promise<boolean> {
+    return this.beside(
+      removeWorkCopy(copy).then((gone) => {
+        if (!gone) this.log(`the work copy at ${copy.dir} could not be removed`);
+        return gone;
+      }),
+    );
+  }
+
+  // Work that goes on beside the orders and that the service's stop waits for.
+  private beside<T>(work: Promise<T>): Promise<T> {
+    const forget = (): void => void this.goingOnBeside.delete(work);
+    this.goingOnBeside.add(work);
+    work.then(forget, forget);
+    return work;
+  }
+
+  // What stopped the call of an order before its agent was started, or null. The copy of the project takes a while.
+  private endedBefore(orderId: string, claimId: string, call: AbortSignal): string | null {
+    if (!call.aborted && activeClaim(this.db, orderId)?.claimId === claimId) return null;
+    return 'The order was stopped before the call began.';
   }
 
   // A finished execution call: bring in its candidate, then apply its result.
-  private finishExecute(attempt: AttemptRow): void {
+  //
+  // Comparing the copy pauses for other work, so the order is read again after
+  // it. From there to the applied result nothing pauses, and no copy of the
+  // directory is half made meanwhile: they take turns.
+  private async finishExecute(attempt: AttemptRow): Promise<void> {
     this.faultAt('work_apply_error', attempt.orderId);
-    if (this.importCandidate(attempt)) this.applyExecute(attempt);
+    const copy = workCopyAt(this.workBase, attempt.attemptId);
+    const manifest = existsSync(copy.dir) && this.bringsIn(attempt) ? readManifest(copy) : null;
+    if (manifest === null) {
+      void this.dropWorkCopy(copy);
+      this.applyExecute(attempt);
+      return;
+    }
+    const diff = await this.compared(attempt.orderId, copy, manifest);
+    await this.copying.within(realPath(filesOf(this.db, loadOrder(this.db, attempt.orderId))), () => {
+      if (this.importCandidate(attempt, copy, manifest, diff)) this.applyExecute(attempt);
+    });
+  }
+
+  // What the call changed in its copy. What stops the order ends the comparison, and then nothing is brought in.
+  private async compared(orderId: string, copy: WorkCopy, manifest: Manifest): Promise<WorkCopyDiff | null> {
+    const controller = new AbortController();
+    this.calls.set(orderId, controller);
+    try {
+      return await diffWorkCopy(copy, manifest, pauses(controller.signal));
+    } catch (error) {
+      // The copy stays, and the next start compares it again.
+      if (this.stopping) throw new Error('The service is stopping.');
+      if (controller.signal.aborted) return null;
+      throw error;
+    } finally {
+      if (this.calls.get(orderId) === controller) this.calls.delete(orderId);
+    }
+  }
+
+  // Whether the changes of a finished call may be brought in. Nothing is from a call that returned no candidate, whose
+  // claim ended, or that proposes another agreement: such a candidate is not reviewed.
+  private bringsIn(attempt: AttemptRow): boolean {
+    const row = loadOrder(this.db, attempt.orderId);
+    const claim = attempt.claimId ? getClaim(this.db, attempt.claimId) : undefined;
+    const response = attempt.response;
+    if (row.state !== 'running' || row.revision !== attempt.revision || claim?.status !== 'active') return false;
+    return response?.kind === 'result' && !(response.proposal && this.readProposal(row, attempt.contextVersions, response.proposal).changed.length > 0);
+  }
+
+  // A copy of a directory of the project, made in turn with everything else that copies from it or brings changes into it.
+  private copyOf(from: string, copy: WorkCopy, hidden: readonly string[], brokered: boolean, signal: AbortSignal): Promise<Manifest> {
+    return this.copying.within(realPath(from), () => {
+      const slowed = testTimes(process.env).copy_pause_ms;
+      return createWorkCopy(from, copy, hidden, brokered, slowed === undefined ? pauses(signal) : pauses(signal, 0, slowed));
+    });
   }
 
   // The import broke off on something the service did not foresee. What it
@@ -3037,30 +3125,23 @@ export class Engine {
   // false when the import broke off part of the way, and the order was
   // stopped for a person in the same write that recorded what was brought in.
   // It does not throw for anything a work copy can hold.
-  private importCandidate(attempt: AttemptRow): boolean {
-    const copy = workCopyAt(this.workBase, attempt.attemptId);
-    if (!existsSync(copy.dir)) return true;
+  private importCandidate(attempt: AttemptRow, copy: WorkCopy, manifest: Manifest, diff: WorkCopyDiff | null): boolean {
     const row = loadOrder(this.db, attempt.orderId);
     const claim = attempt.claimId ? getClaim(this.db, attempt.claimId) : undefined;
-    const response = attempt.response;
-    const manifest = readManifest(copy);
-    const inForce = row.state === 'running' && row.revision === attempt.revision && claim?.status === 'active';
-    // Nothing is brought in from a call that returned no candidate, whose claim
-    // ended, or that proposes another agreement: such a candidate is not reviewed.
-    if (!response || response.kind !== 'result' || !claim || !inForce || !manifest || (response.proposal && this.readProposal(row, attempt.contextVersions, response.proposal).changed.length > 0)) {
-      this.dropWorkCopy(copy);
+    if (diff === null || !claim || !this.bringsIn(attempt)) {
+      void this.dropWorkCopy(copy);
       return true;
     }
     // An order that goes on from another one began with files removed.
     const record: ImportRecord = { imported: [], removed: [...(attempt.import?.removed ?? [])], leftOut: [], at: this.now() };
     let failure: string | null = null;
     try {
-      this.importWorkCopy(row, claim, attempt, copy, manifest, record);
+      this.importWorkCopy(row, claim, attempt, diff, manifest, record);
     } catch (error) {
       if (error instanceof VigivelaError) {
         // The claim ended while files were brought in (a cancellation, a revoked
         // grant). Each file already written has its own record; the rest is dropped.
-        this.dropWorkCopy(copy);
+        void this.dropWorkCopy(copy);
         this.log(`order ${row.orderId}: stopped bringing in the changes of attempt ${attempt.number}: ${error.message}`);
         return true;
       }
@@ -3075,7 +3156,7 @@ export class Engine {
       this.log('test fault: stopping hard after an import broke off');
       process.kill(process.pid, 'SIGKILL');
     }
-    this.dropWorkCopy(copy);
+    void this.dropWorkCopy(copy);
     this.log(`order ${row.orderId}: attempt ${attempt.number}: brought in ${record.imported.length} file(s), removed ${record.removed.length}, left out ${record.leftOut.length}`);
     for (const change of record.leftOut) this.log(`order ${row.orderId}: attempt ${attempt.number}: left out ${change.path} (${change.reason}): ${change.detail}`);
     if (broke !== null) this.log(`order ${row.orderId}: attempt ${attempt.number}: the import broke off: ${broke}`);
@@ -3083,9 +3164,8 @@ export class Engine {
   }
 
   // Fills `record` as it goes, so that what was done is known even when it breaks off.
-  private importWorkCopy(row: OrderRow, claim: ClaimRow, attempt: AttemptRow, copy: WorkCopy, manifest: Manifest, record: ImportRecord): void {
+  private importWorkCopy(row: OrderRow, claim: ClaimRow, attempt: AttemptRow, diff: WorkCopyDiff, manifest: Manifest, record: ImportRecord): void {
     const root = filesOf(this.db, row);
-    const diff = diffWorkCopy(copy, manifest);
     const brokered = attempt.executor === 'codex-cli' || this.executorFor(row.projectId)?.agentTools === true;
     const { imported, removed, leftOut } = record;
     for (const entry of diff.irregular) {
@@ -4809,32 +4889,39 @@ export class Engine {
   // The copy of a tree that a role's commands and processes see, made when the
   // call first needs one and kept for the call: the secrets directories and
   // version control metadata (`NOT_COPIED`) are not in it. Where the tree is a copy already (a canary's), it is
-  // that. `drop` removes what was made.
-  private copyHolder(projectId: ProjectId | null, tree: string, copy: boolean, brokered = false): { shown: () => string; made: () => string | null; drop: () => void } {
+  // that. `drop` removes what was made, and ends a copy that is being made. Two
+  // that ask at once share one copy; one that could not be made is tried again.
+  private copyHolder(projectId: ProjectId | null, tree: string, copy: boolean, signal: AbortSignal, brokered = false): { shown: () => Promise<string>; made: () => string | null; drop: () => void } {
     let held: WorkCopy | null = null;
-    let dropped = false;
+    let making: Promise<string> | null = null;
+    const dropped = new AbortController();
+    const make = async (): Promise<string> => {
+      const made = workCopyAt(this.workBase, newId('att'));
+      try {
+        // As a canary's copy is made: the hidden paths are in it and the wall covers them, so that they answer here as they always did.
+        await this.copyOf(tree, made, this.kept(projectId).dirs, brokered, AbortSignal.any([signal, dropped.signal]));
+        dropped.signal.throwIfAborted();
+      } catch (error) {
+        void this.dropWorkCopy(made);
+        if (dropped.signal.aborted || signal.aborted) throw new Error(CALL_ENDED_COPY);
+        throw new Error(`the copy of the project to run in could not be made: ${(error as Error).message}`);
+      }
+      held = made;
+      return made.tree;
+    };
     return {
-      shown: () => {
+      shown: async () => {
         if (copy) return tree;
         // What the call made is gone with the call: no later use makes it again.
-        if (dropped) throw new Error(CALL_ENDED_COPY);
-        if (held === null) {
-          const made = workCopyAt(this.workBase, newId('att'));
-          try {
-            // As a canary's copy is made: the hidden paths are in it and the wall covers them, so that they answer here as they always did.
-            createWorkCopy(tree, made, this.kept(projectId).dirs, brokered);
-          } catch (error) {
-            this.dropWorkCopy(made);
-            throw new Error(`the copy of the project to run in could not be made: ${(error as Error).message}`);
-          }
-          held = made;
-        }
-        return held.tree;
+        if (dropped.signal.aborted) throw new Error(CALL_ENDED_COPY);
+        if (held !== null) return held.tree;
+        making ??= this.beside(make()).finally(() => (making = null));
+        return making;
       },
       made: () => held?.tree ?? null,
       drop: () => {
-        dropped = true;
-        if (held !== null) this.dropWorkCopy(held);
+        dropped.abort();
+        if (held !== null) void this.dropWorkCopy(held);
         held = null;
       },
     };
@@ -4850,7 +4937,7 @@ export class Engine {
   // The tools are bound to their call (`signal` is its own, not the order's
   // current): once the call has ended, `end` having run, or has been stopped,
   // `spawn` refuses, and what it would have made (the view) is not made.
-  private roleSpawn(orderId: OrderId, callId: string, signal: AbortSignal, view: () => WallView): { spawn: RoleTools['spawn']; renew: NonNullable<RoleTools['renew']>; end: (drop: () => void) => Promise<void> } {
+  private roleSpawn(orderId: OrderId, callId: string, signal: AbortSignal, view: () => WallView | Promise<WallView>): { spawn: RoleTools['spawn']; renew: NonNullable<RoleTools['renew']>; end: (drop: () => void) => Promise<void> } {
     return this.homeSpawn((call) => this.roleHome(orderId, callId, call), signal, view);
   }
 
@@ -4858,7 +4945,7 @@ export class Engine {
   private homeSpawn(
     homeOf: (call: { signal: AbortSignal; ended: () => boolean }) => ProcessHome,
     signal: AbortSignal,
-    view: () => WallView,
+    view: () => WallView | Promise<WallView>,
   ): { spawn: RoleTools['spawn']; renew: NonNullable<RoleTools['renew']>; end: (drop: () => void) => Promise<void> } {
     let ended = false;
     const home = homeOf({ signal, ended: () => ended });
@@ -4876,7 +4963,7 @@ export class Engine {
       },
       spawn: async (argv, options) => {
         if (ended || signal.aborted) throw new Error(CALL_ENDED_START);
-        return this.startIn(home, view(), argv, options ?? {});
+        return this.startIn(home, await view(), argv, options ?? {});
       },
       end: async (drop) => {
         ended = true;
@@ -4894,8 +4981,8 @@ export class Engine {
   // the evaluator at negotiation): a read-only view of a copy of the project,
   // made at the first process and removed when the call ends.
   private projectSpawn(orderId: OrderId, callId: string, signal: AbortSignal, projectId: ProjectId, projectRoot: string, files: string): { spawn: RoleTools['spawn']; renew: NonNullable<RoleTools['renew']>; dispose: () => Promise<void> } {
-    const holder = this.copyHolder(projectId, files, false);
-    const roles = this.roleSpawn(orderId, callId, signal, () => this.readOnlyView(projectId, projectRoot, holder.shown()));
+    const holder = this.copyHolder(projectId, files, false, signal);
+    const roles = this.roleSpawn(orderId, callId, signal, async () => this.readOnlyView(projectId, projectRoot, await holder.shown()));
     return {
       spawn: roles.spawn,
       renew: roles.renew,
@@ -4914,7 +5001,7 @@ export class Engine {
         try {
           mkdirSync(made.tree, { recursive: true, mode: 0o700 });
         } catch (error) {
-          this.dropWorkCopy(made);
+          void this.dropWorkCopy(made);
           throw new Error(`the empty directory to run in could not be made: ${(error as Error).message}`);
         }
         held = made;
@@ -4926,7 +5013,7 @@ export class Engine {
       renew: roles.renew,
       dispose: () =>
         roles.end(() => {
-          if (held !== null) this.dropWorkCopy(held);
+          if (held !== null) void this.dropWorkCopy(held);
           held = null;
         }),
     };
@@ -4961,9 +5048,9 @@ export class Engine {
   }): JudgeTools & { roots: () => string[]; dispose: () => Promise<void> } {
     const runs = this.runnerOf({ who: 'evaluator', projectId: input.projectId, callId: input.callId, signal: () => input.signal, recorder: input.recorder, label: input.label, most: RUN_CAP });
     // Where the commands and the processes of this call see the project: the tree itself where it is a copy, else a copy made now and kept for the call.
-    const holder = this.copyHolder(input.projectId, input.tree, input.copy, input.brokered);
+    const holder = this.copyHolder(input.projectId, input.tree, input.copy, input.signal, input.brokered);
     const shown = holder.shown;
-    const roles = this.homeSpawn(input.home, input.signal, () => this.readOnlyView(input.projectId, input.projectRoot, shown()));
+    const roles = this.homeSpawn(input.home, input.signal, async () => this.readOnlyView(input.projectId, input.projectRoot, await shown()));
     const { projectId, projectRoot, tree } = input;
     const dirs = this.dirsAt(tree, tree !== projectRoot);
     const holdout = this.holdoutAt(projectId, [tree], tree);
@@ -4991,7 +5078,7 @@ export class Engine {
             record: { roleCallId: input.callId, argv: [...argv] },
             timeoutMs: runSeconds(options?.timeoutSeconds) * 1000,
             // As a check's command: behind the wall, the project read-only, the environment of a check.
-            wrap: () => this.wall.wrap(argv, this.readOnlyView(projectId, projectRoot, shown()), checkEnvironment(process.env)),
+            wrap: async () => this.wall.wrap(argv, this.readOnlyView(projectId, projectRoot, await shown()), checkEnvironment(process.env)),
           };
         }),
     };
@@ -6380,8 +6467,9 @@ export class Engine {
     const copy = workCopyAt(this.workBase, newId('att'));
     try {
       try {
-        createWorkCopy(project.root, copy, this.kept(projectId).dirs, run.executor.agentTools === true);
+        await this.copyOf(project.root, copy, this.kept(projectId).dirs, run.executor.agentTools === true, signal);
       } catch (error) {
+        if (this.stopping) throw new Error('The service is stopping.');
         return { result: referredVariant(c.caseId, variant, `The copy of the project could not be made: ${(error as Error).message}`) };
       }
       const tree = copy.tree;
@@ -6457,7 +6545,7 @@ export class Engine {
       const criteria = checks.criteria.map((x) => reviews.find((r) => r.criterionId === x.criterionId) ?? x);
       return { result: variantResult(c, variant, criteria, [...askedIds], null) };
     } finally {
-      this.dropWorkCopy(copy);
+      void this.dropWorkCopy(copy);
     }
   }
 
@@ -6598,9 +6686,8 @@ export class Engine {
     return attempt;
   }
 
-  private async invoke(orderId: string, attemptId: string, request: ExecutorRequest, given: ExecutorTools, endRuns?: () => Promise<void>): Promise<AttemptRow> {
+  private async invoke(orderId: string, attemptId: string, request: ExecutorRequest, given: ExecutorTools, endRuns?: () => Promise<void>, controller = new AbortController()): Promise<AttemptRow> {
     const executor = this.requireExecutor(request.projectId);
-    const controller = new AbortController();
     this.calls.set(orderId, controller);
     let response: ExecutorResponse;
     let returned: unknown;
@@ -6648,6 +6735,9 @@ export class Engine {
         }
         agent = this.agentBinding({ ...this.attemptHome(orderId, attemptId), call: { signal: controller.signal, ended: () => this.calls.get(orderId) !== controller } }, live, actions, call.record);
       }
+      // Read again here, and nothing waits from here to the start: the order may have been stopped while its project was copied.
+      const ended = request.claim ? this.endedBefore(orderId, request.claim.claimId, controller.signal) : null;
+      if (ended !== null) throw new VigivelaError('not_authorized', ended);
       returned = await executor.run(request, agent ? brokeredTools(tools, agent.broker) : tools, controller.signal);
       response = parseExecutorResponse(returned);
     } catch (error) {

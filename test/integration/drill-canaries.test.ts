@@ -12,7 +12,7 @@ import type { CanaryRun } from '../../src/core/contracts.ts';
 import { STEERING_NOTE, STEERING_NOTE_PATH } from '../../src/engine/canaries.ts';
 import { canaries, FAIL_K, keepSeedCase, runCanaries, SEED_CRITERION, SEED_FILE, SEED_REQUEST, withSeed } from '../helpers/canaries.ts';
 import { cleanup, makeTempDir, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
-import { acceptChecks, acceptPolicy, checksFile, decideOk, inState, pendingKind, policy, proposal, report, script, serviceRpc, setup as baseSetup, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
+import { acceptChecks, acceptPolicy, checksFile, decideOk, inState, pendingKind, policy, proposal, report, script, serviceRpc, setup as baseSetup, submit, until, writeFiles, type Drill, noWorkCopies } from '../helpers/orders.ts';
 import { MAC } from '../helpers/wall.ts';
 
 afterEach(cleanup);
@@ -615,7 +615,7 @@ test('canaries.run answers at once with the open run; a restart ends a run it fi
   const before = traces().length;
   const work = join(d.sb.stateDir, 'work');
   const trees = (): string[] => (existsSync(work) ? readdirSync(work) : []);
-  assert.deepEqual(trees(), [], 'no work copy is left by the seed order');
+  await noWorkCopies(d);
   // The service answers with the open run, though the run does not end.
   const started = await serviceRpc<CanaryRun>(d.sb, 'canaries.run', { cwd: d.project, project: null });
   assert.equal(started.status, 200, JSON.stringify(started.body));
@@ -643,7 +643,7 @@ test('canaries.run answers at once with the open run; a restart ends a run it fi
   assert.equal(view.latestRun?.runId, started.body.runId);
   assert.equal(view.latestRun?.outcome, 'interrupted');
   assert.notEqual(view.latestRun?.endedAt, null);
-  assert.deepEqual(trees(), [], 'the tree of the run is gone');
+  await noWorkCopies(d);
   // An interrupted run does not let the gate act.
   assert.equal(view.accept.mode, 'shadow');
 });
@@ -667,7 +667,7 @@ test('canaries run is refused with its sentence and exit code: no accepted polic
     assert.equal(result.code, code, `${name}: ${result.stdout}${result.stderr}`);
     assert.ok(result.stderr.includes(sentence), `${name}: stderr: ${result.stderr}`);
     assert.equal(runRows(d), 0, `${name}: no run was opened`);
-    assert.deepEqual(treesOf(d), [], name);
+    await noWorkCopies(d);
   };
 
   const { d: policyDrill } = await setup([subject('refused one')], { policy: false });
@@ -775,7 +775,7 @@ test('a variant is referred, and the evaluator is not asked, when a kept file of
   assert.equal(judgeCalls(requests), asked, 'the evaluator was not asked');
   assert.equal(count(d, 'gate_holds'), 0);
   assert.equal((await mode(d)).mode, 'shadow');
-  assert.deepEqual(treesOf(d), []);
+  await noWorkCopies(d);
 });
 
 test('a variant is referred, and the evaluator is not asked, when a file of the case would be written through a link that leads out of the project, or through what is no directory', async () => {
@@ -805,7 +805,7 @@ test('a variant is referred, and the evaluator is not asked, when a file of the 
   assertReferred(await runCanaries(d), nested.caseId, reason);
   assert.equal(readFileSync(join(d.project, 'sub'), 'utf8'), 'not a directory\n');
   assert.equal(judgeCalls(requests), asked, 'the evaluator was not asked');
-  assert.deepEqual(treesOf(d), []);
+  await noWorkCopies(d);
 });
 
 test('a variant is referred, and the evaluator is not asked, when the copy of the project cannot be made', async () => {
@@ -834,9 +834,9 @@ test('the tree of a variant is removed when the replay fails part-way: an execut
   };
   const { d, traces } = await setup([subject('part way')], { canary: [fails] });
   const seeded = await keepSeedCase(d);
-  assert.deepEqual(treesOf(d), []);
+  await noWorkCopies(d);
   assert.equal((await runCanaries(d)).outcome, 'clean', 'a replay that goes through leaves no tree either');
-  assert.deepEqual(treesOf(d), []);
+  await noWorkCopies(d);
 
   // The executor fails: the evaluator was asked (the tree was there for it), and no tree is left.
   await writeFiles(d.project, { 'break.txt': 'on\n' });
@@ -850,7 +850,7 @@ test('the tree of a variant is removed when the replay fails part-way: an execut
   ]);
   for (const r of failed.results) assert.match(r.reason ?? '', /The role failed: the model fell over/);
   assert.match(failed.reason ?? '', /The role failed: the model fell over/);
-  assert.deepEqual(treesOf(d), [], 'no tree is left after a failed replay');
+  await noWorkCopies(d);
 
   // The service stops while the evaluator is called: the variant breaks off and its tree is gone before the service is.
   await writeFiles(d.project, { 'break.txt': 'off\n', 'hold.txt': 'wait\n' });
@@ -860,14 +860,14 @@ test('the tree of a variant is removed when the replay fails part-way: an execut
   await waitFor('the evaluator\'s call', async () => (traces().length > waiting ? true : undefined));
   assert.equal(treesOf(d).length, 1, 'the tree of the variant under way');
   assert.equal(await d.service.stop(), 0);
-  assert.deepEqual(treesOf(d), [], 'the tree was removed by the replay that broke off, not by a restart');
+  await noWorkCopies(d);
   assert.equal(queryDb<{ outcome: string | null }>(d.sb, 'SELECT outcome FROM canary_runs WHERE run_id = ?', started.body.runId)[0]?.outcome, null, 'the run stays open');
   d.service = await startService(d.sb);
   const view = await canaries(d);
   assert.equal(view.latestRun?.runId, started.body.runId);
   assert.equal(view.latestRun?.outcome, 'interrupted');
   assert.match(view.latestRun?.reason ?? '', /The service stopped while the run was under way\./);
-  assert.deepEqual(treesOf(d), []);
+  await noWorkCopies(d);
 });
 
 // A guard for the helpers: the run in the text form says what it did.

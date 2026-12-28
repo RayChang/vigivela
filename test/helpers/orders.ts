@@ -1,7 +1,7 @@
 // Helpers for the phase 2 drills: a project driven by the scripted test
 // executor through the real CLI and service.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { SCHEMA_VERSION, type ChecksView, type DecisionResult, type ErrorRecord, type OrderStatus, type PolicyView, type ReportView, type SubmissionResult } from '../../src/core/contracts.ts';
@@ -56,6 +56,12 @@ export async function setup(executorScript: unknown, files: Record<string, strin
   const init = await runCli(sb, project, ['init', '--accept-discovered', '--json']);
   assert.equal(init.code, 0, init.stdout + init.stderr);
   return { sb, project, service };
+}
+
+// Wait until the service has removed every work copy: their places are free at once, and what was in them goes meanwhile.
+export async function noWorkCopies(d: Pick<Drill, 'sb'>, what = 'every work copy to be removed'): Promise<void> {
+  const work = join(d.sb.stateDir, 'work');
+  await waitFor(what, async () => (!existsSync(work) || readdirSync(work).length === 0 ? true : undefined));
 }
 
 // The text of a policy file. It gives ceilings unless the caller gives its

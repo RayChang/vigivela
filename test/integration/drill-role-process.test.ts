@@ -23,7 +23,7 @@ import { cleanup, makeTempDir, queryDb, runCli, startService, waitFor } from '..
 import type { CanaryRun } from '../../src/core/contracts.ts';
 import { ENGINES, engineMissing, ENGINE_NAME, wallEnv, type Engine } from '../helpers/wall.ts';
 import { FAIL_K, keepSeedCase, runCanaries, SEED_REQUEST, withSeed } from '../helpers/canaries.ts';
-import { acceptChecks, acceptPolicy, checksFile, decideOk, inState, pendingKind, proposal, report, script, serviceRpc, setup as baseSetup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
+import { acceptChecks, acceptPolicy, checksFile, decideOk, inState, pendingKind, proposal, report, script, serviceRpc, setup as baseSetup, status, submit, until, writeFiles, type Drill, noWorkCopies } from '../helpers/orders.ts';
 
 const leftovers: number[] = [];
 afterEach(async () => {
@@ -209,8 +209,7 @@ for (const engine of ENGINES) {
     assert.equal(JSON.stringify(queryDb(d.sb, 'SELECT * FROM role_calls WHERE order_id = ?', orderId)).includes(MARK), false);
     assert.equal(JSON.stringify((await report(d, orderId)).report).includes(SECRET), false);
     // The copies the processes ran in are gone when the calls end.
-    const copies = join(d.sb.stateDir, 'work');
-    assert.deepEqual(existsSync(copies) ? readdirSync(copies) : [], [], 'a copy of the project was left behind');
+    await noWorkCopies(d);
   });
 }
 
@@ -286,8 +285,7 @@ for (const engine of ENGINES) {
     assert.ok(call?.process, 'the arbiter\'s process is recorded');
     assert.ok(call?.process_ended_at, 'its end is recorded');
     // The directory it ran in was the service's, made for the call and removed after it.
-    const copies = join(d.sb.stateDir, 'work');
-    assert.deepEqual(existsSync(copies) ? readdirSync(copies) : [], [], 'the empty directory was left behind');
+    await noWorkCopies(d);
     assert.equal(existsSync(join(d.project, 'planted-arbiter.txt')), false);
     // The probe is built to find a marker: show that the markers are there to find, in what the order holds.
     const held = JSON.stringify((await status(d, orderId)).workOrder);
@@ -394,7 +392,7 @@ for (const engine of ENGINES) {
     const row = runRow(d, run.runId);
     assert.ok(row.process !== null && Number.isInteger((JSON.parse(row.process) as { pid: number }).pid), 'its process is recorded on the run');
     assert.ok(row.process_ended_at, 'its end is recorded');
-    assert.deepEqual(leftInWork(d), [], 'a copy of the project was left behind');
+    await noWorkCopies(d);
   });
 
   // One service, two runs: the first ends with the service killed and started again, the second with the service stopped.
@@ -425,7 +423,7 @@ for (const engine of ENGINES) {
     assert.equal(row.outcome, 'interrupted', `${killedCase}: the run ends as it does today`);
     assert.ok(row.process_ended_at, `${killedCase}: the leftover process is recorded as ended`);
     assert.match(d.service.log(), new RegExp(`executor process ${pid} of canary run cnr_`), killedCase);
-    assert.deepEqual(leftInWork(d), [], `${killedCase}: the tree of the run is gone`);
+    await noWorkCopies(d);
 
     // The same project, a second run, and this time the service is stopped.
     const stoppedCase = 'stopped';
@@ -439,17 +437,12 @@ for (const engine of ENGINES) {
     assert.equal(running(secondPid), false, `${stoppedCase}: the run's process outlived the stopped service`);
     assert.equal(anyRunning('sleep 297'), false, `${stoppedCase}: what it started outlived the stopped service`);
     assert.ok(runRow(d, second.body.runId).process_ended_at, `${stoppedCase}: its end is recorded`);
-    assert.deepEqual(leftInWork(d), [], `${stoppedCase}: the tree of the run is gone`);
+    await noWorkCopies(d);
   });
 }
 
 // --- A call that is stopped or throws while its process runs, and tools used after their call ended --------
 
-// The directory the service makes its copies in: nothing may be left in it once the calls are over.
-const leftInWork = (d: Drill): string[] => {
-  const copies = join(d.sb.stateDir, 'work');
-  return existsSync(copies) ? readdirSync(copies) : [];
-};
 const callOutcomes = (d: Drill, orderId: string, purpose: string): CallProcess[] => callProcesses(d, orderId).filter((c) => c.purpose === purpose);
 
 for (const engine of ENGINES) {
@@ -474,7 +467,7 @@ for (const engine of ENGINES) {
     });
     assert.ok(call?.process_ended_at, 'the end of the process is recorded');
     assert.equal(anyRunning('sleep 291'), false, 'what the process started outlived its call');
-    assert.deepEqual(leftInWork(d), [], 'a copy of the project was left behind');
+    await noWorkCopies(d);
     assert.equal(call?.outcome, 'agree', 'the call is recorded as the script answered it once stopped');
   });
 
@@ -493,7 +486,7 @@ for (const engine of ENGINES) {
     assert.ok(pid > 1, 'the process was recorded');
     assert.equal(running(pid), false, 'the process outlived the call that threw');
     assert.equal(anyRunning('sleep 292'), false, 'what the process started outlived the call that threw');
-    assert.deepEqual(leftInWork(d), [], 'a copy of the project was left behind');
+    await noWorkCopies(d);
     assert.match(d.service.log(), /stopped executor process \d+ of role call rcl_\w+, which outlived its call/);
   });
 
@@ -519,7 +512,7 @@ for (const engine of ENGINES) {
     await until(d, orderId, 'the judgment of a criterion', pendingKind('judge_criteria'));
     // Neither the command nor what it started runs on, and the copy it ran in is gone.
     assert.equal(anyRunning('sleep 294'), false, 'the command outlived the call that started it');
-    assert.deepEqual(leftInWork(d), [], 'a copy of the project was left behind');
+    await noWorkCopies(d);
     // The run is recorded, as stopped; what it did not finish is not a result.
     const runs = queryDb<{ outcome: string | null; ended_at: string | null; result: string | null }>(d.sb, "SELECT outcome, ended_at, result FROM check_runs WHERE order_id = ? AND check_name = 'evaluator'", orderId);
     assert.deepEqual(runs.map((r) => [r.outcome, r.ended_at !== null, r.result]), [['stopped', true, null]]);
@@ -557,7 +550,7 @@ for (const engine of ENGINES) {
     assert.ok(first?.process !== null, 'the first call\'s process is on record');
     assert.equal(first?.process_ended_at, null, 'its end is not on record: the fault stood in for a store that failed');
     // The process is gone, so the copy it ran in went with the call all the same.
-    assert.deepEqual(leftInWork(d), [], 'a copy of the project was left behind');
+    await noWorkCopies(d);
   });
 
   test.skipIf(engineMissing(engine))(`${ENGINE_NAME[engine]}: the tools of a role call refuse spawn and run once the call has ended, start nothing and make no copy, while another call is live`, async () => {
@@ -586,7 +579,7 @@ for (const engine of ENGINES) {
     assert.equal(seen.filter((l) => l.startsWith('late spawn')).length, 2, seen.join(' | '));
     assert.equal(seen.filter((l) => l.startsWith('late run')).length, 1, seen.join(' | '));
     assert.equal(anyRunning('sleep 293'), false, 'a process started after its call ended');
-    assert.deepEqual(leftInWork(d), [], 'a copy was made after the call ended');
+    await noWorkCopies(d);
     // Only the one process of each call is on record.
     for (const c of callProcesses(d, orderId)) assert.equal(c.process, null, `${c.purpose}: no process was recorded`);
   });

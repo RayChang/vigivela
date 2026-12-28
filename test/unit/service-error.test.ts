@@ -254,6 +254,8 @@ test('what a service that is gone left is found at the start: each leftover is a
   mkdirSync(join(r.workBase, 'att_gone'), { recursive: true });
   await r.engine.stopLeftoverProcesses();
   r.engine.recover();
+  // What was left of the copy goes beside the start; a stop waits for it.
+  await r.engine.stop();
   const ended = r.errors('error.leftover').find((e) => (e.payload as { pid?: unknown }).pid === 1001);
   assert.ok(ended, JSON.stringify(listEntries(r.db)));
   isServiceError(ended, 'error.leftover', orderId);
