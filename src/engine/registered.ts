@@ -10,6 +10,7 @@ import { WORKER_MARK } from './negotiation.ts';
 import { foldPath } from './wall.ts';
 import type { ProposedCriterion } from '../executor/adapter.ts';
 import { covers } from '../project/checks-file.ts';
+import { nameWords } from '../project/run-by-name.ts';
 import { SECRETS_DIR } from '../project/secrets.ts';
 
 // Criterion IDs that start with this belong to the service: it gives them to
@@ -189,7 +190,7 @@ export function draftProblems(
 interface Rests {
   name: string;
   dependsOn: readonly string[];
-  // The files the command names: an argument that is a project-relative path,
+  // The files the command names: an argument that is a project-relative path and not the name of a script or target,
   // alone or as the value after "=" ("--config=tools/lint.json"). A file is
   // matched by its exact path. A directory given as an argument is not taken
   // as protected: it is as often what the check examines ("lint src") as what
@@ -204,7 +205,8 @@ function restingChecks(set: CheckSet | undefined, criteria: readonly Criterion[]
   return checks.map((check) => ({
     name: check.name,
     dependsOn: check.dependsOn,
-    named: check.run.flatMap((argument) => {
+    named: check.run.flatMap((argument, i) => {
+      if (nameWords(check.run).has(i)) return [];
       const value = argument.includes('=') ? argument.slice(argument.indexOf('=') + 1) : null;
       return [argument, ...(value === null ? [] : [value])].flatMap((text) => normalizeRelativePath(text) ?? []);
     }),

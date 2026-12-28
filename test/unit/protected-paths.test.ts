@@ -55,6 +55,15 @@ test('a check stands for an order when one of its paths overlaps a deliverable',
   assert.deepEqual(order([more, lint, unit]), ['build', 'unit']);
 });
 
+test('a word that names a script or a target is no path: an order that delivers a directory of that name rests on nothing', () => {
+  const rests = (run: string[], path: string): string[] => restedOn({ criteria: [], deliverables: deliver(path) }, { ...set, checks: [{ ...lint, run }] });
+  for (const run of [['bun', 'run', 'test'], ['npm', 'test'], ['pnpm', '--filter', 'web', 'run', 'test'], ['make', '-s', 'test'], ['just', 'test'], ['bun', 'test']]) assert.deepEqual(rests(run, 'test'), [], run.join(' '));
+  // A file that is run, or read, is one still.
+  assert.equal(rests(['bun', 'run', 'tools/check.ts'], 'tools/check.ts').length, 1);
+  assert.equal(rests(['bun', 'run', 'lint', 'lint.json'], 'lint.json').length, 1);
+  assert.equal(rests(['sh', 'test'], 'test').length, 1);
+});
+
 test('what a service at the remote runs by itself is named when an order may change it, however the path is written', () => {
   assert.deepEqual(pipelinesTouched(deliver('.github/workflows/ci.yml', 'src/a.ts', '.GitLab-ci.yml', '.githubby', 'docs/Jenkinsfile')), ['.github/workflows/ci.yml', '.GitLab-ci.yml']);
   assert.deepEqual(pipelineWarnings([]), []);

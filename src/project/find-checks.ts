@@ -4,6 +4,7 @@
 // Words inside a script prove nothing of what it does; what protects the owner when a command is tried is the wall.
 import { posix } from 'node:path';
 import type { CheckKind, FoundCheck, LeftOut } from '../core/contracts.ts';
+import { scriptOf } from './run-by-name.ts';
 
 // The files as an order would find them. Paths are from the top of the repository, or of the project where it is in none.
 export interface FoundIn {
@@ -51,7 +52,6 @@ const TOOL = new RegExp(`^(?:(?:bunx|bun x|npx|pnpm exec|yarn|uv run|poetry run|
 // A script file of the project that is named for a test, lint or check.
 const FILE = /^(?:(?:bash|sh) )?(\.?[\w./-]*(test|lint|check)[\w.-]*\.sh)$/;
 const LOCKS = [['bun.lock', 'bun'], ['bun.lockb', 'bun'], ['pnpm-lock.yaml', 'pnpm'], ['yarn.lock', 'yarn'], ['package-lock.json', 'npm']] as const;
-const WITH_VALUE = new Set(['--filter', '-F', '--workspace', '-w', '-C', '--cwd', '--dir', '--prefix']);
 
 const WHY = {
   name: 'by its name it does not end by itself, needs a browser, or changes something',
@@ -81,26 +81,6 @@ function unfit(command: string): string | null {
   return null;
 }
 
-// The script of `package.json` that a line runs, with what else the line says; null where it runs none.
-function scriptIn(line: string): { manager: string; name: string; plain: boolean } | null {
-  const [manager, ...words] = line.split(/\s+/);
-  if (manager !== 'npm' && manager !== 'pnpm' && manager !== 'yarn' && manager !== 'bun') return null;
-  let ran = false;
-  for (let i = 0; i < words.length; i++) {
-    const word = words[i] as string;
-    if (word === 'run' && !ran) ran = true;
-    else if (word.startsWith('-')) i += WITH_VALUE.has(word) ? 1 : 0;
-    else {
-      if (!/^[\w:.-]+$/.test(word)) return null;
-      const name = manager === 'npm' && !ran && word === 't' ? 'test' : word;
-      // Without `run`, npm knows only a few scripts by name, and `bun test` is Bun's own.
-      if (!ran && ((manager === 'npm' && name !== 'test') || (manager === 'bun' && (name === 'test' || name === 'build')))) return null;
-      return { manager, name, plain: words.length === (ran ? 2 : 1) };
-    }
-  }
-  return null;
-}
-
 // What a line of the CI checks; null where it is not one command that is known.
 function recognise(line: string): CheckKind | null {
   const command = line.replace(/^(\w+=[\w./:,-]*\s+)+/, '');
@@ -110,7 +90,7 @@ function recognise(line: string): CheckKind | null {
   if (target) return kindOf(target[1] as string);
   const tool = TOOL.exec(command);
   if (tool) return TOOLS[tool[1] as string] ?? null;
-  const script = scriptIn(command);
+  const script = scriptOf(command.split(' '));
   return script === null ? null : kindOf(script.name);
 }
 
@@ -207,7 +187,7 @@ export async function findChecks(files: FoundIn, taken: readonly string[] = []):
     const { scripts } = await packageAt(place);
     for (const line of lines) {
       const kind = recognise(line);
-      const script = scriptIn(line);
+      const script = scriptOf(line.split(' '));
       const why =
         /;|&$|[^|]\|[^|]/.test(line) ? WHY.pipe
         : kind === null ? WHY.unknown
