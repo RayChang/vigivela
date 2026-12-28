@@ -1331,6 +1331,16 @@ function triedDefault(ctx: ServiceContext, row: { tryoutId: string | null }): Tr
   return { tryoutId: found.tryoutId, at: found.endedAt, outcome: 'answered', durationMs: found.durationMs, totalTokens: found.totalTokens };
 }
 
+// What was placed, and who will tell the owner when it needs them. Read now and not kept with the answer: a request that is
+// repeated later is told how it is then.
+export function withTeller<T extends object>(ctx: ServiceContext, placed: T | Promise<T>): (T & { toldBy: string | null }) | Promise<T & { toldBy: string | null }> {
+  const told = (answer: T): T & { toldBy: string | null } => {
+    const name = latestMachineSettings(ctx.db)?.notify ?? null;
+    return { ...answer, toldBy: name === null ? null : notifyProgram(name) };
+  };
+  return placed instanceof Promise ? placed.then(told) : told(placed);
+}
+
 export function machineSettingsView(ctx: ServiceContext): MachineSettingsView {
   const latest = latestMachineSettings(ctx.db);
   const executorSet = lastChangeOf(ctx.db, 'default_executor');

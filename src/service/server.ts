@@ -108,6 +108,7 @@ import {
   handleCalls,
   handleStatus,
   handleSubmit,
+  withTeller,
   lookFirst,
   wallInputsNow,
   wallReadValue,
@@ -371,17 +372,17 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
     case 'tryout.run':
       return handleTryoutRun(ctx, parseTryoutRunParams(body), act);
     case 'order.submit':
-      return handleSubmit(ctx, parseSubmitParams(body), via, act);
+      return withTeller(ctx, handleSubmit(ctx, parseSubmitParams(body), via, act));
     case 'orders.submit':
-      return handleOrdersSubmit(ctx, parseOrdersSubmitParams(body), via, act);
+      return withTeller(ctx, handleOrdersSubmit(ctx, parseOrdersSubmitParams(body), via, act));
     case 'series.submit':
-      return handleSeriesSubmit(ctx, parseSeriesSubmitParams(body), via, act);
+      return withTeller(ctx, handleSeriesSubmit(ctx, parseSeriesSubmitParams(body), via, act));
     case 'series.show':
       return shownNow(ctx, parseSeriesShowParams(body), handleSeriesShow);
     case 'series.go-on':
       return handleSeriesGoOn(ctx, parseSeriesActParams(method, body), via, act);
     case 'series.add':
-      return handleSeriesAdd(ctx, parseSeriesActParams(method, body), via, act);
+      return withTeller(ctx, handleSeriesAdd(ctx, parseSeriesActParams(method, body), via, act));
     case 'series.cancel':
       return handleSeriesCancel(ctx, parseSeriesActParams(method, body), via, act);
     case 'order.list':

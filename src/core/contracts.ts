@@ -175,6 +175,8 @@ export interface SubmissionResult {
   continues?: OrderId;
   // Paths that the form says are not to be touched and that the project does not have: misspelled, perhaps. Absent where there are none.
   notFound?: string[];
+  // The owner's program that tells them when an order needs them; null where none is named. Only in the answer to placing.
+  toldBy?: string | null;
 }
 
 export interface OrderStart {
@@ -368,6 +370,8 @@ export interface OrdersPlaced {
   orders: SubmissionResult[];
   // Which order came of which form, by the name it was given, in the order of the forms.
   named: { name: string; orderId: OrderId }[];
+  // As for an order placed by itself.
+  toldBy?: string | null;
 }
 
 // How a series stands. turn: an order of it begins. working: some are at work, or wait for their owner by themselves.
@@ -416,6 +420,7 @@ export interface SeriesResult {
   // As for an order placed by itself.
   startsFrom?: OrderStart;
   notFound?: string[];
+  toldBy?: string | null;
   // What is left open at the remote.
   note?: string;
 }

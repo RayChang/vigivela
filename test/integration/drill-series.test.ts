@@ -219,7 +219,7 @@ test('orders that name what they depend on: those that can begin work at the sam
   const ran = await submit(form('tour', 'Build the tour', ['page', 'help', 'sync']), form('sync', 'Build the sync', ['menu']), word, form('page', 'Build the page', ['menu']), form('menu', 'Build the menu', []), form('help', 'Build the help', ['menu.md']), '--look-after', 'help');
   assert.equal(ran.code, 0, ran.stdout + ran.stderr);
   const placed = ran.json<OrdersPlaced>();
-  assert.deepEqual(Object.keys(placed).sort(), ['named', 'orders', 'projectId', 'schemaVersion', 'series']);
+  assert.deepEqual(Object.keys(placed).sort(), ['named', 'orders', 'projectId', 'schemaVersion', 'series', 'toldBy']);
   const id = Object.fromEntries(placed.named.map(({ name, orderId }) => [name, orderId])) as Record<string, string> as Record<'menu' | 'page' | 'help' | 'sync' | 'tour' | 'word', string>;
   const series = placed.series[0]?.series;
   assert.ok(series);

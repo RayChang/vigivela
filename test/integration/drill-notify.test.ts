@@ -4,7 +4,7 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { DoctorFinding, DoctorView, ErrorRecord, MachineSettingsView, OrderStatus, SetupOutcome } from '../../src/core/contracts.ts';
+import type { DoctorFinding, DoctorView, ErrorRecord, MachineSettingsView, OrderStatus, SetupOutcome, SubmissionResult } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
 import { cleanup, isAlive, makeProject, queryDb, runCli, shortTempDir, startService, waitFor, type CliResult, type Sandbox } from '../helpers/harness.ts';
 import { acceptPolicy, decideOk, inState, pendingKind, policyFile, proposal, report, script, serviceRpc, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
@@ -387,10 +387,18 @@ test('a program that is missing, fails or hangs is not saved, and neither is one
   const changed = await serviceRpc<MachineSettingsView>(d.sb, 'machine.change', { wallRead: ['/opt/tools'], requester: 'bob' });
   assert.equal(changed.body.notify?.program, 'vigivela-notify-me');
   assert.notEqual(changed.body.notify?.setBy, 'person:bob');
+  // Whoever places an order reads that nothing will tell them of it, only while no program is named.
+  const place = async (...args: string[]): Promise<CliResult> => runCli(d.sb, d.project, ['submit', 'sentinel', ...args]);
+  assert.doesNotMatch((await place()).stdout, /Nothing tells you/);
+  assert.equal((await place('--json')).json<SubmissionResult>().toldBy, 'vigivela-notify-me');
   const gone = await notify(d, 'none', ['--json']);
   assert.equal(gone.code, EXIT.ok);
   assert.equal(gone.json<SetupOutcome>().notify, null);
-  assert.match((await doctorSays(d)).summary, /No program is named that tells you of a waiting order; "vigivela wait" does\./);
+  assert.match((await place()).stdout, /\nNothing tells you when an order needs you: no program is named for it \(vigivela setup --notify <name>\)\. "vigivela list" shows it, and "vigivela wait" ends when it happens\.\n$/);
+  assert.equal((await place('--json')).json<SubmissionResult>().toldBy, null);
+  const says = await doctorSays(d);
+  assert.deepEqual([says.level, says.summary], ['attention', 'No program is named that tells you of a waiting order.']);
+  assert.match(says.remedy ?? '', /vigivela setup --notify <name>/);
 }, 120_000);
 
 test('an order has the same events, requests and report with a program named as without one', async () => {

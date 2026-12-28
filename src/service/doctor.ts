@@ -127,10 +127,13 @@ function projectFindings(ctx: ServiceContext, project: ProjectRow, choice: Execu
   return { findings, executorOk };
 }
 
-// The program that tells the owner of a waiting order. Never a problem: orders run without it.
+// The program that tells the owner of a waiting order. Never a problem: orders run without it, and can stand still for
+// days while nobody knows.
 function noticeFinding(ctx: ServiceContext): DoctorFinding {
   const notify = latestMachineSettings(ctx.db)?.notify ?? null;
-  if (notify === null) return ok('notice', null, 'No program is named that tells you of a waiting order; "vigivela wait" does.');
+  if (notify === null) {
+    return found('notice', null, 'attention', 'No program is named that tells you of a waiting order.', 'To be told, write a program vigivela-notify-<name> and name it: vigivela setup --notify <name> (the README has one to copy for a Mac). Until then "vigivela list" shows a waiting order, and "vigivela wait" ends when there is one.');
+  }
   const program = notifyProgram(notify);
   const again = `vigivela setup --notify ${notify}`;
   if (findProgram(program, process.env.PATH) === null) {

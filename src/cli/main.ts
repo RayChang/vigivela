@@ -755,6 +755,7 @@ async function cmdSubmit(args: string[]): Promise<number> {
     const result = await call<SubmissionResult>('order.submit', { ...common, request, from });
     emit(json, result, () => format.submission(result));
     await stay(json, [{ orderId: result.orderId }], common);
+    sayWhoTells(json, result);
     return EXIT.ok;
   }
   const forms = paths.map((path) => ({ name: nameOfForm(path), request: formIn(path), lookAfter: false }));
@@ -772,12 +773,18 @@ async function cmdSubmit(args: string[]): Promise<number> {
     return o && o.dependsOn.length > 0 ? [] : [{ orderId, name, neededByOthers: o?.needed ?? false }];
   });
   await stay(json, begins, common);
+  sayWhoTells(json, result);
   return EXIT.ok;
 }
 
 // In a terminal the command stays with what was placed until the work starts.
 async function stay(json: boolean, orders: readonly PlacedOrder[], { cwd, requester }: { cwd: string; requester: string | null }): Promise<void> {
   if (!json && process.stdin.isTTY && process.stdout.isTTY) await stayUntilStarted(orders, { cwd, requester, call });
+}
+
+// The last line after placing: that nothing will tell the owner, where that is so.
+function sayWhoTells(json: boolean, { toldBy }: { toldBy?: string | null }): void {
+  if (!json && toldBy === null) process.stdout.write('Nothing tells you when an order needs you: no program is named for it (vigivela setup --notify <name>). "vigivela list" shows it, and "vigivela wait" ends when it happens.\n');
 }
 
 const SERIES_USAGE = 'Usage: vigivela series [<seriesId>], or vigivela series submit | go-on | add | cancel (see "vigivela help").';
@@ -814,6 +821,7 @@ async function cmdSeries(args: string[]): Promise<number> {
     emit(json, result, () => format.seriesPlaced(result));
     const first = result.series.orders[0];
     if (first) await stay(json, [{ orderId: first.orderId, neededByOthers: true }], { cwd, requester });
+    sayWhoTells(json, result);
     return EXIT.ok;
   }
   if (action === 'go-on' || action === 'add' || action === 'cancel') {
@@ -824,6 +832,7 @@ async function cmdSeries(args: string[]): Promise<number> {
     }
     const result = await call<SeriesResult>(`series.${action}`, { cwd, seriesId, orderId: values.order ?? null, text: text ?? null, from: values.from ?? null, requestId, requester }, action === 'cancel' ? PUSH_CALL_MS : undefined);
     emit(json, result, () => format.seriesChanged(action, result));
+    sayWhoTells(json, result);
     return EXIT.ok;
   }
   if (rest.length > 0) throw new VigivelaError('usage', SERIES_USAGE);
