@@ -191,7 +191,7 @@ test('a used-up attempt limit blocks the claim with the limit as the reason', ()
   assert.match(getOrderById(one, ORDER)?.waiting?.detail ?? '', /attempt limit of 1 is used up/);
 });
 
-test('an attempt that only asked for another agreement is not counted, the first three times; one that handed work in with it is', () => {
+test('an attempt that only asked for another agreement, or asked a question, is not counted, the first three times of each; one that handed work in is', () => {
   const seen = queuedOrder(one, 2);
   const proposal = { goal: 'Do more' };
   const attempt = (n: number, response: object): void => {
@@ -211,6 +211,17 @@ test('an attempt that only asked for another agreement is not counted, the first
     for (const n of [4, 5, 6]) attempt(n, { proposal });
     assert.equal(attemptsUsed(one, ORDER), 3, 'a worker that only asks comes to an end');
     assert.equal(said(), 'The attempt limit of 2 is used up. 3 requests to change the agreement are not counted.');
+    // Questions are counted apart from the requests, and those after the third count.
+    const question = (n: number): void => attempt(n, { kind: 'needsDecision', question: 'Which?', evidence: [], expectedDecision: 'One of them', category: null, categoryGiven: null });
+    for (const n of [7, 8, 9]) question(n);
+    assert.equal(attemptsUsed(one, ORDER), 3);
+    assert.equal(said(), 'The attempt limit of 2 is used up. 3 requests to change the agreement are not counted. 3 questions asked during work are not counted.');
+    question(10);
+    assert.equal(attemptsUsed(one, ORDER), 4);
+    // A stop condition that was met and an error count as before.
+    attempt(11, { kind: 'stopConditionMet', condition: 'x', evidence: [] });
+    attempt(12, { kind: 'error', message: 'broke', retryable: false });
+    assert.equal(attemptsUsed(one, ORDER), 6);
     // What the owner can do about it: more attempts, where there are tokens for them.
     const left = { attemptsLeft: 0, tokensLeft: null, exhausted: '' };
     assert.deepEqual([left, { ...left, tokensLeft: 5 }, { ...left, tokensLeft: 0 }, { ...left, attemptsLeft: 1, tokensLeft: 0 }].map((l) => limitCommands(l).includes('retry')), [true, true, false, false]);

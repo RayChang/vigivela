@@ -38,19 +38,23 @@ export interface ExecutorIdentity {
   capabilities: readonly string[];
 }
 
-// How many times a worker may ask for another agreement at no cost to the attempts of the order. Those after them count,
-// so that a worker that only asks comes to an end.
+// How many times a worker may ask for another agreement at no cost to the attempts of the order, and how many questions it
+// may ask. Those after them count, so that a worker that only asks comes to an end. The worker is told of the first and
+// not of the second: it should decide what it can decide.
 const FREE_REQUESTS = 3;
+const FREE_QUESTIONS = 3;
 
 // The execute attempts of an order, by whether each counts against the attempt limit. The limit holds across every
 // revision (an approved change does not reset it). Not counted: an attempt cut short by a restart and rerun, one that met
-// a used-up quota, and one that asked for another agreement and handed nothing in, whatever became of the request.
-function countAttempts(db: Database, orderId: string): { used: number; refused: number; asked: number } {
+// a used-up quota, one that asked for another agreement and handed nothing in, whatever became of the request, and one that
+// ended in a question, whoever answers it.
+function countAttempts(db: Database, orderId: string): { used: number; refused: number; asked: number; questions: number } {
   const handedIn = new Set(listEvents(db, orderId).flatMap((e) => (e.kind === 'submitted' ? [(e.payload as { attemptId?: string } | null)?.attemptId] : [])));
-  const n = { used: 0, refused: 0, asked: 0 };
+  const n = { used: 0, refused: 0, asked: 0, questions: 0 };
   for (const a of listOrderAttempts(db, orderId, 'execute')) {
     if (usesNoAttempt(a)) n.refused += a.outcome === 'interrupted' ? 0 : 1;
     else if (n.asked < FREE_REQUESTS && a.response?.kind === 'result' && a.response.proposal && !handedIn.has(a.attemptId)) n.asked += 1;
+    else if (n.questions < FREE_QUESTIONS && a.response?.kind === 'needsDecision') n.questions += 1;
     else n.used += 1;
   }
   return n;
@@ -60,10 +64,11 @@ export const attemptsUsed = (db: Database, orderId: string): number => countAtte
 
 // Where the limit is told, so are the attempts that do not count.
 function notCounted(db: Database, orderId: string): string {
-  const { refused, asked } = countAttempts(db, orderId);
+  const { refused, asked, questions } = countAttempts(db, orderId);
   return [
     refused === 0 ? '' : refused === 1 ? ' 1 try that a used-up quota refused is not counted.' : ` ${refused} tries that a used-up quota refused are not counted.`,
     asked === 0 ? '' : asked === 1 ? ' 1 request to change the agreement is not counted.' : ` ${asked} requests to change the agreement are not counted.`,
+    questions === 0 ? '' : questions === 1 ? ' 1 question asked during work is not counted.' : ` ${questions} questions asked during work are not counted.`,
   ].join('');
 }
 
