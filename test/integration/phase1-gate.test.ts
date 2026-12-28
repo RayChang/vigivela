@@ -54,6 +54,8 @@ test('phase 1 gate', async () => {
     revision: 1,
     stateVersion: 1,
     state: 'received',
+    // No program that tells the owner is named.
+    toldBy: null,
   });
 
   // A crash leaves the socket file behind; the next service must still start.
