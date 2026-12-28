@@ -205,8 +205,9 @@
           "ceiling": 48
         },
         "test/integration/drill-order-branch.test.ts": {
-          "measured": 9.1,
-          "ceiling": 14.1
+          "measured": 15.55,
+          "ceiling": 23.3,
+          "reason": "0.6.1 took 13.2 s alone already; 0.6.2 adds the drill of packages that are not the ones of the lock file (about 1.8 s), which has two tries of an order with the owner's installation between them"
         },
         "test/integration/drill-order-request.test.ts": {
           "measured": 13.53,

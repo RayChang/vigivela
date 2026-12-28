@@ -8,8 +8,8 @@ Asked for on 2026-12-28 ("先做 0.6.2 的小修補"), from the list the user wa
 - [x] 4. A command waits for a busy service instead of saying that it does not answer
 - [x] 5. The records say when a decision came out of a session of a coding agent
 - [x] 6. An order has a short title, and a request is named by it
-- [ ] README, `--help`, the skill's text; the sentences of `docs/` proposed below
-- [ ] Fresh verifiers, then the whole suite on both machines
+- [x] README and `--help`; the sentences of `docs/` proposed below (the skill's text needs no change)
+- [x] Fresh verifiers, then the whole suite on both machines
 - [ ] The release: the user's word
 
 ## Acceptance
@@ -49,3 +49,17 @@ Asked for on 2026-12-28 ("先做 0.6.2 的小修補"), from the list the user wa
 
 
 ## Results
+
+From `c10aa78` (0.6.1) on branch `bugfix/real-order-followups`, eight commits up to `d607fa6` and one after it that raises a ceiling.
+
+| Check | Mac (darwin-10) | Linux (linux-4) |
+|---|---|---|
+| `bun run typecheck` | passes | passes |
+| `bun run test` at `d607fa6` | 1666 pass, 50 skip, 0 fail; 138.83 s of 156.3 s; exit 0 | 1691 pass, 25 skip, 0 fail; 307.45 s of 350.7 s; **exit 1**, for the time of `drill-order-branch` alone (15.14 s, ceiling 14.1 s) |
+| `test-budget.ts --check` on that report, with the ceiling raised | | exit 0 |
+
+The file took 13.2 s alone at 0.6.1 and 15.6 s now, of which the new drill is 1.8 s. The whole run was not repeated for the ceiling: `test/budget.json` is all that changed.
+
+Not checked: the title with a real model (the tests give it one); the six changes in a real order of the owner's.
+
+Pending: the owner's word on the sentences for `docs/`, and on the release.
