@@ -61,7 +61,7 @@ The owner sees the list in plain words, one line each, and one question: may Vig
 It covers the commands on the list and nothing else:
 
 - A checks file that is there and is not the accepted one stops `checks find`: it is shown, to be accepted or removed first. Otherwise commands nobody looked at, from a cloned project for instance, would be accepted along with the new ones.
-- What is accepted is the digest of the accepted checks plus the ones just tried, made by Vigivela and not read back from the disk. Checks that are there already are never changed, and their commands are not offered again.
+- What is accepted is the digest of the accepted checks plus the ones just tried, made by Vigivela and not read back from the disk. Checks that are there already are never changed, and their commands are not offered again, but for one: a check that waits for its repair (part 5) is tried again, and gets its `appliesTo` when it passes.
 - Where no wall is in force nothing is run, and it is said why.
 
 Without a terminal nothing is run: `init --accept-discovered` stays as it is and names the command to type, and `checks find --json` only lists. As with every decision about checks, the owner gives it in their own terminal; an agent that places orders does not (`src/project/skill.md`).
@@ -70,7 +70,7 @@ Without a terminal nothing is run: `init --accept-discovered` stays as it is and
 
 A tree is made as an order's is: the commit orders start from, with the ignored files (installed packages) copied in. Where results go straight into the project's directory, it is a copy of that directory with all that lies in it, because that is what an order there gets.
 
-Each command runs behind the same wall and with the same limits as a check, one after another. `commandChecksOn` runs only what is accepted already, and that rule stays as it is; the trying gets a way of its own beside it, which shares the code below that rule and runs nothing but the list the owner said yes to: first read-only, then, if it failed, in a copy it may write to. The limit for each is 600 seconds. The run is a job of the service that the command line asks after, as for the canaries, so that each line is printed as it ends and nobody else waits. Ctrl-C cancels it, removes the tree and saves nothing; a tree left by a service that was killed is removed at its next start.
+Each command runs behind the same wall and with the same limits as a check, one after another. `commandChecksOn` runs only what is accepted already, and that rule stays as it is; the trying gets a way of its own beside it, which shares the code below that rule and runs nothing but the list the owner said yes to. A command runs read-only first and then, if it failed, in a copy it may write to. The limit for each is 600 seconds. The run is a job of the service that the command line asks after, as for the canaries, so that each line is printed as it ends and nobody else waits. Ctrl-C cancels it, removes the tree and saves nothing; a tree left by a service that was killed is removed at its next start.
 
 At the end the command line writes `.vigivela/checks.json` and has it accepted:
 
