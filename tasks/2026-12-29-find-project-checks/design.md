@@ -1,6 +1,6 @@
 # A new project finds its own checks
 
-Status: **proposed, waits for the user's decision.** Nothing is built. Branch `feature/find-project-checks`, from `develop` at `4090948` (0.6.2). Two fresh agents checked it one after the other (`review.md`), and it is corrected by what they found. Proposed version: 0.7.0, which moves the rows below it in `tasks/open-items.md` by one, as 0.6.0 did.
+Status: **agreed by the user on 2026-12-29**, and built as 0.7.0 (`todo.md`). Branch `feature/find-project-checks`, from `develop` at `4090948` (0.6.2). Two fresh agents checked it one after the other (`review.md`), and it is corrected by what they found. Proposed version: 0.7.0, which moves the rows below it in `tasks/open-items.md` by one, as 0.6.0 did.
 
 **Tried** means seen in a run on 2026-12-29 (`trials/results.md`), **read** means seen in the code only. The user then ran `/cove` on it; numbers in brackets are the sources in `cove.md`.
 
