@@ -15,8 +15,8 @@ Asked for by the user on 2026-12-29 ("開始規劃「新專案自動找出該跑
 - [x] Slice 4, `init`, `doctor`, the report, the skill: `bun test test/integration/setup.test.ts test/integration/init.test.ts test/integration/doctor.test.ts`
 - [x] Slice 5, a changed script is told: `bun test test/unit/changed-scripts.test.ts test/unit/request-text.test.ts test/unit/earlier.test.ts test/integration/drill-find-checks.test.ts test/integration/drill-deliver-by-itself.test.ts`
 - [x] The specification, README, `kb/`, the version and `tasks/open-items.md`
-- [ ] By hand on a Mac; `init` by hand on copies of the three real projects
-- [ ] A fresh `dispatch-verifier`, then `bun run build`, `bun run typecheck` and `bun run test` once on Linux and once on the Mac
+- [x] By hand on a Mac; `init` by hand on copies of the three real projects (`trials/results.md`)
+- [x] A fresh `dispatch-verifier`, then `bun run build`, `bun run typecheck` and `bun run test` once on Linux and once on the Mac
 
 Dispatch: not split. The six slices are one chain on the same files, so the main session writes them, and a fresh verifier looks at the whole.
 
@@ -45,3 +45,21 @@ Dispatch: not split. The six slices are one chain on the same files, so the main
 - The CI files are read with `Bun.YAML`, so no package is added. A checker saw it work in Bun 1.3.14 (the oldest supported) and 1.4.5, and in a compiled program.
 
 The follow-ups are in `tasks/open-items.md`, section 5, "From the design of 0.7.0".
+
+## Results
+
+Built on `feature/find-project-checks` from `4090948`, in one chain; `origin/develop` was still there when it ended. Nothing is pushed.
+
+A fresh verifier found two kinds of commands that would have become a gate that proves nothing (a failure that is swallowed, a snapshot test that updates itself) and four small ones. All were repaired in `9899830`, red first, and it passed them on a second look; two of the small gaps it named then are closed in `dfb2a12`, which it has not seen. After the repair the finder gives the same commands as before on the projects of this machine.
+
+| Check | Linux (linux-4) | Mac (darwin-10) |
+|---|---|---|
+| `bun run typecheck`, `bun run build` | pass | build passes |
+| `bun run test` | at `fd811c6`: 1716 pass, 25 skip, 0 fail; 313.11 s of 350.7 s; exit 1, for the missing entries of the new test files alone | at `7fbfda2`: 1691 pass, 50 skip, 0 fail; 126.06 s of 156.3 s; budget green, with three notices of a busy machine |
+| `test-budget.ts --check` on that report, with the entries | exit 0 | |
+
+By hand: `trials/results.md`, last section.
+
+Not checked: GitLab CI, `just`, Go and Rust on a real project; a real repair order and a changed script before a real model (both need the plan, and the user's word); how long reviews take in a project with slow checks, now that every order carries them all.
+
+Left for the user to decide: whether the Mac's wall shows Apple's command line tools by itself (`tasks/open-items.md`, section 5).
