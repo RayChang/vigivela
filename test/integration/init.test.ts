@@ -324,7 +324,7 @@ test('without a default on the machine init works as before, names vigivela setu
   const words = await runCli(sb, project, ['init', '--accept-discovered']);
   assert.equal(words.code, 0, words.stderr);
   assert.match(words.stdout, /This machine has no default executor, so no executor is chosen for this project\. "vigivela setup" sets one up for every project/);
-  assert.match(words.stdout, /Until you set these, orders ask you:\n {2}checks it may run {9}vigivela checks\n {2}what it may decide alone {2}vigivela policy/);
+  assert.match(words.stdout, /Until you set these, orders ask you:\n {2}checks it may run {9}vigivela checks find\n {2}what it may decide alone {2}vigivela policy/);
   assert.equal((await runCli(sb, project, ['config', '--json'])).json<ConfigView>().executor, null);
   assert.equal((await runCli(sb, project, ['checks', '--json'])).json<ChecksView>().accepted, null);
   assert.equal((await runCli(sb, project, ['policy', '--json'])).json<PolicyView>().accepted, null);

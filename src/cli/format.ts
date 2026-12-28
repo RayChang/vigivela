@@ -14,7 +14,10 @@ import type {
   AuditsView,
   CanariesView,
   CanaryRun,
+  ChecksFound,
   ChecksView,
+  FoundCheck,
+  TriedCheck,
   ConfigView,
   Criterion,
   DecisionResult,
@@ -462,7 +465,8 @@ function checkLines(check: RegisteredCheck): string[] {
   const lines = [`  ${check.name}: ${check.expected}`, `    runs:       ${commandLine(check.run)}`, `    time limit: ${check.timeoutSeconds} s${check.unstable ? '; unstable: runs twice, and runs that disagree go to a person' : ''}`];
   if (check.writes) lines.push('    writes:     in the project; it runs in a copy made for the run, which is thrown away');
   if (check.doesNotCover !== undefined) lines.push(`    not covered: ${check.doesNotCover}`);
-  if (check.appliesTo.length > 0) lines.push(`    applies to: ${check.appliesTo.join(', ')} (attached to every order that delivers there)`);
+  if (check.appliesTo.includes('.')) lines.push('    applies to: the whole project (attached to every order)');
+  else if (check.appliesTo.length > 0) lines.push(`    applies to: ${check.appliesTo.join(', ')} (attached to every order that delivers there)`);
   if (check.dependsOn.length > 0) lines.push(`    depends on: ${check.dependsOn.join(', ')} (an executor may write there only as a listed deliverable)`);
   if (check.hidden.length > 0) lines.push(`    hidden:     ${check.hidden.join(', ')} (kept from every model: the worker, the evaluator and the resolver; only this check's own command reads it; no order may list it as a deliverable)`);
   return lines;
@@ -493,8 +497,35 @@ export function checksView(v: ChecksView): string {
   return lines.join('\n');
 }
 
+// `vigivela checks find`: what was found by reading, before anything is run.
+export function checksFound(v: ChecksFound): string {
+  const lines: string[] = [];
+  const width = Math.max(0, ...v.found.map((c) => c.name.length));
+  const list = (some: readonly FoundCheck[], heading: string): void => {
+    if (some.length === 0) return;
+    lines.push(heading);
+    for (const c of some) lines.push(`  ${c.name.padEnd(width)}  ${commandLine(c.run)}`, `  ${' '.repeat(width)}    from ${c.from.join('; ')}`);
+  };
+  list(v.found.filter((c) => c.turn === 1), 'These commands of the project look like its checks. They were found by reading its files; nothing was run.');
+  list(v.found.filter((c) => c.turn > 1), 'Tried only where nothing else of their kind passes:');
+  if (v.found.length === 0) lines.push(v.registered.length > 0 ? 'Nothing more in this project looks like one of its checks.' : 'Nothing in this project looks like one of its checks, so results are judged by reading alone.');
+  if (v.registered.length > 0) lines.push(`Accepted already: ${v.registered.join(', ')}.`);
+  if (v.leftOut.length > 0) lines.push('Left out:', ...v.leftOut.map((l) => `  ${l.what} (${l.from}): ${l.why}`));
+  return lines.join('\n');
+}
+
+export function triedLine(r: TriedCheck): string {
+  if (!r.passed) return `did not pass (${r.seconds} s)`;
+  return `passed (${r.seconds} s)${r.writes ? '; it writes in the project, so it runs in a copy' : ''}`;
+}
+
+export function failedLines(r: TriedCheck): string[] {
+  if (r.failed === null) return [];
+  return [`    ${r.failed.say}`, ...(r.failed.why === 'project' || r.failed.why === 'version' || r.failed.why === 'time' ? r.failed.tail.map((line) => `    | ${line}`) : [])];
+}
+
 // After an acceptance: which orders under way it reaches.
-function agreedBeforeLines(orders: readonly OrderAgreedBefore[]): string[] {
+export function agreedBeforeLines(orders: readonly OrderAgreedBefore[]): string[] {
   const list = (held: boolean, heading: string): string[] => {
     const some = orders.filter((o) => o.held === held && o.checks.length > 0);
     return some.length === 0 ? [] : [heading, ...some.map((o) => `  ${o.orderId}: ${o.checks.join(', ')}  (${o.goal})`)];
@@ -893,6 +924,8 @@ export function reportView(v: ReportView): string {
     if (r.impactStudy) lines.push(`  impact study:   ${impactLine(r.impactStudy)}; follow-up open`);
     lines.push(`  closed:         ${r.closedAt}`);
   }
+  if (v.checksToFind?.why === 'none_accepted') lines.push('  checks:         none is accepted, so this was judged by reading alone, and the project has commands that look like its checks. To have them tried: vigivela checks find');
+  if (v.checksToFind?.why === 'repaired') lines.push(`  checks:         ${v.checksToFind.checks.join(', ')} passed here, and is not run on other orders yet. To have it tried on the project and then on every order: vigivela checks find`);
   for (const o of v.observations) {
     lines.push(`  observation:    ${o.kind}${o.criterionId ? ` on ${o.criterionId}` : o.kind === 'missed_defect' ? ' (no criterion covered it)' : ''}${o.value ? ` = ${o.value}` : ''}: ${o.note} (${o.actor}, ${o.observedAt})`);
   }

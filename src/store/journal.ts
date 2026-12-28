@@ -19,6 +19,8 @@ export const ACT_KINDS = [
   'shutdown',
   'project.init',
   'checks.accept',
+  'checks.try',
+  'checks.stop-trying',
   'policy.accept',
   'canaries.run',
   'canaries.remove',

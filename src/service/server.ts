@@ -16,6 +16,8 @@ import {
   parseCanariesParams,
   parseCanariesRemoveParams,
   parseChecksAcceptParams,
+  parseChecksTriedParams,
+  parseChecksTryParams,
   parseConfigDeliveryParams,
   parseConfigExecutorParams,
   parsePolicyAcceptParams,
@@ -104,7 +106,6 @@ import {
   handleMachineShow,
   handleWallLook,
   handleObserve,
-  handleReport,
   handleCalls,
   handleStatus,
   handleSubmit,
@@ -117,6 +118,7 @@ import {
   type WallKeeper,
 } from './handlers.ts';
 import { handleNumbers, handleOpen } from './afterwards.ts';
+import { handleChecksFind, handleChecksStopTrying, handleChecksTried, handleChecksTry, handleReportShow } from './checks-found.ts';
 import { handleDoctorShow, handleLoginShow } from './doctor.ts';
 import { handleTryoutRun } from './tryout.ts';
 import { ExecutorRegistry } from './executors.ts';
@@ -281,6 +283,14 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
       return handleChecksShow(ctx, parseListParams(body));
     case 'checks.accept':
       return handleChecksAccept(ctx, parseChecksAcceptParams(body), act);
+    case 'checks.find':
+      return handleChecksFind(ctx, parseListParams(body));
+    case 'checks.try':
+      return handleChecksTry(ctx, parseChecksTryParams(body), act);
+    case 'checks.tried':
+      return handleChecksTried(ctx, parseChecksTriedParams(body));
+    case 'checks.stop-trying':
+      return handleChecksStopTrying(ctx, parseChecksTriedParams(body), act);
     case 'policy.show':
       return handlePolicyShow(ctx, parseListParams(body));
     case 'policy.accept':
@@ -392,7 +402,7 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
     case 'order.push':
       return handlePush(ctx, parsePushParams(body), act);
     case 'order.report':
-      return handleReport(ctx, parseStatusParams(body));
+      return handleReportShow(ctx, parseStatusParams(body));
     case 'order.calls':
       return handleCalls(ctx, parseStatusParams(body));
     case 'order.observe':

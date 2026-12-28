@@ -18,6 +18,8 @@ test('a check gets its defaults, and its paths are normalized', () => {
   assert.deepEqual(parseChecksFile(one({ timeoutSeconds: 20, unstable: true, appliesTo: ['./src/', 'src'], dependsOn: ['test', 'package.json'] })), [
     { name: 'unit', expected: 'The unit tests pass.', run: ['bun', 'test'], timeoutSeconds: 20, unstable: true, appliesTo: ['src'], dependsOn: ['test', 'package.json'], hidden: [] },
   ]);
+  // "." is the whole project; nothing else may be it.
+  assert.deepEqual(parseChecksFile(one({ appliesTo: ['.', './'] }))[0]?.appliesTo, ['.']);
   assert.deepEqual(parseChecksFile(file([])), []);
   assert.deepEqual([parseChecksFile(one({ writes: true }))[0]?.writes, 'writes' in (parseChecksFile(one({ writes: false }))[0] ?? {})], [true, false]);
 });
@@ -46,6 +48,7 @@ test('a file with a mistake is refused, and the problem is named', () => {
     [one({ unstable: 'yes' }), /unstable must be true or false/],
     [one({ appliesTo: 'src' }), /appliesTo must be a list/],
     [one({ appliesTo: ['../outside'] }), /appliesTo\[0\] must be a project-relative path/],
+    [one({ dependsOn: ['.'] }), /dependsOn\[0\] must be a project-relative path/],
     [one({ dependsOn: ['/etc/passwd'] }), /dependsOn\[0\] must be a project-relative path/],
     [one({ hidden: 'test/holdout' }), /hidden must be a list/],
     [one({ hidden: ['/etc/passwd'] }), /hidden\[0\] must be a project-relative path/],

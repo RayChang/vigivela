@@ -9,7 +9,7 @@ import { hiddenDeliverableProblems, hiddenPathsOf, hiddenToolProblems, hiddenWri
 import { WORKER_MARK } from './negotiation.ts';
 import { foldPath } from './wall.ts';
 import type { ProposedCriterion } from '../executor/adapter.ts';
-import { covers } from '../project/checks-file.ts';
+import { covers, WHOLE_PROJECT } from '../project/checks-file.ts';
 import { nameWords } from '../project/run-by-name.ts';
 import { SECRETS_DIR } from '../project/secrets.ts';
 
@@ -54,6 +54,9 @@ const coversFolded = (prefix: string, path: string): boolean => covers(fold(pref
 // that differ in case are one path only where the system says so (foldPath).
 const coversSame = (prefix: string, path: string): boolean => covers(foldPath(prefix), foldPath(path));
 
+// Whether a check that applies to `appliesTo` applies to `path`; one of the whole project applies to every path.
+const appliesAt = (appliesTo: string, path: string): boolean => appliesTo === WHOLE_PROJECT || coversFolded(appliesTo, path);
+
 const written = (deliverables: readonly Deliverable[]): string[] => deliverables.map((d) => d.path);
 
 // The registered checks that apply to an agreement: those whose `appliesTo`
@@ -67,7 +70,7 @@ const written = (deliverables: readonly Deliverable[]): string[] => deliverables
 // carries the checks that apply there.
 export function standingChecks(set: CheckSet | undefined, deliverables: readonly Deliverable[], reach: readonly string[] = written(deliverables)): RegisteredCheck[] {
   return (set?.checks ?? [])
-    .filter((check) => check.appliesTo.some((a) => reach.some((path) => path === '' || coversFolded(a, path) || coversFolded(path, a))))
+    .filter((check) => check.appliesTo.some((a) => reach.some((path) => path === '' || appliesAt(a, path) || coversFolded(path, a))))
     .sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
 }
 
@@ -263,9 +266,9 @@ export function writeRefusal(
       return `${path} is protected: ${reason}. An executor may write it only when the approved work order lists it as a deliverable.`;
     }
     for (const check of set?.checks ?? []) {
-      const applies = check.appliesTo.find((a) => coversFolded(a, path));
-      if (applies && !agreement.criteria.some((c) => c.check.kind === 'command' && c.check.name === check.name)) {
-        return `${path} is under ${applies}, where the check ${check.name} applies, and this revision does not carry that check. A standing check is attached when a draft lists a deliverable it applies to: propose a change that lists this path.`;
+      const applies = check.appliesTo.find((a) => appliesAt(a, path));
+      if (applies !== undefined && !agreement.criteria.some((c) => c.check.kind === 'command' && c.check.name === check.name)) {
+        return `${applies === WHOLE_PROJECT ? `The check ${check.name} applies to the whole project, and this revision does not carry it.` : `${path} is under ${applies}, where the check ${check.name} applies, and this revision does not carry that check.`} A standing check is attached when a draft lists a deliverable it applies to: propose a change that lists this path.`;
       }
     }
   }

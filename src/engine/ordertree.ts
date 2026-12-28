@@ -20,7 +20,7 @@ import { listArtifacts } from '../store/execution.ts';
 import { getOrderById, type OrderRow } from '../store/orders.ts';
 import { getProjectById } from '../store/projects.ts';
 import { placeInSeries } from '../store/series.ts';
-import { addOrderTree, branchRef, changeIn, commitLeft, commitPaths, contentOf, copyIgnored, dropEmptyBranch, fileIn, filesChanged, git, joinInto, lookAtRepository, mainLineCommit, notInOrder, ownCommit, projectIn, putOnto, renewPackages, removeOrderTree, rolledUp, setTree, takeIn, type ChangedFiles, type CommitResult, type Inspect, type JoinResult, type PutOnto, type TakeResult } from './repository.ts';
+import { addOrderTree, addTreeAside, branchRef, changeIn, commitLeft, commitPaths, contentOf, copyIgnored, dropEmptyBranch, fileIn, filesChanged, git, joinInto, lookAtRepository, mainLineCommit, notInOrder, ownCommit, projectIn, putOnto, renewPackages, removeOrderTree, rolledUp, setTree, takeIn, type ChangedFiles, type CommitResult, type Inspect, type JoinResult, type PutOnto, type TakeResult } from './repository.ts';
 import { mainThere, seenThere } from './remote.ts';
 
 export const branchOf = (orderId: string): string => `vigivela/${orderId}`;
@@ -67,6 +67,13 @@ export function commitMessage(goal: string, orderId: string, unfinished = false,
   const title = `${unfinished ? 'Unfinished: ' : ''}${line}`;
   const short = title.length > 72 ? `${title.slice(0, 71).trimEnd()}…` : title;
   return `${short}\n\n${short === title && called === goal ? '' : `${goal.trim()}\n\n`}Vigivela-Order: ${orderId}\n`;
+}
+
+// What the orders of a project start from now, where each has a branch of its own.
+export interface OrdersStart {
+  gitDir: string;
+  prefix: string;
+  commit: string;
 }
 
 export interface OrderTreesOptions {
@@ -140,6 +147,20 @@ export class OrderTrees {
     await this.inTurn(tree.gitDir, () => addOrderTree(root, tree, tree.base));
     await copyIgnored(root, filesIn(tree), this.hidden(), halt);
     markTreeReady(this.db, order.orderId, this.now());
+  }
+
+  // The files as an order placed now would find them, for no order: made for what runs in them, and dropped afterwards.
+  async aside(root: string, { gitDir, prefix, commit }: OrdersStart, tree: string, halt: () => void): Promise<{ files: string; drop: () => Promise<unknown> }> {
+    const drop = (): Promise<unknown> => this.inTurn(gitDir, () => removeOrderTree(root, tree));
+    const files = projectIn(tree, prefix);
+    try {
+      await this.inTurn(gitDir, () => addTreeAside(root, tree, commit));
+      await copyIgnored(root, files, this.hidden(), halt);
+    } catch (error) {
+      await drop();
+      throw error;
+    }
+    return { files, drop };
   }
 
   // Give an order the packages that are installed in the project now, where those fit its lock file better than the ones

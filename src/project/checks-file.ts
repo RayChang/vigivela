@@ -11,10 +11,10 @@ export const CHECKS_FILE = '.vigivela/checks.json';
 export const CHECKS_FILE_VERSION = 1;
 export const DEFAULT_TIMEOUT_SECONDS = 300;
 export const MAX_TIMEOUT_SECONDS = 3600;
-const MAX_CHECKS = 64;
+export const ACCEPTED_AT_MOST = 64;
 const MAX_ARGUMENTS = 64;
 const MAX_ARGUMENT_CHARS = 4096;
-const MAX_EXPECTED_CHARS = 500;
+export const MAX_EXPECTED_CHARS = 500;
 const MAX_PATHS = 64;
 
 // A check name is typed by people and used inside criterion IDs.
@@ -39,13 +39,17 @@ function onlyKeys(value: Record<string, unknown>, allowed: readonly string[], wh
   if (unknown.length > 0) bad(`${where} has unknown field${unknown.length > 1 ? 's' : ''} ${unknown.map((k) => `"${k}"`).join(', ')}`);
 }
 
-function paths(value: unknown, where: string): string[] {
+// In `appliesTo`: the whole project.
+export const WHOLE_PROJECT = '.';
+
+function paths(value: unknown, where: string, whole = false): string[] {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length > MAX_PATHS) bad(`${where} must be a list of at most ${MAX_PATHS} project-relative paths`);
   const out: string[] = [];
   for (const [i, item] of value.entries()) {
     // A directory may be written with a final slash.
-    const path = typeof item === 'string' && !posix.isAbsolute(item) ? normalizeRelativePath(item.replace(/\/+$/, '')) : null;
+    const said = typeof item === 'string' && !posix.isAbsolute(item) ? item.replace(/\/+$/, '') : null;
+    const path = said === null ? null : whole && said === WHOLE_PROJECT ? WHOLE_PROJECT : normalizeRelativePath(said);
     if (path === null) bad(`${where}[${i}] must be a project-relative path (a file, or a directory with everything under it)`);
     if (!out.includes(path)) out.push(path);
   }
@@ -106,7 +110,7 @@ function parseCheck(value: unknown, where: string): RegisteredCheck {
     run: run as string[],
     timeoutSeconds: timeout,
     unstable,
-    appliesTo: paths(value.appliesTo, `${where}.appliesTo`),
+    appliesTo: paths(value.appliesTo, `${where}.appliesTo`, true),
     dependsOn: paths(value.dependsOn, `${where}.dependsOn`),
     hidden: hiddenPaths(value.hidden, `${where}.hidden`),
     ...(writes ? { writes } : {}),
@@ -125,7 +129,7 @@ export function parseChecksFile(content: string): RegisteredCheck[] {
   if (!isRecord(parsed)) bad('it must be a JSON object');
   onlyKeys(parsed, ['schemaVersion', 'checks'], 'the file');
   if (parsed.schemaVersion !== CHECKS_FILE_VERSION) bad(`"schemaVersion" must be ${CHECKS_FILE_VERSION}`);
-  if (!Array.isArray(parsed.checks) || parsed.checks.length > MAX_CHECKS) bad(`"checks" must be a list of at most ${MAX_CHECKS} checks`);
+  if (!Array.isArray(parsed.checks) || parsed.checks.length > ACCEPTED_AT_MOST) bad(`"checks" must be a list of at most ${ACCEPTED_AT_MOST} checks`);
   const checks = parsed.checks.map((check, i) => parseCheck(check, `checks[${i}]`));
   const seen = new Set<string>();
   for (const check of checks) {

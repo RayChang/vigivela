@@ -380,6 +380,9 @@ export interface ReportView {
   observations: Observation[];
   // Where the order's own branch and files are now; null for one that works in the project itself.
   place: OrderPlace | null;
+  // Of a result that was taken in, where `vigivela checks find` has something to do now: the project has no accepted
+  // check and commands that look like one, or this order was to put these checks right, which hold no other order yet.
+  checksToFind?: { why: 'none_accepted' } | { why: 'repaired'; checks: string[] };
 }
 
 export interface OrderList {
@@ -601,6 +604,30 @@ export interface FailedTry {
   tail: string[];
 }
 
+// A command that was tried behind the wall, in what an order would be given.
+export interface TriedCheck extends FoundCheck {
+  passed: boolean;
+  // It passed only in a copy it may write to.
+  writes: boolean;
+  seconds: number;
+  // Why it did not pass; null where it did.
+  failed: FailedTry | null;
+}
+
+// The trying of the commands that were found, while it runs and after it. Nothing of it is saved.
+export interface ChecksTried {
+  schemaVersion: typeof SCHEMA_VERSION;
+  projectId: ProjectId;
+  tryId: string;
+  startedAt: string;
+  endedAt: string | null;
+  // The name of the one that runs now.
+  now: string | null;
+  results: TriedCheck[];
+  // Why it broke off; null where it did not.
+  problem: string | null;
+}
+
 // `vigivela checks find --json`: nothing of it was run.
 export interface ChecksFound {
   schemaVersion: typeof SCHEMA_VERSION;
@@ -609,9 +636,9 @@ export interface ChecksFound {
   commit: string | null;
   found: FoundCheck[];
   leftOut: LeftOut[];
-  // The accepted checks that run a command which was found.
+  // The accepted checks that run a command which was found; those are not in `found`.
   registered: string[];
-  // Of `commit` and `found`: what the owner says yes to.
+  // Of `found`: what the owner says yes to.
   digest: string;
 }
 

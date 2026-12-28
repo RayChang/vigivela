@@ -86,6 +86,7 @@ An order can stop or end without a result. Say what it lacked, and what the user
 
 - **At their word about that very order**, you run `submit`, `series submit`, `series go-on`, `series add`, `series cancel`, `approve`, `return`, `cancel`, `retry`, `fail` and `fault`. A yes to one order is a yes to that one only. `--at` takes the state version of the status that they were told about.
 - **They do these themselves, in their own terminal**; give them the command: `take`, `push`, `open` and any merge; `init`, `setup`, `login`, `logout`, `policy`, `checks`, `service stop`, and `config` with anything after it.
+- **Where a report says that the project has checks to be found**, tell them so: without an accepted check, results are judged by reading alone. `vigivela checks find` in their terminal finds the project's own checks, asks once, and tries them.
 
 ## When a command fails
 

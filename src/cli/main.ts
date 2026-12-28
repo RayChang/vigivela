@@ -41,6 +41,7 @@ import { EMPTY_FORM, FormError, requestFromForm } from '../core/order-form.ts';
 import { resolvePaths } from '../core/paths.ts';
 import { MAX_ORDERS_AT_ONCE, MAX_SERIES_ORDERS, MIN_SERIES_ORDERS, type DecisionMethod, type RpcMethod } from '../core/protocol.ts';
 import { selfCommand, VERSION } from '../core/version.ts';
+import { cmdChecksFind } from './checks-find.ts';
 import { cmdDoctor } from './doctor.ts';
 import { cmdLogin } from './login.ts';
 import { cmdLogout } from './logout.ts';
@@ -137,6 +138,14 @@ Usage:
   vigivela checks [--json]
       Show the checks that run a command: the ones you accepted, and the
       project's checks file (.vigivela/checks.json) as it is now.
+  vigivela checks find [--json]
+      Look in the project for commands that check it: what its CI runs, its
+      scripts and targets by name, the usual command of a tool it configures.
+      This reads files only. In a terminal you are asked once whether they may
+      be run; each is tried behind the wall, without network, in files made
+      ready as for an order, and those that pass become checks of the whole
+      project. For one that does not pass you are told why, and an order to
+      put it right is offered. Ctrl-C stops it, and nothing is saved.
   vigivela checks accept [--digest <sha256>] [--json]
       Allow the service to run the commands of the checks file as acceptance
       checks. Orders under way take them over too, before their work is
@@ -510,7 +519,8 @@ async function cmdChecks(args: string[]): Promise<number> {
     emit(json, view, () => format.checksView(view));
     return EXIT.ok;
   }
-  if (sub !== 'accept' || extra.length > 0) throw new VigivelaError('usage', 'Usage: vigivela checks [accept [--digest <sha256>]].');
+  if (sub === 'find' && extra.length === 0 && values.digest === undefined) return cmdChecksFind(json);
+  if (sub !== 'accept' || extra.length > 0) throw new VigivelaError('usage', 'Usage: vigivela checks [find | accept [--digest <sha256>]].');
   let digest = values.digest;
   if (digest === undefined) {
     if (json || !process.stdin.isTTY || !process.stdout.isTTY) {

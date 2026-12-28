@@ -100,16 +100,22 @@ test.skipIf(!canTalk)('(1) a working wall and a signed-in Claude Code: setup ask
 
   // A new project: one confirmation besides the review of the sources.
   const project = await makeProject(m.sb, 'project');
+  // Its CI runs a script, which init finds, asks about and makes a check of.
+  mkdirSync(join(project, '.github', 'workflows'), { recursive: true });
+  writeFileSync(join(project, '.github', 'workflows', 'ci.yml'), 'on: push\njobs:\n  all:\n    steps:\n      - run: sh test.sh\n');
+  writeFileSync(join(project, 'test.sh'), 'test -e test.sh\n');
   const init = openTerminal(m.sb, project, ['init']);
   await review(init);
   const use = await init.waitFor('Use it? [Y/n] ');
   assert.match(use, /Who works this project's orders\?\r?\n {2}Claude Code, paid for by your subscription \(max\): this machine's default/);
   init.send('\n');
+  assert.match(await init.waitFor('Run them now, and use those that pass? [Y/n] '), /look like its checks\. They were found by reading its files; nothing was run\.\r?\n {2}test {2}sh test\.sh\r?\n +from \.github\/workflows\/ci\.yml, job all\r?\n/);
+  init.send('\n');
   const inited = await init.end();
   assert.equal(inited.code, EXIT.ok, inited.stdout);
-  assert.equal(questions(inited.stdout), 2, 'the review confirms, and one question is the executor');
-  // Nothing is accepted: init names where, and accepts none.
-  assert.match(inited.stdout, /Until you set these, orders ask you:\r?\n {2}checks it may run {9}vigivela checks\r?\n {2}what it may decide alone {2}vigivela policy/);
+  assert.equal(questions(inited.stdout), 3, 'the review confirms; one question is the executor, and one the checks');
+  assert.match(inited.stdout, /Accepted: test\. It is run on the result of every order from now on/);
+  assert.match(inited.stdout, /Until you set these, orders ask you:\r?\n {2}what it may decide alone {2}vigivela policy/);
   assert.match(inited.stdout, /in Claude Code or Codex CLI: vigivela skill\r?\n$/);
   const d = { sb: m.sb, project };
   assert.equal((await config(d)).executor?.billingSource, BILLING);

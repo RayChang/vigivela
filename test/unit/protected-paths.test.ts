@@ -55,6 +55,14 @@ test('a check stands for an order when one of its paths overlaps a deliverable',
   assert.deepEqual(order([more, lint, unit]), ['build', 'unit']);
 });
 
+test('a check of the whole project stands for every order that delivers something, and guards every write', () => {
+  const whole: CheckSet = { ...set, checks: [{ ...unit, name: 'types', appliesTo: ['.'], dependsOn: [] }] };
+  assert.deepEqual([standingChecks(whole, deliver('README.md')).length, standingChecks(whole, deliver('x'), ['']).length, standingChecks(whole, []).length], [1, 1, 0]);
+  assert.match(writeRefusal(['docs/a.md'], whole, { criteria: [], deliverables: deliver('docs') }, EMPTY) ?? '', /^The check types applies to the whole project, and this revision does not carry it\./);
+  const carried: Criterion = { id: 'check:types', expected: unit.expected, check: commandCheckFrom(whole.checks[0] as RegisteredCheck, set.digest, true) };
+  assert.equal(writeRefusal(['docs/a.md'], whole, { criteria: [carried], deliverables: deliver('docs') }, EMPTY), null);
+});
+
 test('a word that names a script or a target is no path: an order that delivers a directory of that name rests on nothing', () => {
   const rests = (run: string[], path: string): string[] => restedOn({ criteria: [], deliverables: deliver(path) }, { ...set, checks: [{ ...lint, run }] });
   for (const run of [['bun', 'run', 'test'], ['npm', 'test'], ['pnpm', '--filter', 'web', 'run', 'test'], ['make', '-s', 'test'], ['just', 'test'], ['bun', 'test']]) assert.deepEqual(rests(run, 'test'), [], run.join(' '));

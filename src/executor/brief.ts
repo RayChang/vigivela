@@ -419,7 +419,7 @@ export const PROPOSAL_RULES = `A proposal holds:
 Paths are relative to the project root, without a leading slash and without "..".`;
 
 export function checksSection(request: Pick<ExecutorRequest, 'checks'>): string {
-  const lines = request.checks.map((c) => `- ${c.name}: ${c.expected}${c.appliesTo.length > 0 ? ` (applies to ${c.appliesTo.join(', ')})` : ''}`);
+  const lines = request.checks.map((c) => `- ${c.name}: ${c.expected}${c.appliesTo.includes('.') ? ' (applies to the whole project)' : c.appliesTo.length > 0 ? ` (applies to ${c.appliesTo.join(', ')})` : ''}`);
   return section('Registered checks you may name', lines.length === 0 ? 'None are registered for this project.' : lines.join('\n'));
 }
 

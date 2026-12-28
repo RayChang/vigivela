@@ -145,6 +145,12 @@
       "services": 7,
       "raisedLimits": []
     },
+    "test/integration/drill-find-checks.test.ts": {
+      "covers": "The checks of a project under git are found, tried behind the wall at one word of its owner and accepted, and an order is held to them; one that fails is put right by an order; a killed service and Ctrl+C leave nothing behind.",
+      "whyNotUnit": "The terminal, the wall, the worktree in the owner's repository and the process of a killed service meet only in the built program.",
+      "services": 2,
+      "raisedLimits": []
+    },
     "test/integration/drill-holdout-case-names.test.ts": {
       "covers": "On a Mac's case-insensitive disk, a hidden check's directory and file named in another case are neither read nor listed by any process behind the wall, while the check itself still reads them.",
       "whyNotUnit": "It needs the Mac's wall, a case-insensitive disk with real hidden files, and processes the service starts; no unit test on Linux reproduces that.",

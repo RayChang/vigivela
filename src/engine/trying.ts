@@ -1,0 +1,172 @@
+// Trying the commands that were found to look like a project's checks (project/find-checks.ts), once the owner said yes to
+// the list: one after another, behind the same wall as a check, in a tree made as an order's is. A command sees the files
+// read-only first and then, if it did not pass, a copy it may write to. Nothing is saved: what came of it is kept here
+// until the next trying, and the owner's own command line writes and accepts what passed.
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { SCHEMA_VERSION, type ChecksTried, type FoundCheck, type StalePackages, type TriedCheck } from '../core/contracts.ts';
+import { VigivelaError } from '../core/errors.ts';
+import { newId, type ProjectId } from '../core/ids.ts';
+import type { ProcessRecord } from '../executor/process.ts';
+import type { CommandResult } from './command.ts';
+import { whyFailed, type Machine } from './why-failed.ts';
+
+export const TRY_LIMIT_SECONDS = 600;
+// The command line asks several times a second. One that is gone (a closed terminal) stops asking.
+const UNASKED_MS = 60_000;
+
+export interface TryAsk {
+  projectId: ProjectId;
+  commands: readonly FoundCheck[];
+  machine: Machine;
+}
+
+export interface TryDeps {
+  // Make the place the commands run in; `tryId` names it.
+  place: (tryId: string, signal: AbortSignal) => Promise<TryPlace>;
+  now: () => string;
+  log: (message: string) => void;
+  limitMs?: number;
+  unaskedMs?: number;
+}
+
+export interface TryPlace {
+  // Null when it was stopped before the command began.
+  run: (command: readonly string[], options: { writes: boolean; timeoutMs: number; startedAt: string; onStart: (record: ProcessRecord) => void }) => Promise<CommandResult | null>;
+  stale: StalePackages | null;
+  // Where the process of the command is put on record, for a service that starts after this one was killed.
+  dir: string;
+  root: string;
+  drop: () => Promise<unknown>;
+}
+
+interface Job {
+  state: ChecksTried;
+  controller: AbortController;
+  done: Promise<void>;
+  askedAt: number;
+}
+
+export class CheckTrying {
+  // By project: the one that runs, or the last.
+  private readonly jobs = new Map<string, Job>();
+
+  // `onStart` runs before anything does; where it throws, nothing is tried.
+  begin(ask: TryAsk, deps: TryDeps, onStart?: (tryId: string) => void): ChecksTried {
+    if (this.jobs.get(ask.projectId)?.state.endedAt === null) throw new VigivelaError('claim_conflict', 'The checks of this project are being tried already. Try again when that has ended.');
+    const job: Job = {
+      state: { schemaVersion: SCHEMA_VERSION, projectId: ask.projectId, tryId: newId('try'), startedAt: deps.now(), endedAt: null, now: null, results: [], problem: null },
+      controller: new AbortController(),
+      done: Promise.resolve(),
+      askedAt: Date.now(),
+    };
+    onStart?.(job.state.tryId);
+    this.jobs.set(ask.projectId, job);
+    const unasked = deps.unaskedMs ?? UNASKED_MS;
+    const watch = setInterval(() => {
+      if (Date.now() - job.askedAt > unasked) job.controller.abort();
+    }, unasked / 4);
+    job.done = this.work(job, ask, deps)
+      .catch((error: unknown) => {
+        job.state.problem = (error as Error).message;
+        deps.log(`trying checks ${job.state.tryId}: ${(error as Error).stack ?? String(error)}`);
+      })
+      .finally(() => {
+        clearInterval(watch);
+        if (job.controller.signal.aborted) job.state.problem ??= 'It was stopped.';
+        job.state.now = null;
+        job.state.endedAt = deps.now();
+      });
+    return structuredClone(job.state);
+  }
+
+  show(projectId: ProjectId, tryId: string): ChecksTried {
+    const job = this.job(projectId, tryId);
+    job.askedAt = Date.now();
+    return structuredClone(job.state);
+  }
+
+  // Ends once nothing of it runs and its place is gone.
+  async stop(projectId: ProjectId, tryId: string): Promise<ChecksTried> {
+    const job = this.job(projectId, tryId);
+    job.controller.abort();
+    await job.done;
+    return structuredClone(job.state);
+  }
+
+  async stopAll(): Promise<void> {
+    for (const job of this.jobs.values()) job.controller.abort();
+    await Promise.allSettled([...this.jobs.values()].map((job) => job.done));
+  }
+
+  private job(projectId: ProjectId, tryId: string): Job {
+    const job = this.jobs.get(projectId);
+    if (job?.state.tryId !== tryId) throw new VigivelaError('invalid_request', 'The service does not know this trying: it was started again since. Nothing was saved. Try again: vigivela checks find.');
+    return job;
+  }
+
+  private async work({ state, controller: { signal } }: Job, ask: TryAsk, deps: TryDeps): Promise<void> {
+    const place = await deps.place(state.tryId, signal);
+    try {
+      for (const turn of [1, 2, 3]) {
+        // Decided before the turn, so that every part of a kind is tried where the whole did not pass.
+        const passed = new Set(state.results.filter((r) => r.passed).map((r) => r.kind));
+        for (const command of ask.commands) {
+          if (command.turn !== turn || (turn > 1 && passed.has(command.kind))) continue;
+          if (signal.aborted) return;
+          state.now = command.name;
+          const tried = await this.tryOne(command, place, ask, deps);
+          if (tried === null || signal.aborted) return;
+          state.results.push(tried);
+        }
+      }
+    } finally {
+      state.now = null;
+      await place.drop();
+    }
+  }
+
+  private async tryOne(command: FoundCheck, place: TryPlace, { machine }: TryAsk, deps: TryDeps): Promise<TriedCheck | null> {
+    const limitMs = deps.limitMs ?? TRY_LIMIT_SECONDS * 1000;
+    for (const writes of [false, true]) {
+      const result = await place.run(command.run, {
+        writes,
+        timeoutMs: limitMs,
+        startedAt: deps.now(),
+        onStart: (record) => noteTrying(place, record),
+      });
+      if (result === null || (result.kind === 'ended' && result.stopped)) return null;
+      const ended = result.kind === 'ended' ? result : null;
+      if (ended !== null && !ended.groupGone) deps.log(`trying checks: could not stop a process that ${command.name} left running`);
+      const seconds = Math.round((ended?.durationMs ?? 0) / 100) / 10;
+      if (ended !== null && ended.exitCode === 0 && !ended.timedOut) return { ...command, passed: true, writes, seconds, failed: null };
+      // A copy to write in helps neither one that never began nor one that did not end.
+      if (ended !== null && !ended.timedOut && !writes) continue;
+      const failed = await whyFailed(
+        { run: command.run, refused: result.kind === 'not_started' ? result.reason : null, exitCode: ended?.exitCode ?? null, timedOut: ended?.timedOut ?? false, output: ended?.outputTail ?? '', limitSeconds: limitMs / 1000, stale: place.stale },
+        machine,
+      );
+      return { ...command, passed: false, writes: false, seconds, failed };
+    }
+    return null;
+  }
+}
+
+// --- What a killed service leaves ---------------------------------------------------
+
+const RECORD = 'trying.json';
+
+// Before the first command there is no process, and the worktree is registered in the owner's repository already.
+export function noteTrying({ dir, root }: Pick<TryPlace, 'dir' | 'root'>, process: ProcessRecord | null = null): void {
+  writeFileSync(join(dir, RECORD), JSON.stringify({ root, process }), { mode: 0o600 });
+}
+
+// The project a leftover place belongs to and the process that was last started in it; null where `dir` is another's.
+export function leftTrying(dir: string): { root: string; process: ProcessRecord | null } | null {
+  try {
+    const { root, process } = JSON.parse(readFileSync(join(dir, RECORD), 'utf8')) as { root: string; process: ProcessRecord | null };
+    return { root, process };
+  } catch {
+    return null;
+  }
+}

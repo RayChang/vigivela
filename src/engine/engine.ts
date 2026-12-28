@@ -9,6 +9,7 @@
 import { execFile } from 'node:child_process';
 import { chmodSync, closeSync, fstatSync, existsSync, mkdirSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { Annotation, Command, END, interrupt, START, StateGraph } from '@langchain/langgraph';
@@ -22,11 +23,13 @@ import type {
   CanarySource,
   CanaryVariant,
   CanaryVariantResult,
+  ChecksTried,
   CommandRun,
   ContextVersion,
   Criterion,
   CriterionReview,
   DecisionCommand,
+  FoundCheck,
   Gate,
   GateMode,
   LeftOutChange,
@@ -190,12 +193,14 @@ import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolver
 import { additionsOf, admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
 import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS } from './arbiter.ts';
 import { carryOver, objectionText, withAgreement } from './negotiation.ts';
+import { CheckTrying, leftTrying, noteTrying, type TryPlace } from './trying.ts';
+import type { Machine } from './why-failed.ts';
 import { evaluatorCriteria, failedBeside, findingsInProject, judgedReviews, judgeFailureSentence, judgeRequest, judgmentConclusion, leftToPerson, RUN_CAP, RUN_EMPTY, RUN_NOT_ALLOWED, RUNS_PER_CALL, runSeconds, type CallRun, type JudgmentConclusion } from './judging.ts';
 import { SHIPPED_DIGEST } from './shipped-cases.ts';
 import { evaluatorActor, Trials, type Evaluator, type RunAsked, type Standing } from './trials.ts';
 import { lookTwice, type Looker, type Looks } from './two-looks.ts';
 import { readChecksFile } from '../project/checks-file.ts';
-import { checkEnvironment, OUTPUT_TAIL_CHARS, runCommand } from './command.ts';
+import { checkEnvironment, OUTPUT_TAIL_CHARS, runCommand, type CommandResult } from './command.ts';
 import { listProjectDir, readProjectFile, replaceCopyFile, skillToOpen, ViewRefusal } from './projectview.ts';
 import { openCanonicalDescriptor, readCanonicalLink } from './view-descriptor.ts';
 import { AgentBroker, brokeredTools, type AgentActions, type AgentChild } from '../executor/agent-tools.ts';
@@ -208,12 +213,12 @@ import { failedReview, withoutOutput } from './sent-back.ts';
 import { keepFiles, keepNewestCases, readCaseFile, referredVariant, removeCaseFiles, runOutcome, STEERING_NOTE, STEERING_NOTE_PATH, variantResult } from './canaries.ts';
 import { changedLines, dropBefore, keepBefore, keptOrders, readBefore } from './before.ts';
 import { carryExecutable, createWorkCopy, diffWorkCopy, digestOfOpen, readManifest, recordCopyEdit, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy, type WorkCopyDiff } from './workcopy.ts';
-import { filesOf, OrderTrees, standingFiles } from './ordertree.ts';
+import { filesOf, OrderTrees, standingFiles, type OrdersStart } from './ordertree.ts';
 import { closeOrder, JOINED, resultWords, type CloseInput } from './report.ts';
 import { Requests, requestWait, type RequestNews } from './requests.ts';
 import { byPlace, CLASHED, closeWithCarrier, hasJoined, heldBy, membersOf, notBegun, openLine, PUT_ON_TOP, seriesOf, standingOf, type Member } from './series.ts';
 import { foundWords } from './secret-search.ts';
-import type { CommitResult, TakeResult } from './repository.ts';
+import { removeOrderTree, type CommitResult, type TakeResult } from './repository.ts';
 import { isMarkedForAudit, shareInTenThousandths } from './audit.ts';
 import { countUnjudgedOrders, insertAudit } from '../store/audits.ts';
 import { measuredTokens, summarizeUsage } from './usage.ts';
@@ -566,6 +571,8 @@ export class Engine {
   // The canary run in flight for a project, by project ID: one at a time.
   // The trials of evaluators made ahead of the orders that will need them.
   private readonly trying = new Set<Promise<void>>();
+  // The commands found in a project, while they are tried before they become checks (trying.ts).
+  private readonly checkTrying = new CheckTrying();
   private readonly trials: Trials;
   private readonly canaryRuns = new Map<string, { controller: AbortController; done: Promise<void> }>();
   // The try-outs in flight, by ID.
@@ -860,7 +867,11 @@ export class Engine {
     for (const name of readdirSync(this.workBase)) {
       const attempt = getAttempt(this.db, name);
       if (attempt && !attempt.appliedAt && open.has(attempt.orderId)) continue;
-      this.beside(this.dropWorkCopy(workCopyAt(this.workBase, name)).then((gone) => {
+      const copy = workCopyAt(this.workBase, name);
+      // A tree that commands were tried in is a worktree of the owner's repository, which has to forget it as well.
+      const tried = leftTrying(copy.dir);
+      const forgotten = tried === null ? Promise.resolve() : removeOrderTree(tried.root, copy.tree).catch(() => {});
+      this.beside(forgotten.then(() => this.dropWorkCopy(copy)).then((gone) => {
         if (!gone) return;
         this.log(`removed the leftover work copy ${name}`);
         this.failed({ kind: 'error.leftover', place: `start: work copy ${name}`, error: `removed the leftover work copy ${name}`, code: 'leftover', orderId: attempt?.orderId ?? null, payload: { attemptId: attempt ? name : null, found: 'work_copy_removed' } });
@@ -968,6 +979,13 @@ export class Engine {
       this.log(`try-out ${open.tryoutId}: ended as failed (the service stopped while it was under way)`);
       this.failed({ kind: 'error.leftover', place: `start: try-out ${open.tryoutId}`, error: 'The service stopped while the try-out was under way; it was ended as failed.', code: 'leftover', payload: { tryoutId: open.tryoutId, found: 'tryout_ended' } });
     }
+    // The same for a command that was being tried: nothing of it was saved, and its tree goes afterwards (removeStaleWorkCopies).
+    await Promise.all(
+      (existsSync(this.workBase) ? readdirSync(this.workBase) : []).map(async (name) => {
+        const process = leftTrying(join(this.workBase, name))?.process;
+        if (process) await this.settleLeftover(process, `process ${process.pid} of the checks that were being tried`, null, { tryId: name });
+      }),
+    );
     // The same for check commands: a review that was cut short runs again from
     // the start, so its command must not still be running beside the new run.
     await Promise.all(
@@ -1594,6 +1612,7 @@ export class Engine {
     for (const controller of this.calls.values()) controller.abort();
     for (const run of this.canaryRuns.values()) run.controller.abort();
     this.abortTryouts();
+    await this.checkTrying.stopAll();
     await this.requests.stop();
     await this.trials.stop();
     await Promise.allSettled([...this.trying]);
@@ -6180,6 +6199,82 @@ export class Engine {
     }
   }
 
+  // Try the commands the owner said yes to (trying.ts), each in what an order placed now would be given: the files of
+  // `start` with what git ignores beside them, or a copy of the project where its orders write into it (null).
+  tryChecks(projectId: ProjectId, commands: readonly FoundCheck[], start: OrdersStart | null, wall: Pick<Machine, 'shown' | 'bySetup'>, onStart?: (tryId: string) => void): ChecksTried {
+    if (!this.wallInForce()) throw new VigivelaError('invalid_request', `Nothing was tried: a command of the project runs behind a wall only, and none is in force${this.wall.containment.detail ? ` (${this.wall.containment.detail})` : ''}. To set one up: vigivela setup.`);
+    const { root } = this.requireProject(projectId);
+    const limitMs = testTimes(process.env).try_limit_ms;
+    return this.checkTrying.begin(
+      { projectId, commands, machine: { ...wall, path: process.env.PATH ?? '', home: process.env.HOME ?? homedir(), hidden: this.serviceDirs } },
+      { place: (tryId, signal) => this.placeToTry(projectId, root, start, tryId, signal), now: this.now, log: this.log, ...(limitMs === undefined ? {} : { limitMs }) },
+      onStart,
+    );
+  }
+
+  triedChecks(projectId: ProjectId, tryId: string): ChecksTried {
+    return this.checkTrying.show(projectId, tryId);
+  }
+
+  stopTrying(projectId: ProjectId, tryId: string): Promise<ChecksTried> {
+    return this.checkTrying.stop(projectId, tryId);
+  }
+
+  private async placeToTry(projectId: ProjectId, root: string, start: OrdersStart | null, tryId: string, signal: AbortSignal): Promise<TryPlace> {
+    const copy = workCopyAt(this.workBase, tryId);
+    let files = copy.tree;
+    let dropTree = (): Promise<unknown> => Promise.resolve();
+    try {
+      if (start === null) await this.copyOf(root, copy, this.kept(projectId).dirs, false, signal);
+      else {
+        mkdirSync(copy.dir, { recursive: true, mode: 0o700 });
+        noteTrying({ dir: copy.dir, root });
+        ({ files, drop: dropTree } = await this.trees.aside(root, start, copy.tree, () => signal.throwIfAborted()));
+      }
+    } catch (error) {
+      await this.dropWorkCopy(copy);
+      throw signal.aborted ? new Error('It was stopped.') : new Error(`The files the commands run in could not be made ready: ${(error as Error).message}`);
+    }
+    return {
+      dir: copy.dir,
+      root,
+      stale: staleIn(locksIn(files), files),
+      run: (command, options) => this.runWalled(command, { projectId, projectRoot: root, source: files, read: start?.prefix === '' ? [start.gitDir] : [], signal, ...options }),
+      drop: () => dropTree().then(() => this.dropWorkCopy(copy)),
+    };
+  }
+
+  // One command of the project behind the wall. What may run is decided by the caller: this only runs it. The project is
+  // read-only there: a check reads the candidate and writes only to its own scratch space. One that `writes` has a copy
+  // of the candidate for this run alone. Null when the run was stopped before the command began.
+  private async runWalled(
+    run: readonly string[],
+    { projectId, projectRoot, source, read = [], writes, timeoutMs, signal, startedAt, onStart }: { projectId: ProjectId; projectRoot: string; source: string; read?: readonly string[]; writes: boolean; timeoutMs: number; signal: AbortSignal; startedAt: string; onStart: (record: ProcessRecord) => void },
+  ): Promise<CommandResult | null> {
+    let walled;
+    let drop = (): void => {};
+    try {
+      const beside = [...read];
+      let shown = source;
+      if (writes) {
+        const inCopy = await this.copyForRun(source, this.kept(projectId).dirs, false, signal);
+        drop = inCopy.drop;
+        beside.push(...lendGit(source, inCopy.tree));
+        shown = inCopy.tree;
+      }
+      walled = await this.wall.wrap(run, this.view(projectRoot, shown, writes), checkEnvironment(process.env), { hosts: [], read: beside });
+    } catch (error) {
+      drop();
+      return signal.aborted || this.stopping ? null : { kind: 'not_started', reason: (error as Error).message };
+    }
+    const { release } = walled;
+    // Whether it ran or could not start: what the wall set up for it goes.
+    return runCommand(walled.argv, { cwd: walled.cwd, env: walled.env, label: walled.label, timeoutMs, signal, startedAt, onStart }).finally(() => {
+      release();
+      drop();
+    });
+  }
+
   // The commands of a set of criteria, run behind the wall with `source` shown
   // as the project (the project itself, an order's worktree, or a copy of the
   // project for a canary), read-only, and `read` beside it.
@@ -6229,45 +6324,18 @@ export class Engine {
         }
         const runId = newId('run');
         const startedAt = this.now();
-        // Behind the wall the project is read-only: a check reads the
-        // candidate and writes only to its own scratch space. One that the
-        // owner lets write has a copy of the candidate for this run alone.
         writes = latestCheckSet(this.db, input.projectId)?.checks.find((c) => c.name === check.name)?.writes ?? false;
-        let walled;
-        let drop = (): void => {};
-        try {
-          const read = [...(input.read ?? [])];
-          let source = input.source;
-          if (writes) {
-            const inCopy = await this.copyForRun(input.source, this.kept(input.projectId).dirs, false, input.signal);
-            drop = inCopy.drop;
-            read.push(...lendGit(input.source, inCopy.tree));
-            source = inCopy.tree;
-          }
-          walled = await this.wall.wrap(check.run, this.view(input.projectRoot, source, writes), checkEnvironment(process.env), { hosts: [], read });
-        } catch (error) {
-          drop();
-          if (input.signal.aborted || this.stopping) return null;
-          problem = `The command of ${check.name} could not be started: ${(error as Error).message}`;
-          break;
-        }
-        const { release } = walled;
-        const result = await runCommand(walled.argv, {
-          cwd: walled.cwd,
-          env: walled.env,
-          label: walled.label,
+        const result = await this.runWalled(check.run, {
+          ...input,
+          writes,
           timeoutMs: check.timeoutSeconds * 1000,
-          signal: input.signal,
           startedAt,
           onStart: (record) => {
             recorder.started({ runId, criterionId: criterion.id, checkName: check.name, process: record, startedAt, roleCallId: null, argv: null });
             this.log(`${label}: criterion ${criterion.id}: started ${check.name} as process ${record.pid} (${record.executable})`);
           },
-        // Whether it ran or could not start: what the wall set up for it goes.
-        }).finally(() => {
-          release();
-          drop();
         });
+        if (result === null) return null;
         if (result.kind === 'not_started') {
           problem = `The command of ${check.name} could not be started: ${result.reason}`;
           break;

@@ -25,6 +25,7 @@ import { latestExecutorChoice } from '../store/executors.ts';
 import { lastChangeOf, latestMachineSettings } from '../store/machine.ts';
 import { lastNoticeSince } from '../store/notices.ts';
 import type { ProjectRow } from '../store/projects.ts';
+import { somethingToFind } from './checks-found.ts';
 import { checksView, policyView, requireProject, type ServiceContext } from './handlers.ts';
 import { choiceProblems, choiceView, withoutWallOff, type Connections } from './executors.ts';
 
@@ -94,7 +95,8 @@ function modelApiFinding(connections: Connections, named: boolean): DoctorFindin
   return found('executor', MODEL_API, 'attention', `The model API cannot be used (${api.status.replaceAll('_', ' ')}).`, withoutWallOff(api.detail ?? api.status));
 }
 
-function projectFindings(ctx: ServiceContext, project: ProjectRow, choice: ExecutorChoice | null, connections: Connections): { findings: DoctorFinding[]; executorOk: boolean } {
+// `toFind`: commands of the project look like its checks, and none is accepted.
+function projectFindings(ctx: ServiceContext, project: ProjectRow, choice: ExecutorChoice | null, connections: Connections, toFind: boolean): { findings: DoctorFinding[]; executorOk: boolean } {
   const findings: DoctorFinding[] = [ok('project', project.projectId, `The directory is in the registered project ${project.projectId}.`)];
   let executorOk = false;
   const fixed = ctx.executors.fixed;
@@ -115,7 +117,10 @@ function projectFindings(ctx: ServiceContext, project: ProjectRow, choice: Execu
   }
   const checks = checksView(ctx.db, project);
   if (checks.accepted === null) {
-    findings.push(found('checks', CHECKS_FILE, 'attention', 'No checks are accepted: the service runs no command as an acceptance check.', checks.file.status === 'missing' ? `To have some, describe them in ${CHECKS_FILE} and accept them: vigivela checks accept.` : 'Look at them and accept them: vigivela checks, then vigivela checks accept.'));
+    const remedy = toFind
+      ? 'Some commands of the project look like its checks. To have them tried, and to use those that pass: vigivela checks find.'
+      : `Nothing in the project looks like one of its checks yet: vigivela checks find looks again. Or describe some in ${CHECKS_FILE} and accept them: vigivela checks accept.`;
+    findings.push(found('checks', CHECKS_FILE, 'attention', 'No checks are accepted, so results are judged by reading alone.', checks.file.status === 'missing' ? remedy : 'Look at them and accept them: vigivela checks, then vigivela checks accept.'));
   } else if (!checks.upToDate) {
     findings.push(found('checks', CHECKS_FILE, 'attention', 'The checks file changed since it was accepted; the accepted copy is still the one in force.', 'Look at the file and accept it again: vigivela checks, then vigivela checks accept.'));
   } else findings.push(ok('checks', CHECKS_FILE, 'The checks file is the one that was accepted.'));
@@ -232,7 +237,7 @@ export async function handleDoctorShow(ctx: ServiceContext, params: ListParams):
   let ready: boolean;
   if (project === null) ready = wallUp && (claude.usable || connections.codex?.status === 'ready');
   else {
-    const mine = projectFindings(ctx, project, choice, connections);
+    const mine = projectFindings(ctx, project, choice, connections, await somethingToFind(ctx, project));
     findings.push(...mine.findings);
     ready = wallUp && mine.executorOk;
   }

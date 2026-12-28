@@ -42,6 +42,10 @@ test('an agreement without tool criteria has an empty baseline that still names 
   const root = await makeTempDir('vgv-baseline-');
   const baseline = takeBaseline(root, { criteria: [{ id: 'H', expected: 'reads well', check: { kind: 'human', instructions: 'Read it.' } }], deliverables: [deliverable('note.md')] }, NOW, []);
   assert.deepEqual(baseline, { checkedAt: NOW, criteria: [], alreadyPassing: [], uncheckedDeliverables: ['note.md'] });
+  // A check of the whole project does not show that it reads this file; one that names the place does.
+  const by = (appliesTo: string[]): Criterion => ({ id: 'check:t', expected: 'passes', check: { kind: 'command', name: 't', run: ['true'], timeoutSeconds: 1, unstable: false, appliesTo, dependsOn: [], hidden: [], registration: 'sha256:x', standing: true } });
+  const unread = (appliesTo: string[]): string[] => takeBaseline(root, { criteria: [by(appliesTo)], deliverables: [deliverable('note.md')] }, NOW, []).uncheckedDeliverables;
+  assert.deepEqual([unread(['.']), unread(['note.md'])], [['note.md'], []]);
   // Nothing passes, so the "every tool criterion" sentence must not appear.
   assert.deepEqual(baselineWarnings(baseline), ['No tool check reads: note.md.']);
   assert.deepEqual(baselineWarnings(null), []);

@@ -28,6 +28,12 @@ export const RPC_METHODS = [
   'project.show',
   'checks.show',
   'checks.accept',
+  // The commands of the project that look like its checks (`ChecksFound`), and the trying of them (`ChecksTried`): started
+  // at the owner's word on the list they saw, asked after while it runs, and stopped.
+  'checks.find',
+  'checks.try',
+  'checks.tried',
+  'checks.stop-trying',
   'policy.show',
   'policy.accept',
   'canaries.show',
@@ -83,7 +89,7 @@ export type RpcMethod = (typeof RPC_METHODS)[number];
 // Requests that only read. Every other request acts in a person's name (it
 // submits, decides, accepts or stops) and must present the control token of
 // the running service. `project.init` reads in its preview mode only.
-export const READ_METHODS: readonly RpcMethod[] = ['health', 'project.show', 'checks.show', 'policy.show', 'canaries.show', 'audits.show', 'config.show', 'doctor.show', 'machine.show', 'login.show', 'series.show', 'order.list', 'order.status', 'order.report', 'order.calls', 'order.open', 'numbers.show', 'journal.show'];
+export const READ_METHODS: readonly RpcMethod[] = ['health', 'project.show', 'checks.show', 'checks.find', 'checks.tried', 'policy.show', 'canaries.show', 'audits.show', 'config.show', 'doctor.show', 'machine.show', 'login.show', 'series.show', 'order.list', 'order.status', 'order.report', 'order.calls', 'order.open', 'numbers.show', 'journal.show'];
 
 // The interfaces that hold the control token. The label is recorded on each
 // decision; it is as trustworthy as the token that comes with it.
@@ -271,6 +277,14 @@ export interface ChecksAcceptParams {
   cwd: string;
   digest: string;
   requester: string | null;
+}
+
+// `digest` is that of the list the person said yes to; any other list is refused.
+export type ChecksTryParams = Pick<ChecksAcceptParams, 'cwd' | 'digest'>;
+
+export interface ChecksTriedParams {
+  cwd: string;
+  tryId: string;
 }
 
 // Accept a policy for the project: the policy file as it is now, or, for a
@@ -610,6 +624,20 @@ export function parseChecksAcceptParams(raw: unknown): ChecksAcceptParams {
     throw invalid('"requester" must be 1-256 characters.');
   }
   return { cwd: absPath(obj, 'cwd'), digest, requester };
+}
+
+export function parseChecksTryParams(raw: unknown): ChecksTryParams {
+  const obj = asObject(raw);
+  const digest = canonicalDigest(str(obj, 'digest'));
+  if (digest === null) throw invalid('"digest" must be the digest of the commands you were shown.');
+  return { cwd: absPath(obj, 'cwd'), digest };
+}
+
+export function parseChecksTriedParams(raw: unknown): ChecksTriedParams {
+  const obj = asObject(raw);
+  const tryId = str(obj, 'tryId');
+  if (!isClientIdShape(tryId)) throw invalid('"tryId" must be the ID that the start of the trying gave.');
+  return { cwd: absPath(obj, 'cwd'), tryId };
 }
 
 const TEXT_REQUIRED: Record<DecisionMethod, boolean> = {

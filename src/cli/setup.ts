@@ -33,6 +33,7 @@ import { machineKeyFileOf, writeMachineKey } from '../project/machine-keys.ts';
 import { SKILL_FILE } from '../project/skill.ts';
 import { ask, yesNo } from './interactive.ts';
 import { plain, signInCommand } from './format.ts';
+import { findAtInit } from './checks-find.ts';
 import { codexChoice } from './codex-choice.ts';
 import { signInAndExchange } from './login.ts';
 import { promptSecret } from './secret-prompt.ts';
@@ -726,8 +727,10 @@ export async function afterInit(root: string, mode: 'ask' | 'flag' | 'quiet', js
   if (config.delivery.way === 'directory' && policy.accepted?.rules.deliversByItself) {
     out('\nThe rules in force let Vigivela work without you only where an order has a git branch of its own. Results go straight into this directory now, so you are asked before each order starts.');
   }
+  // Asked last, since it may take minutes. A project that has checks, or a file of them nobody accepted, is not asked.
+  const hasChecks = (checks.accepted?.checks.length ?? 0) > 0 || (asks && checks.upToDate && (await findAtInit(root)));
   const left: string[] = [];
-  if (checks.accepted === null) left.push('  checks it may run         vigivela checks');
+  if (!hasChecks) left.push(`  checks it may run         ${checks.upToDate ? 'vigivela checks find' : 'vigivela checks'}`);
   if (policy.accepted === null) left.push('  what it may decide alone  vigivela policy');
   const alone = policy.accepted?.rules.deliversByItself === true && config.delivery.way !== 'directory';
   if (left.length > 0) out(`\n${alone ? 'You can add:' : 'Until you set these, orders ask you:'}\n${left.join('\n')}`);

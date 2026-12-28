@@ -266,7 +266,7 @@ test('who pays for the model API is shown as it was agreed to, the address it is
 
 test('what is accepted and unchanged is ok, and what changed since says so', async () => {
   const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [GREETING] });
-  assert.match(find((await view(d.sb, d.project)).view, 'checks')?.remedy ?? '', /describe them in \.vigivela\/checks\.json/, 'there is no file to look at yet');
+  assert.match(find((await view(d.sb, d.project)).view, 'checks')?.remedy ?? '', /Nothing in the project looks like one of its checks yet: .* Or describe some in \.vigivela\/checks\.json/, 'there is no file to look at yet');
   await writeFiles(d.project, { '.vigivela/checks.json': checksFile([{ name: 'unit', expected: 'The tests pass.', run: ['true'] }]) });
   assert.doesNotMatch(find((await view(d.sb, d.project)).view, 'checks')?.remedy ?? '', /describe them/);
   await acceptChecks(d);

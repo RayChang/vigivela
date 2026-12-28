@@ -217,6 +217,12 @@ export async function addOrderTree(root: string, at: OrderTree, base: string): P
   await gitOrThrow(root, ['worktree', 'add', '--quiet', ...(left === null ? ['--no-track', '-b', at.branch, at.tree, base] : [at.tree, at.branch])]);
 }
 
+// A worktree on no branch, for what is looked at and thrown away.
+export async function addTreeAside(root: string, tree: string, commit: string): Promise<void> {
+  await mkdir(dirname(tree), { recursive: true, mode: 0o700 });
+  await gitOrThrow(root, ['worktree', 'add', '--quiet', '--detach', tree, commit]);
+}
+
 export async function mainLineCommit(root: string, mainLine: string): Promise<string> {
   const commit = await commitOf(root, branchRef(mainLine));
   if (commit === null) throw new Error(`the main line ${mainLine} does not exist any more`);
