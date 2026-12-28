@@ -30,3 +30,13 @@ All six were right at the first attempt. **The item goes in.** What this does no
 
 A first pair is void and not counted: the runs lay below a `.claude` directory, where Claude Code writes nothing without an approval, so both orders stopped with a question.
 
+## Item 3 as built: a whole order in a large project (`large-order.ts`)
+
+The built program, this server, 54,000 files of 28 KB (1.5 GB, ignored by git, as installed packages are), an order with a branch of its own, a scripted executor, and a client that asked for the list of orders all the time.
+
+- 3,007 answers from placing the order to its result; **the slowest took 120 ms**, none over 200 ms. As it was before, one stretch held the service for about 15 s.
+- The order took 18 s from its approval to its result, nearly all of it copying (once for the order's own files, once for the worker) and comparing.
+- A second order was cancelled 1.5 s after its work began, while its copy was being made: no agent was called for it, and no copy was left 0.2 s later.
+
+The functions alone, on 20,000 files and one of 300 MB: copy 5.9 s (longest without a turn for others 28 ms), copy through checked descriptors 6.5 s (34 ms), comparison 2.9 s (27 ms), removal 0.4 s.
+

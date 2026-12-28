@@ -9,7 +9,7 @@ Asked for on 2026-12-28: write the design, then have a fresh agent check it with
 - [x] The user agrees to the design and to the sentences of the specification ("approve", 2026-12-28), with six small orders on the plan's quota for item 7. Pushing and releasing need their word again
 - [x] 1 (`3b85279`) · 3 (`55cc466`, `a0504af`) · 2 (`acbc811`) · 8 (`eb7bd04`) · 5 (`6b0e223`) · 4 (`802fc7d`, `3ed8fbb`) · 6 (`34be75f`) · 7 (`53d2aa5` sources left out, `59702c2` skills by name, after the trial)
 - [ ] A fresh verifier
-- [ ] By hand: a whole order on 54,000 files, with a client that asks all the while
+- [x] By hand: a whole order on 54,000 files, with a client that asks all the while: the slowest of 3,007 answers took 120 ms (`trials/large-order.ts`)
 - [ ] The whole suite once on both machines; one real order
 - [ ] The user's word for the release
 
