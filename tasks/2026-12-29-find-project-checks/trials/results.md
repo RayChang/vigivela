@@ -78,3 +78,13 @@ In a directory with an empty `package.json`: `bun test` ends with 1 (1.3.11 and 
 ## Run outside the wall, to compare
 
 Two things, both in copies: the build of one part of project A, which is a `--dry-run`, and the tests of project B (the unit tests, which stopped at once, and the one file with the two failures). Those tests use a local database that the test tool makes for itself, and the copy holds no connection setting.
+
+## By hand, with the finished program (2026-12-29)
+
+`vigivela init` in a terminal, on copies of three real projects and with a state directory of its own; each question answered with Enter.
+
+- **Project C, Python:** found 3, tried 3, and said of each that its program is not installed, which is so on this machine. Nothing was accepted.
+- **Project B, web application:** broken off once with Ctrl-C in the middle: nothing saved, no tree left. Run to the end, 4 of 9 passed and were accepted: the lint, the type check (in a copy), and the unit and the integration tests, which were tried because the whole of the tests had 2 failures of 1157. The build wants a font from the network. The format check fails on one ignored private file of the owner's (open items). For five failures the other Node behind the wall was named as what may be the reason, with the command that shows the own one.
+- **Project A, monorepo:** 8 of 9 passed and were accepted, in about 3 minutes: the four that an agent had set by hand for this project on 2026-12-25 are among them (the type check in a wider form), and four that the CI runs for a smaller part. The database tests failed: they want a database.
+- **On a Mac**, a small copy of this repository: the build passed in a copy and was accepted, a test that failed was offered for an order, a missing program was named. `git`, `make` and `python3` of the system failed there, because the wall does not show Apple's tools; it was taken for a fault of the project, and is told as what it is since `85e79e1`. With `/Library/Developer/CommandLineTools` shown all three run.
+- Twice on the Mac a command stood still: the computer slept. With `caffeinate -is` it did not come again.
