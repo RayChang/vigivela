@@ -32,8 +32,8 @@ test('the text says what it does, what was not confirmed before what was, and na
     [
       '## What this does\n\n- Let the menu close on a phone.\n- `src/menu.tsx`: The menu closes; see @\u200bsomeone and #\u200b12',
       '## Not confirmed\n\nNothing that was agreed on is left open. The checks show no more than what they look at, and nobody has opened the result in a browser or on a device.',
-      '## Judged by reading only\n\nIt looks right on a phone (judged by a second AI)',
-      "## Confirmed by running it\n\n- The menu closes (checked by the program: only that the text is in the file, not that it works)\n- The tests pass (checked by the project's own check: it does not cover the menu on a phone)",
+      '## Only read, nothing was run\n\n- The menu closes (checked by the program: only that the text is in the file, not that it works)\n- It looks right on a phone (judged by a second AI)',
+      "## Confirmed by running it\n\nThe tests pass (checked by the project's own check: it does not cover the menu on a phone)",
       '## How to have a look\n\nOn the machine it was made on, `vigivela open ord_1` starts it. Elsewhere, get the branch `vigivela/ord_1` and start the project as you always do.',
       'Vigivela-Order: ord_1',
     ].join('\n\n'),
@@ -43,8 +43,9 @@ test('the text says what it does, what was not confirmed before what was, and na
 test('an order in Chinese gets its headings in Traditional Chinese; a failed point stands first among the open ones', () => {
   const failed = { ...report, finalReview: { criteria: [{ criterionId: 'A', result: 'pass' }, { criterionId: 'B', result: 'fail' }, { criterionId: 'C', result: 'pass' }] } } as unknown as DeliveryReport;
   const text = requestText(failed, order('讓選單在手機上可以關閉。'), 'x');
-  assert.deepEqual(text.parts.map((p) => p.heading), ['這次做了什麼', '還沒確認的', '實際跑過、確認沒問題的', '怎麼看成果']);
-  assert.deepEqual(text.parts[2]?.lines, ['The menu closes（由程式檢查；只檢查了檔案裡有這段文字，沒有檢查實際能不能用）', 'The tests pass（由專案自己的檢查確認；沒有涵蓋：the menu on a phone）']);
+  assert.deepEqual(text.parts.map((p) => p.heading), ['這次做了什麼', '還沒確認的', '只讀過程式、沒有實際跑過的', '實際跑過、確認沒問題的', '怎麼看成果']);
+  assert.deepEqual(text.parts[2]?.lines, ['The menu closes（由程式檢查；只檢查了檔案裡有這段文字，沒有檢查實際能不能用）']);
+  assert.deepEqual(text.parts[3]?.lines, ['The tests pass（由專案自己的檢查確認；沒有涵蓋：the menu on a phone）']);
   assert.equal(text.parts[1]?.lines[0], 'It looks right on a phone');
   assert.equal(text.title, '讓選單在手機上可以關閉');
   assert.equal(requestText(report, order('メニューを閉じる'), 'x').parts[0]?.heading, 'What this does');

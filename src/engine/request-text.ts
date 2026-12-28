@@ -34,7 +34,7 @@ const WORDS = {
     undone: (expected: string, reason: string): string => `No longer so, on purpose: ${expected} (${reason})`,
     unconfirmed: 'Not confirmed',
     since: 'it held when its order was done. Later orders may have changed it, and it was not looked at again.',
-    read: 'Judged by reading only',
+    read: 'Only read, nothing was run',
     person: 'Judged by a person',
     ran: 'Confirmed by running it',
     look: 'How to have a look',
@@ -111,8 +111,9 @@ export function requestText(report: DeliveryReport, workOrder: WorkOrder, origin
     const notCovered = criterion.check.kind === 'command' ? criterion.check.doesNotCover : undefined;
     const limit = criterion.check.kind === 'tool' ? (words.limits[criterion.check.tool] ?? '') : notCovered === undefined ? '' : words.notCovered(quiet(notCovered).replace(/[.。]$/, ''));
     const by = checked?.by ?? 'none';
-    // What a report from before the evaluator was asked how it knew leaves out is taken as read.
-    const group = by === 'person' ? ('person' as const) : by === 'tool' || by === 'command' || checked?.how === 'ran' ? ('ran' as const) : ('read' as const);
+    // The program's own checks look into a file and run nothing. What a report from before the evaluator was asked how it
+    // knew leaves out is taken as read.
+    const group = by === 'person' ? ('person' as const) : by === 'command' || checked?.how === 'ran' ? ('ran' as const) : ('read' as const);
     const point = report.unconfirmed?.find((u) => u.criterionId === criterion.id);
     const how = [point?.howToTry ? words.try(quiet(point.howToTry)) : '', point?.doubted && point.seen ? words.doubt(quiet(point.seen)) : ''].filter((line) => line !== '');
     return { how: how.map((line) => (/[.。!?！？]$/.test(line) ? line : line + words.stop)).join(words.stop === '.' ? ' ' : ''), expected: quiet(criterion.expected).replace(/[.。]$/, ''), result: reviewed?.result ?? null, by: words.by[by], limit, group };
