@@ -18,7 +18,7 @@ The first version of the finder also left out what had a word such as "release" 
 
 In the CI files, `env` of a step and `services` of a job marked two commands, for `NODE_ENV` and `FORCE_COLOR`, which by their names set a mode and the colours (neither command was run without them), and not the one that needs a database.
 
-After the second check (`review.md`) the finder takes a step of the CI only where one command is left of it. The table is of that version; the lists of A and B did not change, and C lost a second form of its tests that stands in a step of two commands.
+After the second check and `/cove` (`review.md`, `cove.md`) the finder no longer takes a step of the CI apart where that would change its meaning, leaves out what the CI lets fail and formatters that are not told to check, and lists steps that stand in other files; such lines about other files are not counted in the table. Its `bash -c` form was tried with two commands of project A, and both passed. The table is of that version; the lists of A and B did not change, and C lost a second form of its tests that stands in a step of two commands.
 
 ## Trying (`try.ts`, behind the real wall)
 
@@ -64,6 +64,16 @@ The whole test run of project B, given 560 s: 269 s in a copy, **2 of 1,157 test
 ## Rewriting what a check runs (`protected.ts`)
 
 With an accepted check `bun run lint`, an order that delivers `package.json` is not told to rest on anything (`restedOn` is empty), and writing `package.json` is not refused (`writeRefusal` is null). The same trial shows that `"."` is refused as a path of `appliesTo` today.
+
+An emptied script that another one calls (`"test": "bun run test:unit"`, and `"test:unit"` changed from `exit 1` to `true`): the text of `test` is the same, and `bun run test` ends with 1 before and 0 after.
+
+## A script named like a directory (`named.ts`)
+
+With the accepted check `bun run test`, an order that delivers the directory `test` "rests on" it (`restedOn`: "the command of the check tests names it"), which sends the draft to a person. A file in that directory does not, nor does a command inside `bash -c`. The same with `pytest tests` and the directory `tests`, where the word really is a path.
+
+## Where there are no tests
+
+In a directory with an empty `package.json`: `bun test` ends with 1 (1.3.11 and 1.4.5), `node --test` with 0 (20.20.2 and 24.22.1, "tests 0").
 
 ## Run outside the wall, to compare
 

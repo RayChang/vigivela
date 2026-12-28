@@ -2,7 +2,7 @@
 
 Status: **proposed, waits for the user's decision.** Nothing is built. Branch `feature/find-project-checks`, from `develop` at `4090948` (0.6.2). Two fresh agents checked it one after the other (`review.md`), and it is corrected by what they found. Proposed version: 0.7.0, which moves the rows below it in `tasks/open-items.md` by one, as 0.6.0 did.
 
-**Tried** means seen in a run on 2026-12-29 (`trials/results.md`), **read** means seen in the code only.
+**Tried** means seen in a run on 2026-12-29 (`trials/results.md`), **read** means seen in the code only. The user then ran `/cove` on it; numbers in brackets are the sources in `cove.md`.
 
 ## The problem
 
@@ -32,13 +32,15 @@ The finder read 14 real projects (JavaScript with Bun, npm and pnpm; Python; Mak
 |---|---|---|
 | 1 | In all 14 at least one command was found, by reading files only | No model is needed to find them |
 | 2 | Project A has four checks set by hand. Two were found as they are, one as another command that does the same, and the fourth is contained in a larger command that was found. All passed, and four more | Finding by rule is as good as what an agent wrote by hand |
-| 3 | Type checks and builds that failed on read-only files passed in a copy they may write to | Try twice: read-only, then in a copy (`writes`) |
+| 3 | Type checks and builds that failed on read-only files passed in a copy they may write to. TypeScript writes a file of its own even where it is told to write no output, once it works incrementally [7] | Try twice: read-only, then in a copy (`writes`) |
 | 4 | Run in the owner's directory, the tests of project B stopped at once and its format check named 85 files. In a tree made as an order's is, the tests ran and the format check named 1 file | Try in what an order would be given, not in the owner's directory |
 | 5 | A build failed because `node` behind the wall was the system's 20, while the owner uses 24 from their home directory. With the owner's directory shown and named on the `PATH` it passed. With it shown, but on the `PATH` through a link as `fnm` puts it, it still failed | A failure is not always the project's fault, and Vigivela must be able to say so. The link is a fault of Vigivela's own |
 | 6 | All tests of project B take 269 s, and 2 of 1,157 fail, outside the wall too: they name a date that has passed. Its integration tests by themselves pass | The offer to put a failing check right is worth having. Until then a part that passes is a gate. 300 s is too short a limit for the trying |
 | 7 | Of the CI file's own words, `env` and `services` marked two commands for a mode and for colours, and missed the one that needs a database | Do not guess from the CI file what a command needs. Run it, and show what it said |
 | 8 | A script named `build` runs `wrangler deploy --dry-run`; a lint script names a directory that sounds like a migration | Words inside a script prove nothing, in either direction. What protects the owner is the wall |
 | 9 | An order may rewrite the script that an accepted check runs (`"lint": "true"` in `package.json`), and neither the approval nor the write guard says anything | True of every check that runs a script, those set by hand too. See part 6 |
+| 10 | The script a check runs stays as it is, and the one it calls is emptied (`"test:unit": "true"`): the check passes | It is not enough to compare the one script. See part 6 |
+| 11 | The word `test` in the accepted command `bun run test` is taken for a file or directory of that name. An order that lists the directory `test` as what it delivers is told to change what the check rests on, and goes to a person | Every project with a script and a directory of the same name would meet it. See part 3 |
 
 ## The design
 
@@ -46,13 +48,17 @@ The finder read 14 real projects (JavaScript with Bun, npm and pnpm; Python; Mak
 
 `vigivela init`, and `vigivela checks find` for a project that is registered already, read the files of the commit that orders start from (of the directory itself, where results go straight into it):
 
-1. **What the CI runs on a push or a pull request** (GitHub Actions, GitLab CI): the steps whose command is one of the project's scripts, a known checking tool, or a script file of the project named for a test, lint or check. A step with a directory of its own becomes `sh -c "cd '<directory>' && <command>"`; one whose directory lies outside the project is left out. A step is taken only where one command is left of it, after its continued lines are joined and lines that install packages are dropped: Vigivela does not take a longer script apart, because a `cd` or a variable in it would be lost. When the CI runs the step (branches, paths, `if`) does not matter here, since each command is tried.
-2. **Scripts and targets by name** (`package.json`, `Makefile`, `justfile`): lint, format check, type check, test, build, check.
+1. **What the CI runs on a push or a pull request** (GitHub Actions, GitLab CI): the steps whose command is one of the project's scripts, a known checking tool, or a script file of the project named for a test, lint or check.
+   - A directory set for the step, its job or the whole workflow [1] becomes `bash -c "cd '<directory>' && <command>"`, bash being what the CI uses [1]; one that lies outside the project is left out.
+   - The lines of a step share one shell [1], and so do `before_script` and `script` of a job in GitLab [3]. Continued lines are joined and lines that install packages are dropped. Several commands are taken one by one only where each is a check by itself; with a `cd`, a variable or a loop among them none is, because taken apart they would mean something else.
+   - A step or job that the CI lets fail (`continue-on-error` [2]) is no demand of the project and is left out. When the CI runs a step (branches, paths, `if`) does not matter here, since each command is tried.
+   - Steps that stand in another file (a workflow or action that is used [2], an included file in GitLab [3]) are not followed. They are listed, each once.
+2. **Scripts and targets by name** in `package.json`, in the first of `GNUmakefile`, `makefile` and `Makefile` [8], and in a `justfile` or `.justfile` in any case [9]: lint, format check, type check, test, build, check. What these files include or import from others is not followed.
 3. **The usual command of a tool the project configures** (`pyproject.toml`, `go.mod`, `Cargo.toml`), with the tool from the project's own `.venv` where it is there.
 
 Every command found names the line of the project it comes from. Vigivela invents none, and no model is asked.
 
-Tried first is what the CI runs, and a plain script of a kind the CI has none of. Every other script of a kind, the plain one where the CI has another and parts such as `test:unit`, is tried only where nothing of its kind passed. Left out, and listed as left out: what never ends (`watch`, `ui`, `dev`), what rewrites files (`--fix`, `--write`, `--apply`, `cargo fmt` without `--check`), what cannot fail (`|| true`), and each step of the CI that names a check and was not understood.
+Tried first is what the CI runs, and a plain script of a kind the CI has none of. Every other script of a kind, the plain one where the CI has another and parts such as `test:unit`, is tried only where nothing of its kind passed. Left out, and listed as left out: what never ends (`watch`, `ui`, `dev`), what rewrites files (`--fix`, `--write`, `--apply`), a formatter that is not told to check, what cannot fail (`|| true`), and each step of the CI that names a check and was not understood. Of the formatters, `cargo fmt`, `go fmt`, `ruff format`, `black` and `isort` rewrite files when they are given nothing else [5], and under a wall that lets them write in a copy they would pass every time.
 
 ### 2. Ask once
 
@@ -75,11 +81,13 @@ Each command runs behind the same wall and with the same limits as a check, one 
 At the end the command line writes `.vigivela/checks.json` and has it accepted:
 
 - `expected`: one fixed sentence for each kind ("The project's own type check passes."), with the command.
-- `appliesTo`: `["."]`, a new value that means the whole project. Leaving a check out because an order touched only "other" files is how a fault gets through; running one too many costs machine time and no tokens.
+- `appliesTo`: `["."]`, a new value that means the whole project. Leaving a check out because an order touched only "other" files is how a fault gets through; running one too many costs machine time, and tokens only where it fails.
 - `writes`: where only the second run passed.
 - `timeoutSeconds`: five times what it took, at least 300, at most 3600.
 
-`"."` is understood where it is decided which orders carry a check (`standingChecks`, `writeRefusal`) and nowhere else: `hidden` and `dependsOn` still refuse it. The baseline (`takeBaseline`) passes over it, because a check of the whole project does not show that it reads a certain deliverable. So an order that no evaluator judges still goes to its owner when nothing looks at what it delivers. Orders under way take the new checks over, as they do since 0.6.2, and the command names them. A Vigivela before 0.7.0 refuses a file with `"."`.
+`"."` is understood where it is decided which orders carry a check (`standingChecks`, `writeRefusal`) and nowhere else: `hidden` and `dependsOn` still refuse it. The baseline (`takeBaseline`) passes over it, because a check of the whole project does not show that it reads a certain deliverable. So an order that no evaluator judges still goes to its owner when nothing looks at what it delivers. A word in a check's command that names a script (`test` in `bun run test`) is no longer taken for a path of the project (row 11 of the trials).
+
+Orders under way take the new checks over, as they do since 0.6.2, and the command names them. A Vigivela before 0.7.0 refuses a file with `"."`.
 
 ### 4. Say why something did not pass
 
@@ -91,7 +99,7 @@ At the end the command line writes `.vigivela/checks.json` and has it accepted:
 | It took longer than the limit | That, and how to raise it |
 | Anything else | The last lines of what it printed |
 
-With it goes the repair of the fault in row 5 of the trials: a directory on the `PATH` that is a link to one the wall shows is put on the `PATH` behind the wall by its real name. The real name is looked up when the service starts and kept, because such a link belongs to one terminal and can be gone when that is closed.
+With it goes the repair of the fault in row 5 of the trials: a directory on the `PATH` that is a link to one the wall shows is put on the `PATH` behind the wall by its real name. The real name is looked up when the service starts and kept: such a link is made for one terminal [4], and nothing found says how long it stays.
 
 In a project where nothing was found, or nothing passed, `init` and `doctor` say so plainly: results will be judged by reading alone. A project that starts empty gets its scripts from its first orders: while no check is accepted, `doctor` and the report of an order that was taken in say when there is something to find, and name the command.
 
@@ -103,18 +111,18 @@ On a yes the check is registered without `appliesTo`: accepted, attached to no o
 
 ### 6. An order cannot quietly empty a check
 
-For a check that runs a script of `package.json` or a target of a `Makefile`, the service compares the text of that script at the order's start and in the result. Where it differs, the evaluator, the report and the request are given both texts, and the evaluator is asked whether the check still proves what it says. An order that no evaluator judges waits for its owner instead.
+Where an accepted check runs a script of `package.json` or a target of a `Makefile` or `justfile`, the service compares the **whole** of the `scripts` in every `package.json`, and those files, at the order's start and in the result. Comparing the one script is not enough: it can call another (row 10), and npm, pnpm, Yarn 1 and Bun run a `pre…` and `post…` script around it by themselves [10]. What differs is given to the evaluator, the report and the request, old text and new, and the evaluator is asked whether the checks still prove what they say. An order that no evaluator judges waits for its owner instead.
 
 The existing way, `dependsOn: ["package.json"]`, would do without new code, and would send every order that adds a package to a person. A loosened configuration file (`tsconfig.json`, a lint configuration) is not covered: the evaluator reads it among the changed files as it does today.
 
 ## What it does not do
 
 - **No checks for a project that has none.** Open item 10 stays open.
-- **A command that passes without testing anything becomes a gate that proves nothing.** Vigivela shows what ran and for how long, no more.
+- **A command that passes without testing anything becomes a gate that proves nothing.** Where there are no tests, pytest, Vitest and Jest fail by themselves [6], and so does Bun (tried); `node --test` passes (tried), and so does `go test` [6]. Vigivela shows what ran and for how long, no more.
 - **A gate can fail later for a reason that is not the order's:** a test that names a date, one that fails now and then, a program that was updated. The order is blamed and uses up its attempts, today as well. Proposed for the version after this one: run a failed check once on the order's start, and say so where it fails there too.
 - **No installing of packages, no network, no database.** Checks that need one are told as failed.
 - **An ignored file of the owner's can fail a check** (row 4: the one file left was the owner's private agent settings, copied into the order's tree). It is told with the last lines; leaving such files out of the tree goes to the open items.
-- **Not tried yet:** a Mac, whose wall is another engine (part of the proof of slice 3); GitLab CI, `justfile`, Go and Rust, which none of the 14 projects uses. Those get unit tests, and the README says which kinds were tried on real projects.
+- **Not tried yet:** a Mac, whose wall is another engine (part of the proof of slice 3); GitLab CI, `justfile`, Go and Rust, which none of the 14 projects uses. How GitLab marks a job that may fail is to be looked up in slice 1. Those get unit tests, and the README says which kinds were tried on real projects.
 
 ## Sentences of the specification that change (with the user's agreement)
 
@@ -125,9 +133,9 @@ The existing way, `dependsOn: ["package.json"]`, would do without new code, and 
 
 1. **The finder** and `vigivela checks find --json`. Unit tests on small projects of the shapes met in the 14; run over the real ones again, the result is the list in `trials/results.md`.
 2. **The `PATH` through a link**, and the word on differing versions. Red first: the case of row 5.
-3. **Trying and accepting**: `checks find` in a terminal, `"."`, `writes`, the time limit, Ctrl-C, a file that was never accepted. One drill from no checks file to an order that a found check refuses. By hand on a Mac too.
+3. **Trying and accepting**: `checks find` in a terminal, `"."`, `writes`, the time limit, Ctrl-C, a file that was never accepted, a script named like a directory (red first: `trials/named.ts`). One drill from no checks file to an order that a found check refuses. By hand on a Mac too.
 4. **`init`, `doctor`, the report and the skill's text.** Assertions in the existing drill of `init`.
-5. **A changed script is told** (part 6). Red first: `trials/protected.ts`.
+5. **A changed script is told** (part 6). Red first: `trials/protected.ts`, and the script that is emptied through another.
 6. **The offer of a repair order** (part 5). An assertion in the drill of slice 3.
 
 At the end: a fresh verifier, then both suites once, and `init` by hand on copies of the three real projects.

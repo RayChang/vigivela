@@ -8,7 +8,8 @@ Asked for by the user on 2026-12-29 ("開始規劃「新專案自動找出該跑
 - [x] Write the design
 - [x] A fresh agent checked it (`review.md`), and it was corrected by what was found
 - [x] The user asked for `/cove` by a clean agent (2026-12-29). The skill refused the agent; what the agent checked in its place is in `review.md`, and the design was corrected again
-- [ ] The user agrees to the design and to the sentences of the specification; they may start `/cove` on it first
+- [x] `/cove`, started by the user (2026-12-29): `cove.md`, and the design corrected once more
+- [ ] The user agrees to the design and to the sentences of the specification
 - [ ] Then: a dispatch table for the six slices, and this file gets its acceptance commands for each
 
 ## Acceptance of this stage
@@ -33,3 +34,4 @@ Asked for by the user on 2026-12-29 ("開始規劃「新專案自動找出該跑
 - An order shows as `ready` although a reviewer's comment on its request asks for changes (seen on 2026-12-29).
 - Nothing says with which `PATH` the service was started, though its checks run with it (seen on 2026-12-28).
 - A check that fails for a reason that is not the order's (a date that passed, a test that fails now and then, an updated program) uses up the order's attempts. Proposed: run it once on the order's start (`design.md`, "What it does not do").
+- A word in a check's command that names a script is taken for a path (`restingChecks`, `src/engine/registered.ts`; tried). It holds for checks set by hand today; in slice 3 of this design.
