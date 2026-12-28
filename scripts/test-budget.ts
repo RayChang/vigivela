@@ -162,6 +162,11 @@ function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+/** What each file took when it was measured, as `bun test --timings` reads it: the slow ones are started first. */
+export function timings(budget: Pick<MachineBudget, 'files'>): { version: 1; files: Record<string, number> } {
+  return { version: 1, files: Object.fromEntries(Object.entries(budget.files).map(([file, { measured }]) => [file, Math.round(measured * 1000)])) };
+}
+
 export function fileCeiling(measured: number): number {
   return roundUp(Math.max(measured * 1.5, measured + 5));
 }

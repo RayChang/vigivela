@@ -20,6 +20,7 @@ import {
   readJunit,
   type Report,
   settle,
+  timings,
   TOO_MANY,
 } from '../../scripts/test-budget.ts';
 import { releaseLock, takeLock } from '../../scripts/test-suite.ts';
@@ -270,4 +271,11 @@ test('the lock: a live process refuses a second run, a dead one\'s lock is repla
   writeFileSync(path, JSON.stringify({ pid: 2_147_483_646, startedAt: 'long ago' }));
   releaseLock(dir);
   assert.equal(existsSync(path), true);
+});
+
+test('the measured times go to Bun in milliseconds, so that it starts the slow files first', () => {
+  assert.deepEqual(timings({ files: { 'test/a.test.ts': { measured: 1.234, ceiling: 6.3 }, 'test/b.test.ts': { measured: 60.71, ceiling: 91.1 } } }), {
+    version: 1,
+    files: { 'test/a.test.ts': 1234, 'test/b.test.ts': 60710 },
+  });
 });

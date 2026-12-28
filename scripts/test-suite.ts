@@ -3,10 +3,10 @@
 //
 // Only one whole suite runs on a machine at a time: the times mean nothing if two runs share it, and some drills would
 // disturb their twins. A lock file in dist/ holds the process of the run; a second run refuses to start beside it.
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { cpus, loadavg, platform } from 'node:os';
 import { join, resolve } from 'node:path';
-import { machineKey, runCheck } from './test-budget.ts';
+import { type BudgetFile, machineKey, runCheck, timings } from './test-budget.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 const LOCK = 'test-run.lock';
@@ -65,6 +65,17 @@ export function releaseLock(dir: string): void {
   }
 }
 
+// Without the times of the files, Bun gives each worker a run of neighbours by name: the two longest files stood in one
+// such run, and the other workers waited for it at the end (162 s in place of 125 s on the Mac, 2026-12-28). An older
+// Bun does not know the option, and a machine that was never measured has no times: there the files go by name.
+function slowFirst(dist: string, machine: string): string[] {
+  const measured = (JSON.parse(readFileSync(join(ROOT, 'test', 'budget.json'), 'utf8')) as BudgetFile).machines[machine];
+  if (!measured || !Bun.spawnSync([process.execPath, 'test', '--help']).stdout.toString().includes('--timings')) return [];
+  const path = join(dist, 'test-timings.json');
+  writeFileSync(path, JSON.stringify(timings(measured)));
+  return [`--timings=${path}`];
+}
+
 async function step(title: string, command: string[]): Promise<number> {
   console.log(`\n== ${title}: ${command.join(' ')}`);
   const child = Bun.spawn(command, { cwd: ROOT, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
@@ -100,7 +111,8 @@ async function main(): Promise<number> {
     if (code !== 0) return code;
     mkdirSync(dist, { recursive: true });
     const report = join('dist', 'test-report.xml');
-    code = await step('tests', ['bun', 'test', '--timeout', '30000', ...(serial ? [] : ['--parallel']), '--reporter=junit', `--reporter-outfile=${report}`, 'test/']);
+    const machine = machineKey(platform(), cpus().length);
+    code = await step('tests', ['bun', 'test', '--timeout', '30000', ...(serial ? [] : ['--parallel', ...slowFirst(dist, machine)]), '--reporter=junit', `--reporter-outfile=${report}`, 'test/']);
     if (code !== 0) return code;
     code = await step('checkpointer conformance', ['bun', 'run', 'scripts/checkpointer-conformance.ts']);
     if (code !== 0) return code;
@@ -109,7 +121,7 @@ async function main(): Promise<number> {
     return runCheck({
       junit: join(ROOT, report),
       budget: join(ROOT, 'test', 'budget.json'),
-      machine: machineKey(platform(), cpus().length),
+      machine,
       lastRun: join(dist, 'test-last-run.json'),
       rerun: true,
       load,
