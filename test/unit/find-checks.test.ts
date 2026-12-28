@@ -77,6 +77,7 @@ test('a step of several commands is taken apart only where each is a check by it
   ] as const) assert.deepEqual([await shown(step(...lines)), await left(step(...lines))], [[], [why]]);
   assert.deepEqual(await shown(step('cargo fmt --all -- --check')), ['1 format cargo fmt --all -- --check']);
   assert.deepEqual(await shown(step('CI=true npm test')), ['1 test bash -c CI=true npm test']);
+  assert.deepEqual(await shown(step('pytest -k "a|b"')), ['1 test bash -c pytest -k "a|b"']);
   assert.deepEqual(await shown(step('npm test || exit 1')), ['1 test bash -c npm test || exit 1']);
   assert.deepEqual(await shown(step('python -m pytest -x')), ['1 test python -m pytest -x']);
   // What names no check is not spoken of.

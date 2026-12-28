@@ -197,7 +197,7 @@ export async function findChecks(files: FoundIn, taken: readonly string[] = []):
       const kind = recognise(line);
       const script = scriptOf(line.split(' '));
       const why =
-        /;|&$|[^|]\|[^|]/.test(line) ? WHY.pipe
+        /;|&$|[^|]\|[^|]/.test(line.replace(QUOTED, 'x')) ? WHY.pipe
         : kind === null ? WHY.unknown
         : CI_VALUE.test(line) || /[<>]/.test(line) ? WHY.value
         : (unfit(line) ?? (script === null ? null : scriptUnfit(scripts[script.name])));

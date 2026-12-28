@@ -20,15 +20,14 @@ const NAMED_FILE = /^(GNUmakefile|makefile|Makefile|\.?justfile)$/i;
 const RUNNERS = new Set(['make', 'gmake', 'just', 'turbo', 'nx', 'lerna']);
 const SHELL = /^(?:ba|da|z)?sh$/;
 
-// Whether one command runs something by its name. A script file may, so it counts; a tool that is named itself (`pytest`,
-// `bun test`, `npx eslint`) does not.
+// Whether one command runs something by its name, at its start or behind words that only start it (`timeout 60 npm test`).
+// A script file may, so it counts; a tool that is named itself (`pytest`, `bun test`, `npx eslint`) does not.
 function named(words: readonly string[]): boolean {
-  const [first, ...rest] = words.slice(words.findIndex((word) => !/^\w+=/.test(word)));
-  if (first === undefined) return false;
-  const program = posix.basename(first);
-  if (program === 'npx' || program === 'bunx') return named(rest.filter((word) => !word.startsWith('-')));
-  if (/^(?:npm|pnpm|yarn)$/.test(program) && /^(?:exec|dlx|x)$/.test(rest[0] ?? '')) return named(rest.slice(1).filter((word) => word !== '--'));
-  return scriptOf([program, ...rest]) !== null || RUNNERS.has(program) || (program === 'deno' && rest.includes('task')) || (program === 'node' && rest.includes('--run')) || SHELL.test(program) || words.some((word) => word.endsWith('.sh'));
+  const starts = (first: string, rest: readonly string[]): boolean => {
+    if (/^(?:npm|pnpm|yarn|bun)$/.test(first)) return !/^(?:exec|dlx|x)$/.test(rest[0] ?? '') && scriptOf([first, ...rest]) !== null;
+    return RUNNERS.has(first) || SHELL.test(first) || (first === 'deno' && rest.includes('task')) || (first === 'node' && rest.includes('--run'));
+  };
+  return words.some((word, i) => word.endsWith('.sh') || starts(i === 0 ? posix.basename(word) : word, words.slice(i + 1)));
 }
 
 export function runsByName({ run }: Pick<RegisteredCheck, 'run'>): boolean {
