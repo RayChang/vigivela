@@ -107,6 +107,7 @@ export function initResult(r: InitResult): string {
   const made = r.repositoryMade;
   if (made) lines.push(`  git repository: ${made.made === 'repository' ? 'made here' : 'its first commit was made'}, on ${made.mainLine}, with ${made.files} file(s)${made.leftOut.length > 0 ? `; .gitignore leaves out ${made.leftOut.join(', ')}` : ''}`);
   lines.push(`  results: ${deliveryWords(r.delivery)}`);
+  if (r.otherBranch !== undefined && r.delivery.way !== 'directory') lines.push(`  you are on ${r.otherBranch}: orders start from ${r.delivery.mainLine} and go into it. Another branch: --main-line <branch>`);
   if (r.page) lines.push(`  page: starts with ${r.page}`);
   if (r.delivery.way === 'request' && r.remoteTrial) lines.push(...trialLines(r.delivery, r.remoteTrial).map((line) => `  ${line}`));
   return lines.join('\n');

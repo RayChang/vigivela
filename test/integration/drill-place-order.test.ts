@@ -4,7 +4,8 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ConfigView, SubmissionResult } from '../../src/core/contracts.ts';
+import type { ConfigView, InitResult, SubmissionResult } from '../../src/core/contracts.ts';
+import { EXIT } from '../../src/core/errors.ts';
 import { addCleanup, cleanup, hasScript, makeProject, makeSandbox, openTerminal, queryDb, runCli, startService, useScript, waitFor } from '../helpers/harness.ts';
 import { inState, pendingKind, policy, proposal, script, setup, status, until, writeFiles, type Drill } from '../helpers/orders.ts';
 import { bareRepository, gitAt, httpGit, withoutStoredLogins } from '../helpers/remote.ts';
@@ -161,4 +162,40 @@ test.skipIf(!hasScript)('Enter at every question of init makes a project without
   assert.match(told, /owner\/app at GitHub can be read by anybody, and so can every pull request made there/);
   const { delivery } = (await runCli(sb, project, ['config', '--json'])).json<ConfigView>();
   assert.deepEqual([delivery.way, delivery.way === 'request' ? [delivery.mainLine, delivery.remote.name, delivery.remote.service] : null], ['request', ['main', 'origin', 'github']]);
+
+  // An owner on another branch than the one git calls the main line says which it is: neither is proposed the first
+  // time, a name that is no branch is asked for again, and what was chosen is proposed from then on.
+  const e = { sb, project: await makeProject(sb, 'lines') };
+  await writeFiles(e.project, { 'page.html': '\n' });
+  gitAt(e.project, 'init', '-q', '-b', 'main');
+  gitAt(e.project, 'config', 'user.name', 'Owner');
+  gitAt(e.project, 'config', 'user.email', 'owner@example.com');
+  gitAt(e.project, 'add', '-A');
+  gitAt(e.project, 'commit', '-qm', 'one');
+  gitAt(e.project, 'checkout', '-qb', 'develop');
+  gitAt(e.project, 'commit', '-q', '--allow-empty', '-m', 'two');
+  const rest = [[/a git branch, which you take into develop[^]*\(Enter takes 1\): /, ''], ['(Enter: it has no page): ', '']] as const;
+  await answered(e, [
+    [/Which branch do orders start from, and go into\?\s+1\. main\r?\n +2\. develop, where you are now: 1 commit that main does not have\r?\n +3\. another one[^]*Number: /, ''],
+    [/Type a number from 1 to 3\.[^]*Number: /, '3'],
+    ['Its name: ', 'nowhere'],
+    [/There is no branch nowhere on this machine[^]*Number: /, '2'],
+    ...rest,
+    [BY_ITSELF, 'n'],
+  ]);
+  const at = async (): Promise<unknown> => (await runCli(sb, e.project, ['config', '--json'])).json<ConfigView>().delivery;
+  assert.deepEqual(await at(), { way: 'branch', mainLine: 'develop' });
+  gitAt(e.project, 'checkout', '-q', 'main');
+  await answered(e, [[/1\. develop, as you chose before\r?\n +2\. main, where you are now: nothing that develop does not have\r?\n +3\. another one[^]*Number \(Enter takes 1\): /, ''], ...rest, [BY_ITSELF, 'n']]);
+  // A script that names none keeps it, and reads that its owner is somewhere else.
+  const byScript = (...args: string[]): ReturnType<typeof runCli> => runCli(sb, e.project, ['init', '--accept-discovered', '--deliver', 'branch', ...args]);
+  assert.match((await byScript()).stdout, /\n {2}you are on main: orders start from develop and go into it\. Another branch: --main-line <branch>\n/);
+  const again = (await byScript('--json')).json<InitResult>();
+  assert.deepEqual([again.delivery, again.otherBranch], [{ way: 'branch', mainLine: 'develop' }, 'main']);
+  assert.equal((await byScript('--main-line', 'develop', '--json')).json<InitResult>().otherBranch, undefined, 'it was named');
+  gitAt(e.project, 'branch', '-q', '-D', 'develop');
+  const lost = await byScript();
+  assert.equal(lost.code, EXIT.usage);
+  assert.match(lost.stderr, /Nothing was saved[^]*There is no branch develop on this machine[^]*--main-line <branch>/);
+  assert.deepEqual(await at(), { way: 'branch', mainLine: 'develop' });
 });

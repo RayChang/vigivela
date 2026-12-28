@@ -155,6 +155,22 @@ async function mainLineOf(root: string, asked: string | null): Promise<string | 
   return null;
 }
 
+// The branch the owner is on; '' on none.
+async function branchOn(root: string): Promise<string> {
+  const on = await git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+  return on.code === 0 ? on.stdout.trim() : '';
+}
+
+const commitsAhead = async (root: string, ref: string, base: string): Promise<number> => Number((await gitOrThrow(root, ['rev-list', '--count', `${base}..${ref}`])).trim());
+
+// The branch the owner is on where it is another one than the main line, and how many commits it has that the main line
+// lacks. Null on the main line, on none, and on a branch without a commit.
+export async function besideMainLine(root: string, mainLine: string): Promise<{ name: string; commits: number } | null> {
+  const name = await branchOn(root);
+  if (name === '' || name === mainLine || (await commitOf(root, branchRef(name))) === null) return null;
+  return { name, commits: await commitsAhead(root, branchRef(name), branchRef(mainLine)) };
+}
+
 // --- What the owner has that an order does not ------------------------------------
 
 export interface NotInOrder {
@@ -173,9 +189,8 @@ export async function notInOrder(root: string, mainLine: string, base: string, l
   const listed = parts(await gitOrThrow(root, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=normal', '--', '.', ':(exclude).vigivela']));
   const prefix = (await gitOrThrow(root, ['rev-parse', '--show-prefix'])).trim();
   const files = listed.map((line) => line.slice(3)).map((path) => (path.startsWith(prefix) ? path.slice(prefix.length) : path));
-  const on = await git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
-  const branch = on.code === 0 ? on.stdout.trim() : '';
-  const commits = Number((await gitOrThrow(root, ['rev-list', '--count', `${base}..${branchRef(mainLine)}`])).trim());
+  const branch = await branchOn(root);
+  const commits = await commitsAhead(root, branchRef(mainLine), base);
   return { files: files.slice(0, limit), fileCount: files.length, otherBranch: branch === mainLine ? null : branch, commits };
 }
 

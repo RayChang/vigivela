@@ -82,7 +82,7 @@ import type { Engine } from '../engine/engine.ts';
 import { filesOf, placeOf } from '../engine/ordertree.ts';
 import { makeRepository, NotMade, repositoryAt } from '../engine/new-repository.ts';
 import { lookAtRemote } from '../engine/remote.ts';
-import { gitOrThrow, lookAtRepository } from '../engine/repository.ts';
+import { besideMainLine, branchRef, commitOf, gitOrThrow, lookAtRepository } from '../engine/repository.ts';
 import { pageCommandOf } from '../project/page.ts';
 import { inSeriesInstead, requestChoice, requestNext, requestWait } from '../engine/requests.ts';
 import { passedWords } from '../engine/earlier.ts';
@@ -281,7 +281,7 @@ export function handleInit(ctx: ServiceContext, params: InitParams, act: Act | n
   });
 
   if (params.mode === 'preview') {
-    return offerOf(ctx, root, existing).then((offer) => ({
+    return offerOf(ctx, root, existing, params.mainLine).then((offer) => ({
       schemaVersion: SCHEMA_VERSION,
       root,
       registered: existing !== undefined,
@@ -311,19 +311,27 @@ async function registerForBranches(ctx: ServiceContext, params: InitParams, act:
       throw new VigivelaError('invalid_request', `Nothing was saved, and no repository was made. ${error.message}`, { reason: error.message });
     }
   }
-  const look = await lookAtRepository(root, params.mainLine);
-  if (!look.ok) throw new VigivelaError('invalid_request', `Nothing was saved: orders of this project cannot have a branch of their own. ${look.reason}`, { reason: look.reason });
-  if (deliver === 'request') return registerForRequests(ctx, params, act, root, toSave, look.mainLine, existing);
-  return { ...registerProject(ctx, params, act, root, toSave, { way: 'branch', mainLine: look.mainLine }, made), ...(made ? { repositoryMade: made } : {}) };
+  // The one chosen before stays until another is named.
+  const before = existing ? chosenDelivery(ctx.db, existing.projectId) : null;
+  const kept = params.mainLine === null && before && before.way !== 'directory' ? before.mainLine : null;
+  const look = await lookAtRepository(root, params.mainLine ?? kept);
+  if (!look.ok) {
+    const gone = kept !== null && (await commitOf(root, branchRef(kept))) === null;
+    throw new VigivelaError('invalid_request', `Nothing was saved: orders of this project cannot have a branch of their own. ${look.reason}${gone ? ' It was the main line; name the one that is it now: --main-line <branch>.' : ''}`, { reason: look.reason });
+  }
+  const { mainLine } = look;
+  const on = params.mainLine === null ? await besideMainLine(root, mainLine) : null;
+  const result = deliver === 'request' ? await registerForRequests(ctx, params, act, root, toSave, mainLine, existing) : registerProject(ctx, params, act, root, toSave, { way: 'branch', mainLine }, made);
+  return { ...result, ...(made ? { repositoryMade: made } : {}), ...(on ? { otherBranch: on.name } : {}) };
 }
 
 // What the project has to choose from: where its results can go, and the command that starts its page.
 const MAX_REMOTES_OFFERED = 5;
 
-async function offerOf(ctx: ServiceContext, root: string, existing: ProjectRow | undefined): Promise<InitOffer> {
+async function offerOf(ctx: ServiceContext, root: string, existing: ProjectRow | undefined, asked: string | null): Promise<InitOffer> {
   const delivery = existing ? chosenDelivery(ctx.db, existing.projectId) : null;
-  const chosen = delivery && delivery.way !== 'directory' ? await repositoryAt(root, delivery.mainLine) : null;
-  const repository = chosen?.status === 'ok' ? chosen : await repositoryAt(root);
+  const chosen = asked === null && delivery && delivery.way !== 'directory' ? await repositoryAt(root, delivery.mainLine) : null;
+  const repository = chosen?.status === 'ok' ? chosen : await repositoryAt(root, asked);
   const remotes: InitOffer['remotes'] = [];
   if (repository.status === 'ok') {
     const first = await lookAtRemote(root, repository.mainLine);
@@ -333,7 +341,8 @@ async function offerOf(ctx: ServiceContext, root: string, existing: ProjectRow |
       if (look.ok) remotes.push({ name, host: look.remote.host, path: look.remote.path, service: look.remote.service ?? (look.remote.host === null ? 'other' : null) });
     }
   }
-  return { repository, remotes, delivery, page: existing?.page ?? null, pageFound: pageCommandOf(root) };
+  const on = repository.status === 'ok' ? await besideMainLine(root, repository.mainLine) : null;
+  return { repository, remotes, delivery, ...(on ? { otherBranch: on } : {}), page: existing?.page ?? null, pageFound: pageCommandOf(root) };
 }
 
 // The results go to a remote: it is saved once the remote is known, and then tried without sending anything.

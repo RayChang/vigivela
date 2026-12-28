@@ -111,11 +111,14 @@ Usage:
       page, and whether Vigivela may start, check and deliver by itself. Each
       has an answer proposed, and Enter takes it. Yes to the last one accepts
       the basic policy (vigivela policy), which a script does with "vigivela
-      policy accept"; init accepts no checks.
+      policy accept"; init accepts no checks. Where you are on another branch
+      than your main line, it first asks which of them orders start from and go
+      into; nothing is proposed for that until you have chosen once.
       --deliver says where results go from now on. With branch, each order
       works in a directory and on a git branch of its own, made from your main
-      line (--main-line, or what git calls it), and nothing of yours changes
-      until you take the result in (vigivela take). It needs a git repository.
+      line (--main-line, else the one chosen before, else what git calls it),
+      and nothing of yours changes until you take the result in (vigivela
+      take). It needs a git repository.
       With request, that branch is then pushed to the project's remote, as a
       pull request, a merge request, or a branch you open one for: you merge it
       there, and the order closes by itself. An order starts from the main line
@@ -474,7 +477,8 @@ async function cmdInit(args: string[]): Promise<number> {
 
   const found = await call<InitPreview>('project.init', { ...base, mode: 'preview' });
   const choices = await reviewSources(found);
-  const answers = choices && (found.offer ? await askInit(found.offer, where) : where);
+  const lookWith = async (mainLine: string): Promise<InitPreview['offer']> => (await call<InitPreview>('project.init', { ...base, mode: 'preview', mainLine })).offer;
+  const answers = choices && (found.offer ? await askInit(found.offer, where, lookWith) : where);
   if (!choices || !answers) {
     process.stdout.write('Nothing was saved.\n');
     return EXIT.failure;

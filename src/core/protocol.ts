@@ -452,7 +452,8 @@ function parseDeliver(obj: Record<string, unknown>): Pick<InitParams, 'deliver' 
   const deliver = obj.deliver ?? null;
   if (deliver !== null && deliver !== 'branch' && deliver !== 'directory' && deliver !== 'request') throw invalid('"deliver" must be "branch", "request", "directory" or null.');
   const mainLine = optionalStr(obj, 'mainLine');
-  if (mainLine !== null && deliver !== 'branch' && deliver !== 'request') throw invalid('"mainLine" belongs to "deliver": "branch" or "request".');
+  // A preview may name one, to be told what there is to choose from with it.
+  if (mainLine !== null && obj.mode !== 'preview' && deliver !== 'branch' && deliver !== 'request') throw invalid('"mainLine" belongs to "deliver": "branch" or "request".');
   // A name git would take for an option, or for more than a branch, is no branch.
   const named = (name: string | null): boolean => name === null || (/^[^-\s~^:?*[\\][^\s~^:?*[\\]*$/.test(name) && name.length <= 255);
   if (!named(mainLine)) throw invalid('"mainLine" must be the name of a branch.');

@@ -124,6 +124,8 @@ export interface InitResult extends ProjectRecord {
   remoteTrial?: RemoteTrial;
   // Only where this init made a repository or its first commit.
   repositoryMade?: RepositoryMade;
+  // The branch the owner is on where it is not the main line, and this init said where results go without naming the main line.
+  otherBranch?: string;
 }
 
 export interface RepositoryMade {
@@ -144,6 +146,8 @@ export interface InitOffer {
   remotes: (Pick<ProjectRemote, 'name' | 'host' | 'path'> & { service: HostingService | null })[];
   // Where results go now; null where nobody chose it.
   delivery: DeliveryChoice | null;
+  // The branch the owner is on where it is not the main line above, and how many commits it has that the main line lacks. Absent on the main line and on none.
+  otherBranch?: { name: string; commits: number };
   // The command that starts the project's page: the one on record ('' for a project without a page, null where nobody was asked), and the one found in the project.
   page: string | null;
   pageFound: string | null;

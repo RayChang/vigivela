@@ -1,6 +1,7 @@
 // The questions of `vigivela init` about where finished orders go and how the project's page starts. Each has an answer
 // proposed, and Enter takes it. Nothing is saved here: the answers go to the service with the rest.
 import type { HostingService, InitOffer } from '../core/contracts.ts';
+import { VigivelaError } from '../core/errors.ts';
 import type { InitParams } from '../core/protocol.ts';
 import { placeWord, requestWord } from '../core/words.ts';
 import { plain } from './format.ts';
@@ -41,14 +42,14 @@ export function whereOptions(offer: InitOffer, mainLine: string): { options: Whe
 
 export const guessedService = (host: string): HostingService => (/gitlab/i.test(host) ? 'gitlab' : /github|\bghe\b/i.test(host) ? 'github' : 'other');
 
-// A number from a list; Enter takes the proposed one. Null when the input ends.
-async function choose(options: readonly string[], proposed: number): Promise<number | null> {
+// A number from a list; Enter takes the proposed one, where there is one. Null when the input ends.
+async function choose(options: readonly string[], proposed: number | null): Promise<number | null> {
   options.forEach((text, i) => out(`  ${i + 1}. ${text}`));
   for (;;) {
-    const answer = await ask(`Number (Enter takes ${proposed + 1}): `);
+    const answer = await ask(proposed === null ? 'Number: ' : `Number (Enter takes ${proposed + 1}): `);
     if (answer === null) return null;
     const word = answer.trim();
-    if (word === '') return proposed;
+    if (word === '' && proposed !== null) return proposed;
     if (/^[1-9][0-9]?$/.test(word) && Number(word) <= options.length) return Number(word) - 1;
     out(`Type a number from 1 to ${options.length}.`);
   }
@@ -60,7 +61,40 @@ const SERVICES: [HostingService, string][] = [
   ['other', 'another one'],
 ];
 
-async function askWhere(offer: InitOffer): Promise<Omit<WhereAnswers, 'page'> | null> {
+// What there is to choose from with another branch as the main line.
+export type LookWith = (mainLine: string) => Promise<InitOffer | undefined>;
+
+// Which branch is the main line, asked where the owner is on another one than was found: which of them is right cannot
+// be known, so none is proposed until one was chosen. Returns what there is to choose from with it.
+async function askMainLine(offer: InitOffer, lookWith: LookWith): Promise<InitOffer | null> {
+  const { repository, delivery, otherBranch: on } = offer;
+  if (repository.status !== 'ok' || !on) return offer;
+  const { mainLine } = repository;
+  const before = delivery !== null && delivery.way !== 'directory' && delivery.mainLine === mainLine;
+  const more = on.commits === 0 ? 'nothing' : `${on.commits} commit${on.commits === 1 ? '' : 's'}`;
+  for (;;) {
+    out('\nWhich branch do orders start from, and go into?');
+    const chosen = await choose([`${mainLine}${before ? ', as you chose before' : ''}`, `${on.name}, where you are now: ${more} that ${mainLine} does not have`, 'another one'], before ? 0 : null);
+    if (chosen === null) return null;
+    if (chosen === 0) return offer;
+    const name = chosen === 1 ? on.name : (await ask('Its name: '))?.trim();
+    if (name === undefined) return null;
+    if (name === mainLine) return offer;
+    try {
+      const found = name === '' ? undefined : await lookWith(name);
+      if (found?.repository.status === 'ok') return found;
+      if (found?.repository.status === 'unusable') out(found.repository.reason);
+    } catch (error) {
+      // A text that can be no branch's name.
+      if (!(error instanceof VigivelaError) || error.code !== 'invalid_request') throw error;
+      out(error.message);
+    }
+  }
+}
+
+async function askWhere(first: InitOffer, lookWith: LookWith): Promise<Omit<WhereAnswers, 'page'> | null> {
+  const offer = await askMainLine(first, lookWith);
+  if (offer === null) return null;
   const { repository } = offer;
   const answers: Omit<WhereAnswers, 'page'> = { deliver: null, mainLine: null, remote: null, service: null, makeRepository: false };
   if (repository.status === 'unusable') {
@@ -101,8 +135,8 @@ async function askPage(offer: InitOffer): Promise<string | null | undefined> {
 }
 
 // `given`: what the owner said in flags, which is not asked for again. Null when the input ends: nothing is to be saved.
-export async function askInit(offer: InitOffer, given: WhereAnswers): Promise<WhereAnswers | null> {
-  const where = given.deliver === null ? await askWhere(offer) : given;
+export async function askInit(offer: InitOffer, given: WhereAnswers, lookWith: LookWith): Promise<WhereAnswers | null> {
+  const where = given.deliver === null ? await askWhere(offer, lookWith) : given;
   if (where === null) return null;
   // Without a branch of its own there is no result to look at beside the project itself.
   const ownBranch = (where.deliver ?? offer.delivery?.way ?? 'directory') !== 'directory';
