@@ -10,7 +10,7 @@ Asked for on 2026-12-28: write the design, then have a fresh agent check it with
 - [x] 1 (`3b85279`) · 3 (`55cc466`, `a0504af`) · 2 (`acbc811`) · 8 (`eb7bd04`) · 5 (`6b0e223`) · 4 (`802fc7d`, `3ed8fbb`) · 6 (`34be75f`) · 7 (`53d2aa5` sources left out, `59702c2` skills by name, after the trial)
 - [x] Two fresh verifiers, one for items 1 and 3 and one for the others. One fault: a reason kept from before a hiding check was accepted was handed on with its output (item 1; red test in `drill-holdout.test.ts`, fixed). One line of the kept text of a call was wrong about skills (fixed). Nothing else was found; what they did not check: macOS, and `numbersLeftOut` only read (it has unit tests)
 - [x] By hand: a whole order on 54,000 files, with a client that asks all the while: the slowest of 3,007 answers took 120 ms (`trials/large-order.ts`)
-- [ ] The whole suite once on both machines; one real order
+- [x] The whole suite on both machines, green at `8fc8ee6`. Real orders: the three of the trial of item 7 with the new way, built from this branch before the last fixes
 - [ ] The user's word for the release
 
 ## Acceptance
@@ -33,4 +33,18 @@ Asked for on 2026-12-28: write the design, then have a fresh agent check it with
 
 ## Results
 
-(open)
+Branch `bugfix/order-small-faults` from `8597fe5` (0.6.0), version 0.6.1. Local only: nothing was pushed.
+
+| Check | Result |
+|---|---|
+| `bun run typecheck` | clean |
+| `bun run test`, Linux, at `8fc8ee6` | 1683 pass, 25 skip, 0 fail, 303.9 s of 350.7 s; time budget ok, exit 0 |
+| `bun run test`, Mac, at `8fc8ee6` | 1658 pass, 50 skip, 0 fail, 123.9 s of 156.3 s; time budget ok, exit 0 |
+| Skills by name, six small orders on a subscription | no rule missed either way, about half the tokens (`trials/results.md`) |
+| An order on 54,000 files with a client that asks all the while | slowest of 3,007 answers 120 ms; an order cancelled while it was copied started no agent and left no copy |
+| Notice on a Mac (`vigivela setup --notify me` with the program of the README) | delivered to the notification center and the lock screen, by the Mac's own log; the screen was off, so no banner was seen |
+| Two fresh verifiers | one fault, fixed; see the checklist |
+
+Runs before the green ones, and why they were red: a drill that compared the whole answer to `submit` (the new field `toldBy`); the Mac's whole run over its time (the order of the files, mended); another project's tests on the Linux machine at the same time; a test that started twenty programs at once (mended, it failed as often in 0.6.0).
+
+Not tried: Codex and the model API with skills by name; a notice program for a Linux desktop; a real order with a hidden check on this version (drills only); a client and a service of different versions.
