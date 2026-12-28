@@ -18,7 +18,7 @@ The user's word, 2026-12-27: "approve", to the question whether to design the ne
 - [x] Slice 4, ran or only read
 - [x] The specification, README, the knowledge base, `tasks/open-items.md`, version 0.6.0
 - [x] Slice 5: fresh verifier, both suites, one real order whose first candidate fails a check
-- [ ] The release, on the user's word: develop, main, tag v0.6.0, both machines
+- [x] The release, on the user's word ("approve", 2026-12-28): develop, main, tag v0.6.0, both machines
 
 ## Dispatch
 
@@ -48,7 +48,7 @@ In `tasks/open-items.md`, section 5, "After the review of the eight real orders"
 
 ## Results
 
-Branch `feature/worker-runs-commands` from `5684760` (0.5.3), version 0.6.0. Nothing pushed.
+Branch `feature/worker-runs-commands` from `5684760` (0.5.3), version 0.6.0.
 
 | Check | Result |
 |---|---|
