@@ -63,7 +63,7 @@ This is about each order that begins at once; those that depend on others begin 
 
 After an answer or a yes, wait again. Once all of these have started, tell the user the IDs, that they can close this conversation, and what is still to come: which orders begin after which, where the user is told when one needs them, and which saved ones wait for what.
 
-Go on watching an order only when the user asks for that: `vigivela wait <order ID>` ends when it needs them or is closed.
+Go on watching an order only when the user asks for that: `vigivela wait <order ID>` ends when it needs them, when its result is ready to be merged, or when it is closed.
 
 ## 6. Place the next one
 

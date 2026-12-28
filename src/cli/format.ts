@@ -52,7 +52,7 @@ import type {
 } from '../core/contracts.ts';
 import { goalIn } from '../core/order-form.ts';
 import type { HealthResult } from '../core/protocol.ts';
-import { briefRows, placeWord, requestLabel, requestWord, statusRow, waitsForOwner } from '../core/words.ts';
+import { briefRows, isReady, placeWord, requestLabel, requestWord, statusRow, waitsForOwner } from '../core/words.ts';
 
 // Text without the characters that steer a terminal or turn the order in which a line is read. An agent, a file of the
 // project and a server that answers can write some: whatever is shown to a person goes through here, so that they read what is there.
@@ -284,27 +284,32 @@ export function seriesChanged(action: 'go-on' | 'add' | 'cancel', r: SeriesResul
 }
 
 const NEEDS_YOU = 'needs you';
+// The mark of an order in a list: a result that only waits to be merged is not one that stands still.
+const markOf = (o: OrderList['orders'][number]): string => (!waitsForOwner(o) ? '' : isReady(o) ? 'ready' : NEEDS_YOU);
 
 export function orderList(l: OrderList): string {
   if (l.orders.length === 0) return `No orders in project ${l.projectId}.`;
   const lines = [`Orders in project ${l.projectId} (newest first):`];
-  const waiting = l.orders.filter(waitsForOwner).length;
+  const marks = l.orders.map(markOf);
+  const waiting = marks.filter((m) => m === NEEDS_YOU).length;
+  const ready = marks.filter((m) => m === 'ready').length;
   // The column is there only while an order needs it.
-  const width = waiting > 0 ? NEEDS_YOU.length + 2 : 0;
-  const mark = (o: OrderList['orders'][number]): string => (waitsForOwner(o) ? NEEDS_YOU : '');
+  const width = Math.max(...marks.map((m) => (m === '' ? 0 : m.length + 2)));
   for (const o of l.orders) {
-    lines.push(`  ${o.orderId}  ${o.state.padEnd(20)}  ${mark(o).padEnd(width)}${o.createdAt}  ${o.series ? `[${o.series.place}/${o.series.of} ${oneLine(o.series.title, 30)}] ` : ''}${oneLine(goalIn(o.originalRequest), 60)}`);
+    lines.push(`  ${o.orderId}  ${o.state.padEnd(20)}  ${markOf(o).padEnd(width)}${o.createdAt}  ${o.series ? `[${o.series.place}/${o.series.of} ${oneLine(o.series.title, 30)}] ` : ''}${oneLine(goalIn(o.originalRequest), 60)}`);
     // An order that waits out a limit can stand still for days: the list says why, and when it goes on.
     if (o.waiting?.cause === 'executor_quota' && o.nextAction.actor === 'service') lines.push(`    ${o.waiting.detail}`);
   }
   if (waiting === 1) lines.push('1 order needs you: vigivela status <id> shows what to do.');
   if (waiting > 1) lines.push(`${waiting} orders need you: vigivela status <id> shows what to do.`);
+  if (ready === 1) lines.push('1 result is ready to be merged: vigivela status <id> shows how.');
+  if (ready > 1) lines.push(`${ready} results are ready to be merged: vigivela status <id> shows how.`);
   return lines.join('\n');
 }
 
 // What `vigivela wait` ended with: orders that wait for their owner, or the one named, closed.
 export function ordersFound(l: OrderList): string {
-  return l.orders.map((o) => `${o.orderId}  ${o.state}${o.outcome ? ` (${o.outcome})` : ''}${waitsForOwner(o) ? `  ${NEEDS_YOU}` : ''}\n  ${o.nextAction.description}`).join('\n');
+  return l.orders.map((o) => `${o.orderId}  ${o.state}${o.outcome ? ` (${o.outcome})` : ''}${markOf(o) === '' ? '' : `  ${markOf(o)}`}\n  ${o.nextAction.description}`).join('\n');
 }
 
 export function orderStatus(s: OrderStatus): string {

@@ -8,7 +8,7 @@ import { EXIT, VigivelaError } from '../core/errors.ts';
 import { resolvePaths, type VigivelaPaths } from '../core/paths.ts';
 import type { RpcMethod } from '../core/protocol.ts';
 import { testTimes } from '../core/test-times.ts';
-import { waitsForOwner } from '../core/words.ts';
+import { isReady, waitsForOwner } from '../core/words.ts';
 import * as format from './format.ts';
 import { stageWords } from './placing.ts';
 
@@ -61,11 +61,28 @@ async function isBack(paths: VigivelaPaths): Promise<boolean> {
   }
 }
 
+type Listed = OrderList['orders'][number];
+
+// What ends a wait for the orders of a project, asked at each look: every order that waits for its owner, once one needs
+// them or has become ready to be merged. A result that was ready before does not end it while another order is at work,
+// or the wait would be no use as long as one lies there.
+export function endsTheWait(): (orders: readonly Listed[]) => Listed[] {
+  let known: ReadonlySet<string> | null = null;
+  return (orders) => {
+    const ready = orders.filter(isReady).map((o) => o.orderId);
+    const before = known ?? new Set(ready);
+    known = new Set(ready);
+    const waiting = orders.filter(waitsForOwner);
+    const news = waiting.some((o) => !isReady(o) || !before.has(o.orderId));
+    const atWork = orders.some((o) => o.state !== 'closed' && !waitsForOwner(o));
+    return news || !atWork ? waiting : [];
+  };
+}
+
 // What ends the wait, as a record and in words; undefined while it goes on.
 type Found = { record: OrderList | OrderStatus; words: string } | undefined;
 
-function found(list: OrderList, orderId: string | undefined): Found {
-  const orders = orderId === undefined ? list.orders.filter(waitsForOwner) : list.orders.filter((o) => o.orderId === orderId && (waitsForOwner(o) || o.state === 'closed'));
+function found(list: OrderList, orders: OrderList['orders']): Found {
   return orders.length > 0 ? { record: { ...list, orders }, words: format.ordersFound({ ...list, orders }) } : undefined;
 }
 
@@ -93,13 +110,16 @@ export async function cmdWait(args: string[]): Promise<number> {
   // An order this project does not have is refused as `vigivela status` refuses it.
   if (orderId !== undefined) await ask<OrderStatus>(paths, 'order.status', { cwd, orderId });
 
+  const ends = endsTheWait();
+  const ended = (orders: OrderList['orders']): OrderList['orders'] =>
+    orderId === undefined ? ends(orders) : orders.filter((o) => o.orderId === orderId && (waitsForOwner(o) || o.state === 'closed'));
   let answeredAt = Date.now();
   for (let first = true; ; ) {
     const asked = started ? await ask<OrderStatus>(paths, 'order.status', { cwd, orderId }) : await ask<OrderList>(paths, 'order.list', { cwd });
     if ('answer' in asked) {
       const { answer } = asked;
       answeredAt = Date.now();
-      const result = 'orders' in answer ? found(answer, orderId) : settled(answer);
+      const result = 'orders' in answer ? found(answer, ended(answer.orders)) : settled(answer);
       if (result) {
         process.stdout.write(parsed.values.json ? `${JSON.stringify(result.record, null, 2)}\n` : `${format.plain(result.words)}\n`);
         return EXIT.ok;

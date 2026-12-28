@@ -24,6 +24,11 @@ export function startedWords(startedAt: string, now: string): string {
 // (its report can be read), and nothing waits there.
 export const waitsForOwner = (order: Pick<OrderView, 'state' | 'nextAction'>): boolean => order.state !== 'closed' && order.nextAction.actor === 'person';
 
+// A result that passed and only waits to be merged or taken in: nothing stands still without its owner.
+const READY: ReadonlySet<string> = new Set(['request_open', 'request_to_open', 'not_taken_in']);
+export const isReady = (order: Pick<OrderView, 'state' | 'pendingDecision' | 'waiting'>): boolean =>
+  order.state !== 'closed' && order.pendingDecision?.kind === 'take_in' && READY.has(order.waiting?.cause ?? '');
+
 // A row of `status`: its name, padded, then its value.
 export const statusRow = ([name, value]: [string, string]): string => `  ${`${name}:`.padEnd(15)}${value}`;
 

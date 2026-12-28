@@ -271,12 +271,15 @@ Usage:
   vigivela series cancel <seriesId> "<reason>"
       Give the series up: each of its open orders closes as cancelled.
   vigivela list [--json]
-      Show the current project's orders, newest first, and mark the ones that
-      need you.
+      Show the current project's orders, newest first. "needs you" marks the
+      ones that stand still without you, "ready" a result that waits to be
+      merged.
   vigivela wait [<orderId>] [--started] [--json]
-      End when an order of the current project needs you, or when the named
-      order does or is closed, and show what to do: "vigivela wait && <any
-      command>" tells you in your own way. It only reads. Exit 3 when nothing
+      End when an order of the current project needs you or a result becomes
+      ready to be merged, or when the named order does or is closed, and show
+      what to do: "vigivela wait && <any command>" tells you in your own way.
+      A result that was ready before ends it only when no order is at work any
+      more. It only reads. Exit 3 when nothing
       is left to wait for; exit 5 when the service has been gone for 30
       seconds (it is not started again). With --started it ends as soon as
       the named order has started, or cannot without you, and prints the

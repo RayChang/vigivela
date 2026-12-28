@@ -94,6 +94,7 @@ test('the accepted result goes out as a merge request; somebody adds to it and m
   assert.equal(open.place?.request?.address, 'https://git.example.com/owner/app/-/merge_requests/7');
   const lines = (await runCli(d.sb, d.project, ['status', orderId])).stdout.split('\n').filter((l) => l.includes('request:'));
   assert.deepEqual(lines.map((l) => l.trim().replace(/: +/, ': ')), ['request: Change the line', 'merge request: https://git.example.com/owner/app/-/merge_requests/7']);
+  assert.match((await runCli(d.sb, d.project, ['list'])).stdout, new RegExp(`${orderId}  waiting_for_person +ready  [^]*\\n1 result is ready to be merged: `));
   assert.equal(commitThere(d, branch), open.place?.commit);
   assert.match(open.nextAction.description, /^Look at the merge request and merge it: https:\/\/git\.example\.com\/owner\/app\/-\/merge_requests\/7\. Vigivela notices the merge/);
   const asked = readFileSync(join(d.there, 'pushes'), 'utf8').split('\n').find((l) => l.startsWith(branch)) ?? '';
