@@ -181,6 +181,8 @@ export interface WallConfig {
   // Directories that are never shown, even inside the project or a listed path.
   hidden: readonly string[];
   path: string | undefined;
+  // Where the directories of `path` lead (whereDirsLead), looked up when the service started; now, where it is left out.
+  leads?: ReadonlyMap<string, string>;
   // Where the sandbox runtime keeps the one helper program it needs on disk
   // (in the service's state directory). Not used by the bubblewrap wall.
   helperDir?: string;
@@ -457,6 +459,31 @@ function readPaths(value: string | undefined, hidden: readonly string[], log: (m
   return out;
 }
 
+// Where each directory of a PATH really is. A version manager puts a link on it that is made for one terminal, so this is
+// looked up while that link is there.
+export const whereDirsLead = (path: string | undefined): ReadonlyMap<string, string> =>
+  new Map((path ?? '').split(delimiter).filter((dir) => isAbsolute(dir)).map((dir) => [dir, realPath(dir)]));
+
+// A PATH as a process behind the wall gets it: a directory that is a link the wall does not show, to one that it does
+// show, is named where it really is. `shown`: the listed directories, each by its name behind the wall and where it is.
+export function pathBehind(path: string, leads: ReadonlyMap<string, string>, shown: readonly (readonly [name: string, real: string])[]): string {
+  const system = SYSTEM_DIRS.map((dir): readonly [string, string] => [dir, realPath(dir)]);
+  return path
+    .split(delimiter)
+    .map((dir) => {
+      const real = leads.get(dir);
+      if (real === undefined || [...system, ...shown].some(([name]) => within(dir, name))) return dir;
+      const at = [...shown, ...system].find(([, place]) => within(real, place));
+      return at === undefined ? dir : join(at[0], relative(at[1], real));
+    })
+    .join(delimiter);
+}
+
+const withPath = (wall: Wall, named: (path: string) => string): Wall => {
+  const env = (of: NodeJS.ProcessEnv): NodeJS.ProcessEnv => (of.PATH === undefined ? of : { ...of, PATH: named(of.PATH) });
+  return { ...wall, wrap: (argv, view, given, needs) => wall.wrap(argv, view, env(given), needs), environment: (given, needs) => wall.environment(env(given), needs) };
+};
+
 // Decide the wall once, when the service starts: find the engine asked for and try it.
 export async function detectWall(config: WallConfig): Promise<Wall> {
   if (config.mode === 'off') return offWall();
@@ -464,16 +491,21 @@ export async function detectWall(config: WallConfig): Promise<Wall> {
     throw new VigivelaError('usage', `VIGIVELA_WALL must be "bwrap", "srt" or "off", got "${config.mode}".`);
   }
   const read = readPaths(config.read, config.hidden, config.log);
+  const leads = config.leads ?? whereDirsLead(config.path);
+  // The sandbox runtime shows a listed directory where it really is, bubblewrap under the name it is listed by.
+  const shown = read.map((dir): readonly [string, string] => [config.mode === 'bwrap' ? dir : realPath(dir), realPath(dir)]);
+  const named = (path: string): string => pathBehind(path, leads, shown);
+  const path = config.path === undefined ? undefined : named(config.path);
   if (config.mode !== 'bwrap') {
     // Loaded only here: a service with another wall, or none, and every client do without it.
     const { sandboxRuntimeWall } = await import('./sandbox-runtime.ts');
-    return sandboxRuntimeWall({ home: homedir(), read, hidden: config.hidden, path: config.path, helperDir: config.helperDir, log: config.log });
+    return withPath(await sandboxRuntimeWall({ home: homedir(), read, hidden: config.hidden, path, helperDir: config.helperDir, log: config.log }), named);
   }
   // bubblewrap is a program of Linux: on a Mac the remedy is the wall that system has, not a Linux tool.
   if (process.platform === 'darwin') return unavailableWall('the bubblewrap wall is built for Linux, and this system is darwin', 'Run the service with VIGIVELA_WALL=srt for the wall this system has');
   const bwrap = findProgram('bwrap', config.path);
   if (bwrap === null) return unavailableWall('bwrap is not installed', installRemedy('bubblewrap', config.path));
-  const options: BwrapOptions = { bwrap, home: homedir(), read, hidden: config.hidden, path: config.path };
+  const options: BwrapOptions = { bwrap, home: homedir(), read, hidden: config.hidden, path };
   // One trial run: namespaces may be forbidden on this system even though the program exists.
   let trial;
   try {
@@ -486,7 +518,7 @@ export async function detectWall(config: WallConfig): Promise<Wall> {
     const why = trial.error?.message ?? (trial.stderr ?? '').trim().split('\n').at(-1) ?? `bwrap exited with ${trial.status}`;
     return unavailableWall(why === '' ? `bwrap exited with ${trial.status}` : why);
   }
-  return bwrapWall(options);
+  return withPath(bwrapWall(options), named);
 }
 
 // --- The wall, looked for again ---------------------------------------------------

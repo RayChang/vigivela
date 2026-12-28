@@ -247,8 +247,22 @@ test('a wall built from the sources confines a process and hands it its argument
   const javaBefore = process.env.JAVA_TOOL_OPTIONS;
   process.env.JAVA_TOOL_OPTIONS = '-Dservice=1';
   const lines: string[] = [];
-  const wall = await detectWall({ mode: 'srt', read: bridgePrefix().join(':') || undefined, hidden: [state], path: process.env.PATH, helperDir: join(state, 'wall'), log: (m) => void lines.push(m) });
+  // A version manager puts a link of the terminal's own on the PATH, to a directory the wall shows.
+  const version = join(base, 'versions', '24', 'bin');
+  mkdirSync(version, { recursive: true });
+  writeFileSync(join(version, 'versioned'), '#!/bin/sh\necho 24\n');
+  chmodSync(join(version, 'versioned'), 0o755);
+  const session = join(base, 'session');
+  symlinkSync(join(base, 'versions', '24'), session);
+  const path = `${join(session, 'bin')}:${process.env.PATH}`;
+  const wall = await detectWall({ mode: 'srt', read: [join(base, 'versions'), ...bridgePrefix()].join(':'), hidden: [state], path, helperDir: join(state, 'wall'), log: (m) => void lines.push(m) });
   try {
+    // The terminal is closed: what the link led to is still found.
+    rmSync(session);
+    const nested = await wall.wrap(['sh', '-c', 'versioned'], { root: project, source: project, writable: false }, { PATH: path });
+    const said = spawnSync(nested.argv[0] ?? '', nested.argv.slice(1), { cwd: nested.cwd, env: nested.env, encoding: 'utf8', timeout: 20_000 });
+    nested.release();
+    assert.equal(said.stdout, '24\n', said.stderr);
     assert.deepEqual(wall.containment, { mode: 'srt', detail: null }, `this test needs bubblewrap, socat and ripgrep on this machine: ${lines.join('; ')}`);
     assert.equal(wall.refuses('a program', { hosts: ['api.anthropic.com'] }), null, 'this wall can give a process hosts');
     const walled = await wall.wrap(['sh', 'show.sh', ...AWKWARD], { root: project, source: project, writable: false }, { PATH: process.env.PATH, SECRET: 'not passed on', JAVA_TOOL_OPTIONS: '-Dservice=1' }, { hosts: ['api.anthropic.com'] });

@@ -54,7 +54,7 @@ import {
 } from '../core/protocol.ts';
 import { Engine, FAULTS, type Fault } from '../engine/engine.ts';
 import type { RulesSource } from '../engine/ladder.ts';
-import { detectWall, findProgram, realPath, SwitchableWall, type Wall } from '../engine/wall.ts';
+import { detectWall, findProgram, realPath, SwitchableWall, whereDirsLead, type Wall } from '../engine/wall.ts';
 import { Turns } from '../engine/turns.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import { accountFingerprintOf, callLimitSeconds, CLAUDE_CODE, CLAUDE_CODE_INHERIT, ClaudeCodeExecutor, probeClaudeCode, type ClaudeCodeHost, RENEWAL_CLOSE_SERVICES, keychainClosedProfile } from '../executor/claude-code.ts';
@@ -713,8 +713,10 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   }
   const codexHidden = codexHome.ok ? [codexHome.enclosing, newPlaceOf(codexHome.dir)] : [];
   const hidden = [paths.stateDir, paths.runtimeDir, ...(login.ok ? [login.enclosing] : []), ...codexHidden, ...codexOwnerPaths(process.env)].map(realPath).concat(hiddenNew);
+  // Kept from here on: a link on the PATH may belong to the terminal the service was started in.
+  const leads = whereDirsLead(process.env.PATH);
   const detect = (inputs: WallInputs): Promise<Wall> =>
-    detectWall({ mode: process.env.VIGIVELA_WALL, read: wallReadValue(inputs, process.env), hidden, path: process.env.PATH, helperDir: join(paths.stateDir, 'wall'), log });
+    detectWall({ mode: process.env.VIGIVELA_WALL, read: wallReadValue(inputs, process.env), hidden, path: process.env.PATH, leads, helperDir: join(paths.stateDir, 'wall'), log });
   const NOTHING: WallInputs = { source: 'none', directories: [] };
   let wall: SwitchableWall<WallInputs>;
   try {

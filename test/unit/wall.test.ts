@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { bwrapCommand, detectWall, findProgram, SwitchableWall, walledEnvironment, WallRefusal, writeApart, type BwrapOptions, type Wall, type WalledCommand, type WallView } from '../../src/engine/wall.ts';
+import { bwrapCommand, detectWall, findProgram, pathBehind, SwitchableWall, walledEnvironment, WallRefusal, writeApart, type BwrapOptions, type Wall, type WalledCommand, type WallView } from '../../src/engine/wall.ts';
 import { createWorkCopy, workCopyAt } from '../../src/engine/workcopy.ts';
 import { secretsDirOf } from '../../src/project/secrets.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
@@ -209,6 +209,15 @@ test('the environment behind the wall carries no variable of the service but the
   assert.deepEqual(env, { PATH: '/usr/bin', HOME: '/home/u', LANG: 'C.UTF-8', LC_ALL: 'C', TZ: 'UTC', TMPDIR: '/tmp' });
   // A program that does not go by TMPDIR is told by its own variable: the wall's directory, not the service's.
   assert.deepEqual(walledEnvironment({ MY_TMP: '/var/tmp/x' }, { temp: ['MY_TMP'] }), { TMPDIR: '/tmp', MY_TMP: '/tmp' });
+});
+
+test('a directory of the PATH that is a link to one the wall shows is named where it is', () => {
+  const leads = new Map([['/run/s1/bin', '/opt/node/24/bin'], ['/opt/node/now/bin', '/opt/node/24/bin'], ['/run/s2', '/usr/local/bin'], ['/home/me/bin', '/home/me/bin'], ['/bin', '/usr/bin']]);
+  const shown = [['/opt/node', '/opt/node']] as const;
+  assert.equal(pathBehind('/run/s1/bin:/opt/node/now/bin:/run/s2:/home/me/bin:/bin:relative', leads, shown), '/opt/node/24/bin:/opt/node/now/bin:/usr/local/bin:/home/me/bin:/bin:relative');
+  // Listed by a name that is a link itself: bubblewrap shows it under that name.
+  assert.equal(pathBehind('/run/s1/bin', leads, [['/tools', '/opt/node']]), '/tools/24/bin');
+  assert.equal(pathBehind('/run/s1/bin', leads, []), '/run/s1/bin');
 });
 
 test('the wall is the sandbox runtime unless the owner names another, and no other engine takes its place', async () => {
