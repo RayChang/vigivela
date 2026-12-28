@@ -88,10 +88,11 @@ function describeRun(check: CommandCheck, run: CommandRun): string {
 }
 
 // What is said beside a command that failed where it saw the project read-only and its output speaks of that: the fault may
-// lie in how the check is set up, and in no file. Linux names the cause; macOS only says that it was not permitted.
+// lie in how the check is set up, and in no file. Linux names the cause; macOS only says that it was not permitted. There
+// `git` and other developer tools say so of a cache of their own (`xcrun_db`) at each run, and go on without it.
 const REFUSED = process.platform === 'darwin' ? /\b(EPERM|EROFS)\b|[Oo]peration not permitted|[Rr]ead-only file system/ : /\bEROFS\b|[Rr]ead-only file system/;
 export const readOnlyNote = (output: string): string | null =>
-  REFUSED.test(output) ? 'Its output speaks of a write that was refused: a check sees the project read-only. For one that has to write there, the owner of the project sets "writes": true in .vigivela/checks.json.' : null;
+  output.split('\n').some((line) => REFUSED.test(line) && !line.includes('xcrun_db')) ? 'Its output speaks of a write that was refused: a check sees the project read-only. For one that has to write there, the owner of the project sets "writes": true in .vigivela/checks.json.' : null;
 
 // What is said beside one that failed while other packages were installed than the lock file names. It may have failed for
 // a fault of the files all the same. `own`: the order changed the lock file itself, so the project cannot have them yet.

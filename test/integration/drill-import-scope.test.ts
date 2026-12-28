@@ -257,7 +257,7 @@ test('a file that changed in the project during the call is not written over, an
   assert.deepEqual(after.latestReview?.artifacts.map((a) => a.path), ['a/new.txt']);
 });
 
-test('a path under a standing check that the owner accepted after the approval is left out', async () => {
+test('a path under a standing check that the owner accepted after the approval is brought in, and the check is run on it', async () => {
   const d = await setup(
     workCopyScript([
       {
@@ -276,15 +276,11 @@ test('a path under a standing check that the owner accepted after the approval i
   await acceptChecks(d);
   await copy.release();
 
-  const blocked = await until(d, orderId, 'the block', inState('blocked'));
-  assert.equal(blocked.waiting?.cause, 'limit_reached');
-  assert.equal(existsSync(join(d.project, 'src')), false);
-  assert.deepEqual(leftOutOf(blocked.latestReview?.leftOut), [
-    ['go', 'write', 'out_of_scope'],
-    ['src/new.txt', 'write', 'protected'],
-  ]);
-  assert.match(blocked.latestReview?.leftOut?.[1]?.detail ?? '', /src\/new\.txt is under src, where the check unit applies, and this revision does not carry that check/);
-  assert.match(blocked.waiting?.detail ?? '', /Not brought into the project from the work copy: go \(outside the deliverables\); src\/new\.txt \(protected\)\. The attempt limit of 1 is used up\./);
+  const closed = await until(d, orderId, 'the end', inState('closed'));
+  assert.equal(closed.outcome, 'succeeded');
+  assert.equal(read(d, 'src/new.txt'), 'unchecked\n');
+  assert.deepEqual(leftOutOf(closed.latestReview?.leftOut), [['go', 'write', 'out_of_scope']]);
+  assert.deepEqual(closed.latestReview?.criteria.map((c) => [c.criterionId, c.result]), [['A', 'pass'], ['check:unit', 'pass']]);
 });
 
 test('nothing is brought in from a call that proposes another agreement, and its work copy is removed', async () => {

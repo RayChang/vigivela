@@ -51,13 +51,12 @@ async function ask<T>(paths: VigivelaPaths, method: RpcMethod, params: unknown):
   }
 }
 
-// Whether a service answers, and is one this program can talk to: it may be another one than before.
-async function isBack(paths: VigivelaPaths): Promise<boolean> {
+// Why no service answers, or null where one does that this program can talk to: it may be another one than before.
+async function stillAway(paths: VigivelaPaths): Promise<string | null> {
   try {
-    return (await probe(paths)) !== undefined;
+    return (await probe(paths)) === undefined ? `No service answers at ${paths.socketPath}.` : null;
   } catch (error) {
-    whyAway(error);
-    return false;
+    return whyAway(error);
   }
 }
 
@@ -131,11 +130,11 @@ export async function cmdWait(args: string[]): Promise<number> {
       await delay(times.lookEveryMs);
       continue;
     }
-    do {
+    for (let away: string | null = asked.away; away !== null; away = await stillAway(paths)) {
       if (Date.now() - answeredAt >= times.goneAfterMs) {
-        throw new VigivelaError('service_unavailable', `The service has not answered for ${times.goneAfterMs / 1000} seconds (${asked.away.replace(/\.$/, '')}), so nobody would tell when an order waits. The wait does not start it: any other command does, such as "vigivela list".`);
+        throw new VigivelaError('service_unavailable', `The service has not answered for ${times.goneAfterMs / 1000} seconds (${away.replace(/\.$/, '')}), so nobody would tell when an order waits. The wait does not start it: any other command does, such as "vigivela list".`);
       }
       await delay(500);
-    } while (!(await isBack(paths)));
+    }
   }
 }

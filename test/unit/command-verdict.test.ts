@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CheckSet, CommandCheck, CommandRun, Criterion, RegisteredCheck } from '../../src/core/contracts.ts';
-import { commandVerdict, reviewCriteria, takeBaseline, versionLabel } from '../../src/engine/checks.ts';
+import { commandVerdict, readOnlyNote, reviewCriteria, takeBaseline, versionLabel } from '../../src/engine/checks.ts';
 import { commandCheckFrom, draftProblems, resolveCriteria, stillAccepted } from '../../src/engine/registered.ts';
 import type { ProposedCriterion } from '../../src/executor/adapter.ts';
 import type { ProjectId } from '../../src/core/ids.ts';
@@ -50,6 +50,14 @@ test('exit 0 within the time limit passes; anything else fails', () => {
   // A run that was stopped at the limit fails even if the process then exited 0.
   const late = commandVerdict(check, [run(0, { timedOut: true })], null, NOW);
   assert.deepEqual([late.evidence.passed, late.evidence.observed, late.unverifiable], [false, 'unit: timed out after 60 s.', null]);
+});
+
+test('a write that was refused is told of only where the output speaks of one', () => {
+  const refused = process.platform === 'darwin' ? 'mkdir: made: Operation not permitted' : "mkdir: cannot create directory 'made': Read-only file system";
+  assert.match(readOnlyNote(`one\n${refused}\n`) ?? '', /"writes": true/);
+  assert.equal(readOnlyNote('1 test failed\n'), null);
+  // What git says on a Mac at each run behind the wall.
+  assert.equal(readOnlyNote("git: error: couldn't create cache file '/var/folders/x/T/xcrun_db-hNCA4Ih' (errno=Operation not permitted)\n"), null);
 });
 
 test('runs that disagree, no run, and a command that could not run settle nothing', () => {

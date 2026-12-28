@@ -451,7 +451,9 @@ test.skipIf(ENGINES.every(engineMissing))('a check that writes in the project ru
   const orderId = await approved(d, 'Write the count report');
   const settled = await until(d, orderId, 'the review', inState('blocked'));
   const of = (id: string) => settled.latestReview?.criteria.find((c) => c.criterionId === id);
-  assert.deepEqual([of('T')?.result, of('T')?.evidence?.runs?.[0]?.outputTail], ['pass', 'total: 3\nmain\n']);
+  // darwin: git says of a cache of its own that it could not be written.
+  const printed = of('T')?.evidence?.runs?.[0]?.outputTail.split('\n').filter((line) => !line.includes('xcrun_db')).join('\n');
+  assert.deepEqual([of('T')?.result, printed], ['pass', 'total: 3\nmain\n']);
   assert.equal(of('U')?.result, 'fail');
   assert.match(of('U')?.evidence?.observed ?? '', /^reads: exit \d+\. Its output speaks of a write that was refused: .*"writes": true in \.vigivela\/checks\.json/);
   const summary = queryDb<{ response: string }>(d.sb, "SELECT response FROM attempts WHERE order_id = ? AND purpose = 'execute'", orderId)[0]?.response ?? '';
