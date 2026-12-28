@@ -22,6 +22,7 @@ import type {
   DeliveryReport,
   InitPreview,
   InitResult,
+  InterventionSummary,
   JournalEntry,
   JournalView,
   LeftOutChange,
@@ -53,7 +54,7 @@ import type {
 } from '../core/contracts.ts';
 import { goalIn } from '../core/order-form.ts';
 import type { HealthResult } from '../core/protocol.ts';
-import { briefRows, isReady, placeWord, requestLabel, requestWord, statusRow, waitsForOwner } from '../core/words.ts';
+import { briefRows, executorName, isReady, placeWord, requestLabel, requestWord, statusRow, waitsForOwner } from '../core/words.ts';
 
 // Text without the characters that steer a terminal or turn the order in which a line is read. An agent, a file of the
 // project and a server that answers can write some: whatever is shown to a person goes through here, so that they read what is there.
@@ -869,6 +870,7 @@ export function reportView(v: ReportView): string {
     const i = r.interventions;
     lines.push(
       `  interventions:  ${i.corrections} correction(s), ${i.reworks} rework(s), ${i.clarifications} clarification(s), ${i.approvals} approval(s)`,
+      ...inSessionLines(i),
       `  usage:          ${usageLine(r.usage)}`,
       ...rolesUsageLine(r.usage),
       ...modelsUsageLines(r.usage),
@@ -934,6 +936,17 @@ export function signInCommand(directory: string, program: string): string {
   return `CLAUDE_CONFIG_DIR=${directory} ${program} auth login`;
 }
 
+// Which of a person's decisions came out of the session of a coding agent. Who gave it there is not known: the agent at the
+// person's word, or the person themselves.
+function inSessionLines(i: InterventionSummary): string[] {
+  const agents = new Map<string, string[]>();
+  for (const { kind, caller } of i.events) {
+    const agent = caller?.reported?.agent;
+    if (agent !== undefined) agents.set(agent, [...(agents.get(agent) ?? []), kind]);
+  }
+  return [...agents].map(([agent, kinds]) => `  of these:       ${kinds.length} given in a session of ${executorName(agent)} (${[...new Set(kinds)].join(', ')})`);
+}
+
 // Who acted, as the entry names them: the actor, and what the client reported of itself.
 function journalWho(e: JournalEntry): string {
   const r = e.caller?.reported;
@@ -945,6 +958,7 @@ function journalWho(e: JournalEntry): string {
     r.terminal === null ? 'terminal unknown' : r.terminal ? 'terminal' : 'not a terminal',
     `${r.program}${r.version ? ` ${r.version}` : ''}`,
     r.ssh === null ? 'SSH unknown' : r.ssh ? 'over SSH' : 'not over SSH',
+    ...(r.agent === undefined ? [] : [`in a session of ${executorName(r.agent)}${r.session ? ` ${r.session}` : ''}`]),
   ];
   return `${e.actor} (${parts.join(', ')})`;
 }

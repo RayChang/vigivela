@@ -11,6 +11,7 @@ import { ensurePrivateDir, type VigivelaPaths } from '../core/paths.ts';
 import { readServiceAddress } from '../core/service-address.ts';
 import {
   CALLER_HEADER,
+  CALLER_WORD,
   CONTROL_HEADER,
   CONTROL_SCHEME,
   INTERFACE_HEADER,
@@ -81,8 +82,8 @@ export function readControlToken(paths: VigivelaPaths): string | null {
 }
 
 // What this client says of itself with each act (the request's `caller`): the account it runs as, the program and its
-// version, its process, whether it reads from a terminal and whether it runs in an SSH session (not from where). The
-// service records it as reported (src/store/journal.ts), with the interface the request named, beside the process the
+// version, its process, whether it reads from a terminal, whether it runs in an SSH session (not from where), and the
+// session of a coding agent it was started in. The service records it as reported (src/store/journal.ts), with the interface the request named, beside the process the
 // kernel names.
 export function callerRecord(): Record<string, unknown> {
   let user: string | null = null;
@@ -99,7 +100,16 @@ export function callerRecord(): Record<string, unknown> {
     pid: process.pid,
     terminal: process.stdin.isTTY === true,
     ssh: Boolean(process.env.SSH_CONNECTION || process.env.SSH_TTY),
+    ...agentSession(process.env),
   };
+}
+
+// The coding agent whose session this command was started in, by the variables the agents set for the commands they run.
+// One the owner types there themselves (Claude Code's "!") looks the same, so it says where, and not who.
+export function agentSession(env: NodeJS.ProcessEnv): { agent?: string; session?: string } {
+  const [agent, session] = env.CLAUDECODE ? ['claude-code', env.CLAUDE_CODE_SESSION_ID] : env.CODEX_THREAD_ID ? ['codex-cli', env.CODEX_THREAD_ID] : [];
+  if (agent === undefined) return {};
+  return { agent, ...(session !== undefined && CALLER_WORD.test(session) ? { session } : {}) };
 }
 
 // The service at the socket is of an older version, which speaks HTTP (protocol 1).
@@ -278,9 +288,10 @@ export async function probe(paths: VigivelaPaths): Promise<HealthResult | undefi
   return accepted(there, paths);
 }
 
+// Nothing listening is told at once. What listens and is slow to answer is a busy machine, and is waited for as with any request.
 async function healthAt(socketPath: string): Promise<HealthResult | undefined> {
   try {
-    return await rpc<HealthResult>(socketPath, 'health', {}, 2000);
+    return await rpc<HealthResult>(socketPath, 'health', {});
   } catch (error) {
     if (error instanceof ServiceUnreachable) return undefined;
     throw error;

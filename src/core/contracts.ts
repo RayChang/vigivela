@@ -1987,6 +1987,8 @@ export interface JournalCaller {
     pid: number | null;
     terminal: boolean | null;
     ssh: boolean | null;
+    // The coding agent in whose session the command was started: by the agent, or by the owner who typed it there.
+    agent?: string;
     session?: string;
     conversation?: string;
   } | null;

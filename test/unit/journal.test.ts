@@ -4,6 +4,7 @@
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
+import { agentSession } from '../../src/client/client.ts';
 import type { JournalEntry } from '../../src/core/contracts.ts';
 import { VigivelaError } from '../../src/core/errors.ts';
 import { MAX_CALLER_BYTES, parseCallerHeader, READ_METHODS, RPC_METHODS } from '../../src/core/protocol.ts';
@@ -137,6 +138,7 @@ test('the caller header is validated where it enters: a field of the wrong kind,
   assert.deepEqual(parseCallerHeader(JSON.stringify(sent), 'cli'), { interface: 'cli', user: 'ann', uid: 1000, program: 'vigivela', version: '0.1.0', pid: 4242, terminal: true, ssh: false });
   assert.equal(parseCallerHeader(null, 'cli'), null, 'a request without the header has no caller');
   assert.deepEqual(parseCallerHeader('{}', null), { interface: null, user: null, uid: null, program: 'unknown', version: null, pid: null, terminal: null, ssh: null });
+  assert.deepEqual(parseCallerHeader(JSON.stringify({ agent: 'claude-code', session: 'ses_1' }), 'cli')?.agent, 'claude-code');
   const refused = (raw: string): string => {
     try {
       parseCallerHeader(raw, 'cli');
@@ -384,4 +386,12 @@ test('an entry of the service that is not an error is written with the actor ser
   assert.match(lines.at(-1) ?? '', /^journal: an entry of the service \(service\.renewal\) could not be written: /);
   assert.doesNotThrow(() => other.stop({ kind: 'service.stop', payload: {} }));
   assert.match(lines.at(-1) ?? '', /^journal: an entry of the service \(service\.stop\) could not be written: /);
+});
+
+test('a command says in which session of a coding agent it was started, and nothing where there is none', () => {
+  assert.deepEqual(agentSession({ CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: '01-ab' }), { agent: 'claude-code', session: '01-ab' });
+  assert.deepEqual(agentSession({ CODEX_THREAD_ID: '02-cd' }), { agent: 'codex-cli', session: '02-cd' });
+  // An ID the service would refuse is left out: no command fails for it.
+  assert.deepEqual(agentSession({ CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'not an id' }), { agent: 'claude-code' });
+  assert.deepEqual(agentSession({ PATH: '/bin' }), {});
 });

@@ -893,7 +893,8 @@ export function parseObserveParams(raw: unknown): ObserveParams {
 
 // What the client says of itself (the line's `caller`): the OS user name and ID it runs as, its program and version, its
 // process, whether its standard input is a terminal, and whether it runs in an SSH session (whether SSH_CONNECTION is
-// set, never the address). The plugin adds its session and conversation. Every field is as the client reported it:
+// set, never the address). A command started in the session of a coding agent names the agent and its session; the plugin
+// adds its conversation. Every field is as the client reported it:
 // nothing here is proven. `interface` is the label the request came with (the line's `interface`), put beside the rest.
 export interface ReportedCaller {
   interface: string | null;
@@ -904,11 +905,12 @@ export interface ReportedCaller {
   pid: number | null;
   terminal: boolean | null;
   ssh: boolean | null;
+  agent?: string;
   session?: string;
   conversation?: string;
 }
 
-const CALLER_WORD = /^[A-Za-z0-9_.:@+-]{1,128}$/;
+export const CALLER_WORD = /^[A-Za-z0-9_.:@+-]{1,128}$/;
 
 function callerField<T>(obj: Record<string, unknown>, key: string, check: (v: unknown) => v is T, what: string): T | null {
   const value = obj[key];
@@ -937,6 +939,7 @@ export function parseCallerHeader(raw: string | null, label: string | null): Rep
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw invalid('The caller record must be a JSON object.');
   const obj = parsed as Record<string, unknown>;
   const program = callerField(obj, 'program', isWord, 'the name of a program');
+  const agent = callerField(obj, 'agent', isWord, 'the name of a coding agent');
   const session = callerField(obj, 'session', isWord, 'an ID');
   const conversation = callerField(obj, 'conversation', isWord, 'an ID');
   return {
@@ -948,6 +951,7 @@ export function parseCallerHeader(raw: string | null, label: string | null): Rep
     pid: callerField(obj, 'pid', isCount, 'a process ID'),
     terminal: callerField(obj, 'terminal', isFlag, 'true or false'),
     ssh: callerField(obj, 'ssh', isFlag, 'true or false'),
+    ...(agent !== null ? { agent } : {}),
     ...(session !== null ? { session } : {}),
     ...(conversation !== null ? { conversation } : {}),
   };

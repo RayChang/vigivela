@@ -34,6 +34,7 @@ const SCRIPT = script([
 // The fields of an entry, in the order of the agreed record (docs, `JournalEntry`).
 const ENTRY_KEYS = ['actor', 'at', 'caller', 'code', 'entryId', 'kind', 'message', 'orderId', 'outcome', 'payload', 'projectId', 'schemaVersion', 'version'];
 const REPORTED_KEYS = ['interface', 'pid', 'program', 'ssh', 'terminal', 'uid', 'user', 'version'];
+const SESSION = { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'ses-of-ann' };
 const CALLER_KEYS = ['proven', 'reported'];
 const PROVEN_KEYS = ['differs', 'fromService', 'gid', 'parents', 'pid', 'program', 'startedAt', 'terminal', 'uid'];
 const PARENT_KEYS = ['name', 'pid', 'startedAt'];
@@ -81,7 +82,9 @@ function only(entries: JournalEntry[], kind: string, outcome = 'done'): JournalE
 function byTheCli(entry: JournalEntry): void {
   const reported = entry.caller?.reported;
   assert.ok(reported, `${entry.kind} has a caller`);
-  assert.deepEqual(Object.keys(reported).sort(), REPORTED_KEYS);
+  const inSession = entry.kind === 'order.approve' && entry.outcome === 'done';
+  assert.deepEqual([reported.agent, reported.session], inSession ? ['claude-code', 'ses-of-ann'] : [undefined, undefined], entry.kind);
+  assert.deepEqual(Object.keys(reported).filter((key) => key !== 'agent' && key !== 'session').sort(), REPORTED_KEYS);
   assert.deepEqual([reported.interface, reported.program, reported.terminal, reported.ssh], ['cli', 'vigivela', false, false], entry.kind);
   assert.equal(typeof reported.user, 'string');
   assert.equal(entry.actor, `person:${reported.user}`, entry.kind);
@@ -117,7 +120,10 @@ test('each act a person sends leaves one entry with the caller, its project and 
   // A decision on a state the order has left is refused, and leaves its entry with the code.
   const stale = await decide(d, 'approve', orderId, proposed.stateVersion - 1);
   assert.equal(stale.json<ErrorRecord>().error.code, 'stale_state');
+  // This one is given in the session of a coding agent.
+  Object.assign(d.sb.env, SESSION);
   await decideOk(d, 'approve', orderId, proposed.stateVersion);
+  for (const name of Object.keys(SESSION)) delete d.sb.env[name];
   await until(d, orderId, 'the closure', inState('closed'));
   // A question waits with a brief: what `status` prints of it at that state version is what the reply's entry keeps.
   const asked = await submit(d, 'Answer the question first');
@@ -216,6 +222,8 @@ test('each act a person sends leaves one entry with the caller, its project and 
   // The report's interventions name the act and its caller.
   const closed = (await report(d, orderId)).report;
   const approval = closed?.interventions.events.find((i) => i.kind === 'approval');
+  assert.match((await runCli(d.sb, d.project, ['report', orderId])).stdout, /^ {2}of these: +1 given in a session of Claude Code \(approval\)$/m);
+  assert.match((await runCli(d.sb, d.project, ['journal'])).stdout, /not over SSH, in a session of Claude Code ses-of-ann\)/);
   assert.equal(approval?.act, approve.entryId);
   assert.deepEqual(approval?.caller, approve.caller);
 
