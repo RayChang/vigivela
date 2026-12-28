@@ -17,7 +17,8 @@ The user's word, 2026-12-27: "approve", to the question whether to design the ne
 - [x] Slice 3, all faults in one round
 - [x] Slice 4, ran or only read
 - [x] The specification, README, the knowledge base, `tasks/open-items.md`, version 0.6.0
-- [ ] Slice 5: fresh verifier, both suites once, one real order with a planted fault
+- [x] Slice 5: fresh verifier, both suites, one real order whose first candidate fails a check
+- [ ] The release, on the user's word: develop, main, tag v0.6.0, both machines
 
 ## Dispatch
 
@@ -38,10 +39,24 @@ Not split. The slices are one chain over the same files (`src/engine/engine.ts`,
 - **Where the first look only read a point and the second ran it,** the point stands on the second's look.
 - **The evaluator's question changed,** so each evaluator is tried once more with the shipped cases before its next order (`SHIPPED_DIGEST`).
 
+- **What the verifier found (FAIL, then put right in `0413116`):** the specification said the agent cannot read the history (through a check it can, tried); the worker was not told that files a check hides are missing from its runs; a check accepted during a call that hides a path left the history in reach of that call; a program that dies for another reason was said to have refused the tool; three sentences claimed too much. Two were left as they are: a limit of the subscription met during a look after a failed check makes the order wait with the failure untold until the limit ends, and the first review after the upgrade tries the evaluators first.
+- **The evaluator is not asked to look harder where a check failed.** A half-sentence of that kind was in the first text; the trials found no gain from such a question, so it went.
+
 ## Follow-ups
 
 In `tasks/open-items.md`, section 5, "After the review of the eight real orders".
 
 ## Results
 
-None yet.
+Branch `feature/worker-runs-commands` from `5684760` (0.5.3), version 0.6.0. Nothing pushed.
+
+| Check | Result |
+|---|---|
+| `bun run typecheck` | clean |
+| `bun run test`, Linux, at `58e4762` | 1668 pass, 25 skip, 0 fail, 326.7 s of 350.7 s; time budget ok, exit 0 |
+| `bun run test`, Mac, at `58e4762` | 1643 pass, 50 skip, 0 fail, 152.7 s of 156.3 s; time budget ok, exit 0. The run before it was red: 3 fail, stand-ins that did not give the evaluator's new answer |
+| `scripts/live-claude-code.ts`, Claude Code 2.1.358 on a subscription | all 10 checks, on Linux and on the Mac: the agent had the check run while it worked |
+| `live/order.ts`, Linux | `live/order-linux.json`: nobody asked; the worker had `tests` run in both rounds; the hidden check failed the first candidate, both evaluators looked all the same; the second candidate passed and waits as a branch 354 s after it was placed; both evaluators said `ran` of the one point they judged |
+| the same, first try | `live/order-1-question.json`: the worker saw from the check's command that the fault lay outside the project and asked, which is right; the script then hid the cause |
+
+Not tried: a real order with Codex or the model API; a real evaluator that only reads (no real `how: read` was seen); a kill of the service in the middle of a worker's run; the gain in a project of real size, which only the next orders can show. The Mac's whole run is 3.6 s below its ceiling.
