@@ -253,7 +253,7 @@ test('a skill is told by what it is for where the executor finds its text, and i
   const [section = ''] = contextSection({ context });
   assert.match(section, /## AGENTS\.md \(instructions\)\n\n# Rules\n\n## old\/SKILL\.md \(skill\)\n\n# Refunds\n\n## Skills to open when you need them\n\n[^\n]*open its file and read it whole[^\n]*\n\n- refunds, in `\.agents\/skills\/refunds\/SKILL\.md`: How refunds are made\./);
   const [kept = ''] = contextSection(keptRequest({ context }));
-  assert.match(kept, /- refunds, in `\.agents\/skills\/refunds\/SKILL\.md`: \[The content of/);
+  assert.match(kept, /- refunds, in `\.agents\/skills\/refunds\/SKILL\.md`: \[What it says it is for is not kept here, and its content was not sent/);
   assert.doesNotMatch(kept, /How refunds are made|# Rules/);
   assert.doesNotMatch(contextSection({ context: context.slice(1) })[0] ?? '', /Skills to open/);
 });

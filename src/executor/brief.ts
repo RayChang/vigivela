@@ -379,7 +379,8 @@ const SKILLS_TO_OPEN = `Each of these is a guide of this project for one kind of
 
 // What the kept copy of a call's text holds in place of a document given as context (the audit trail, slice 3): its
 // path and digest, never its content, which is the project's (the attempt records both in `context_versions`).
-export function documentLine(d: Pick<ContextDocument, 'path' | 'digest'>): string {
+export function documentLine(d: Pick<ContextDocument, 'path' | 'digest' | 'toOpen'>): string {
+  if (d.toOpen) return `[What it says it is for is not kept here, and its content was not sent; it was the file with digest ${d.digest}.]`;
   return `[The content of ${d.path} is not kept here; it was the file with digest ${d.digest}.]`;
 }
 
