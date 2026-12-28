@@ -1,8 +1,8 @@
 // Holdout checks: a registered check may name project paths that only the
-// check and the judges may see (`hidden`). The worker and the resolver are
-// kept from them, nobody who writes may change them, and when such a check
-// fails, what the worker is told holds the check's name and what passing
-// shows, never its output.
+// check itself may see (`hidden`). Every model is kept from them, nobody who
+// writes may change them, and when a check fails in a project that has such a
+// check, what the worker is told holds the check's name and what passing
+// shows, never its output: at a review every check runs where those files lie.
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, parse, relative, sep } from 'node:path';
 import type { CheckSet, CommandCheck, Criterion, CriterionReview, Deliverable, Review } from '../core/contracts.ts';
@@ -145,22 +145,32 @@ export function hiddenFailure(name: string, expected: string): string {
   return `${name} (hidden check) failed. Passing shows: ${expected}`;
 }
 
+// Why the worker is not told what a check printed that hides nothing itself.
+export const KEPT_BACK = 'What it printed is kept back: at the review it runs where the files lie that another check hides.';
+
 // The worker's copy of one criterion's review: for a hidden check that did not
-// pass, the evidence says only that sentence and holds no run.
-export function workerCriterion(review: CriterionReview, criterion: Criterion | undefined): CriterionReview {
+// pass, the evidence says only that sentence and holds no run. Where any
+// accepted check hides a path (`hides`), another check keeps what it ended
+// with, and gives no output either: a project's whole test suite runs the
+// hidden tests as well, and what the worker wrote runs in it.
+export function workerCriterion(review: CriterionReview, criterion: Criterion | undefined, hides: boolean): CriterionReview {
   const check = criterion?.check;
-  if (!criterion || !check || check.kind !== 'command' || !isHiddenCheck(check) || !review.evidence) return review;
+  if (!criterion || !check || check.kind !== 'command' || !review.evidence) return review;
+  const own = isHiddenCheck(check);
+  // An evaluator's own runs find nothing of the hidden files.
+  if (!own && (!hides || review.evidence.tool === 'evaluator')) return review;
   // A pass keeps what it observed but not the output of its runs.
   if (review.result !== 'fail' && review.result !== 'unverified') {
     return { ...review, evidence: { ...review.evidence, runs: [] } };
   }
-  return { ...review, evidence: { ...review.evidence, observed: hiddenFailure(check.name, criterion.expected), runs: [] } };
+  const observed = own ? hiddenFailure(check.name, criterion.expected) : `${review.evidence.observed} ${KEPT_BACK} Passing shows: ${criterion.expected}`;
+  return { ...review, evidence: { ...review.evidence, observed, runs: [] } };
 }
 
 // The worker's copy of a review (and the resolver's): the same review, with no
-// output of a hidden check. The stored review is not changed.
-export function workerReview(review: Review, criteria: readonly Criterion[]): Review {
-  return { ...review, criteria: review.criteria.map((c) => workerCriterion(c, criteria.find((x) => x.id === c.criterionId))) };
+// output that could hold what a check hides. The stored review is not changed.
+export function workerReview(review: Review, criteria: readonly Criterion[], hides: boolean): Review {
+  return { ...review, criteria: review.criteria.map((c) => workerCriterion(c, criteria.find((x) => x.id === c.criterionId), hides)) };
 }
 
 // Why a tool criterion may not read a hidden path: what it reports would tell

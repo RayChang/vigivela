@@ -2458,9 +2458,9 @@ export class Engine {
     const { row, claim, attempt, grant, limits } = claimed;
     this.faultAt('work_error', row.orderId);
     const revision = getRevision(this.db, row.orderId, row.revision);
-    // The worker's copy of the review: no output of a hidden check.
+    // The worker's copy of the review: no output that could hold what a check hides.
     const lastReview = this.lastReview(row);
-    const priorReview: Review | null = lastReview && revision ? workerReview(lastReview, revision.workOrder.criteria) : lastReview;
+    const priorReview: Review | null = lastReview && revision ? workerReview(lastReview, revision.workOrder.criteria, this.hides(row.projectId)) : lastReview;
     // Why the person sent the work back: a returned candidate or a returned change proposal. Or that a change was made.
     const returned = listEvents(this.db, row.orderId)
       .filter((e) => e.revision === row.revision && (RETURN_KINDS.includes(e.kind) || e.kind === 'change_admitted' || givenAttempts(e) > 0))
@@ -3847,7 +3847,7 @@ export class Engine {
       } else if (failed.length > 0) {
         // A change that was left out may be why a criterion fails: the executor is told.
         const leftOut = attempt.import?.leftOut ?? [];
-        const reason = `Review ${sequence}: ${passed}/${review.total} criteria pass. Failed: ${failed.map((c) => `${c.criterionId} (${failureDetail(workerCriterion(c, revision.workOrder.criteria.find((x) => x.id === c.criterionId)))})`).join('; ')}${leftOutNote(leftOut)}`;
+        const reason = `Review ${sequence}: ${passed}/${review.total} criteria pass. Failed: ${failed.map((c) => `${c.criterionId} (${failureDetail(workerCriterion(c, revision.workOrder.criteria.find((x) => x.id === c.criterionId), this.hides(row.projectId)))})`).join('; ')}${leftOutNote(leftOut)}`;
         const limits = remainingLimits(this.db, row.orderId, grant);
         // With rules in force the work loop has caps of its own: so many
         // reviews of one order, and two in a row that fail the same criteria.
@@ -4574,7 +4574,7 @@ export class Engine {
             criteria: asked,
             artifacts: told,
             removed: this.takenOut(row.orderId, root),
-            evidence: checks.criteria.filter((c) => !askedIds.has(c.criterionId)).map((c) => workerCriterion(c, workOrder.criteria.find((x) => x.id === c.criterionId))),
+            evidence: checks.criteria.filter((c) => !askedIds.has(c.criterionId)).map((c) => workerCriterion(c, workOrder.criteria.find((x) => x.id === c.criterionId), this.hides(row.projectId))),
             mayRun,
             context: documents,
             answers: listWorkAnswers(this.db, row.orderId, row.revision),
@@ -4650,6 +4650,7 @@ export class Engine {
     return lookTwice({
       workOrder,
       checked: checks.criteria,
+      hides: this.hides(row.projectId),
       before: listReviews(this.db, row.orderId, row.revision).at(-1) ?? null,
       first: { adapter: evaluator, effort: null, weaker: () => false },
       second: async () => {
@@ -5377,7 +5378,7 @@ export class Engine {
           workOrder: { ...revision.workOrder, authorization: grant },
           block: { kind: block.kind, attempt: block.attempt, facts: block.facts, steps: block.steps },
           question: question && (category === 'fact_about_project' || category === 'choice_within_agreement') ? { question: question.text, evidence: question.evidence, category } : null,
-          reviews: listReviews(this.db, row.orderId).map((r) => workerReview(r, getRevision(this.db, row.orderId, r.revision)?.workOrder.criteria ?? [])),
+          reviews: listReviews(this.db, row.orderId).map((r) => workerReview(r, getRevision(this.db, row.orderId, r.revision)?.workOrder.criteria ?? [], this.hides(row.projectId))),
           answers: base.answers,
           context: base.context,
           checks: base.checks,
@@ -5860,7 +5861,8 @@ export class Engine {
       if (fresh.stateVersion !== row.stateVersion) return;
       const events = listEvents(this.db, row.orderId);
       const attempt = listAttempts(this.db, row.orderId, row.revision, 'execute').at(-1);
-      const failed = this.lastReview(row)?.criteria.filter((c) => c.result === 'fail') ?? [];
+      // Which paths an output names is told on, so it is read as the worker may know it.
+      const failed = (this.lastReview(row)?.criteria ?? []).filter((c) => c.result === 'fail').map((c) => workerCriterion(c, current.criteria.find((x) => x.id === c.criterionId), this.hides(row.projectId)));
       const call = await this.callRole({
         row,
         executor,
@@ -6434,7 +6436,7 @@ export class Engine {
         workOrder: c.contract,
         criteria: asked,
         artifacts,
-        evidence: checks.criteria.filter((x) => !askedIds.has(x.criterionId)).map((x) => workerCriterion(x, c.contract.criteria.find((y) => y.id === x.criterionId))),
+        evidence: checks.criteria.filter((x) => !askedIds.has(x.criterionId)).map((x) => workerCriterion(x, c.contract.criteria.find((y) => y.id === x.criterionId), this.hides(projectId))),
         mayRun: run.rules.acceptance.evaluatorMayRun,
         context: this.contextFor(projectId).documents,
         answers: listWorkAnswers(this.db, c.orderId, c.revision),
@@ -6525,6 +6527,11 @@ export class Engine {
     const project = getProjectById(this.db, projectId);
     if (!project) throw new Error(`Project ${projectId} does not exist.`);
     return project;
+  }
+
+  // Whether an accepted check of the project hides a path.
+  private hides(projectId: ProjectId): boolean {
+    return hiddenPathsOf(latestCheckSet(this.db, projectId)).length > 0;
   }
 
   // A document under a hidden path of a holdout check is left out: no role that reads is given it.

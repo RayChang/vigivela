@@ -440,7 +440,7 @@ export function runnableSection(request: Pick<ExecutorRequest, 'runnable'>): str
         ...(own.length > 0 ? [`The service runs these on what you deliver, and sends the work back where one fails. Have each run once your work is there, before you answer "done", and put right what it finds:\n${bullets(own)}`] : []),
         ...(others.length > 0 ? [`${own.length > 0 ? 'The project has these too, which are no part of this order. Have one run only where it helps you' : 'None of these is part of this order. Have one run where it helps you'}:\n${bullets(others)}`] : []),
         ...(runnable.withoutGit ? ["The project's version control is out of reach of these runs: a check that asks git can fail here and pass in the service's own review. Do not change your work for that."] : []),
-        ...(runnable.withoutHidden ? ["Files that a check keeps from you, and the project's version control, are out of reach of these runs: a check that needs them can fail here and pass in the service's own review. Do not change your work for that."] : []),
+        ...(runnable.withoutHidden ? ["Files that a check keeps from you, and the project's version control, are out of reach of these runs: a check that needs them can fail here and pass in the service's own review. Do not change your work for that. What a check printed in the service's review is not told to you in this project: have it run here to see."] : []),
         'Say in your summary which you had run, and which still fail and why. It decides nothing: the service runs its checks again. If you find no such tool, go on without it.',
       ].join('\n\n'),
     ),

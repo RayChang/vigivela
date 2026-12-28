@@ -10,7 +10,7 @@ import { SCHEMA_VERSION, type CheckEvidence, type CheckSet, type CommandCheck, t
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
 import { digestOf } from '../../src/core/workspace.ts';
 import { reviewCriteria, takeBaseline } from '../../src/engine/checks.ts';
-import { hiddenAt, hiddenDeliverableProblems, hiddenFailure, hiddenPathsOf, hiddenPlaces, hiddenToolProblems, hiddenWriteRefusal, type HiddenPath, workerCriterion, workerReview } from '../../src/engine/holdout.ts';
+import { hiddenAt, hiddenDeliverableProblems, hiddenFailure, hiddenPathsOf, hiddenPlaces, hiddenToolProblems, hiddenWriteRefusal, KEPT_BACK, type HiddenPath, workerCriterion, workerReview } from '../../src/engine/holdout.ts';
 import { listProjectDir, readProjectFile, ViewRefusal } from '../../src/engine/projectview.ts';
 import { draftProblems, notRunNow, resolveCriteria, writeRefusal } from '../../src/engine/registered.ts';
 import { additions } from '../../src/engine/sandbox-runtime.ts';
@@ -127,7 +127,7 @@ test('the worker\'s copy of a criterion: a failed or unverified hidden check say
   const sentence = hiddenFailure('holdout', 'The hidden expectation holds.');
   const h = criterion('H', holdout, 'The hidden expectation holds.');
   for (const result of ['fail', 'unverified'] as const) {
-    const copy = workerCriterion(reviewOf('H', result, 'exit 1.'), h);
+    const copy = workerCriterion(reviewOf('H', result, 'exit 1.'), h, true);
     assert.equal(copy.result, result);
     assert.equal(copy.evidence?.observed, sentence);
     assert.deepEqual(copy.evidence?.runs, []);
@@ -135,16 +135,33 @@ test('the worker\'s copy of a criterion: a failed or unverified hidden check say
     assert.equal(copy.evidence?.args.check, 'holdout', 'the rest of the evidence stays');
   }
   // A pass keeps what it observed and not the output of its runs.
-  const passed = workerCriterion(reviewOf('H', 'pass', 'exit 0.'), h);
+  const passed = workerCriterion(reviewOf('H', 'pass', 'exit 0.'), h, true);
   assert.equal(passed.evidence?.observed, 'exit 0.');
   assert.deepEqual(passed.evidence?.runs, []);
-  // A check that hides nothing, a tool criterion, and a criterion the revision does not hold are untouched.
+  // Where no accepted check hides a path, a check that hides nothing, a tool criterion, and a criterion the revision does not hold are untouched.
   const visible = reviewOf('P', 'fail', 'exit 1.');
-  assert.deepEqual(workerCriterion(visible, criterion('P', plain)), visible);
-  assert.deepEqual(workerCriterion(visible, { id: 'P', expected: 'x', check: { kind: 'tool', tool: 'file_exists', path: 'a' } }), visible);
-  assert.deepEqual(workerCriterion(visible, undefined), visible);
+  assert.deepEqual(workerCriterion(visible, criterion('P', plain), false), visible);
+  assert.deepEqual(workerCriterion(visible, { id: 'P', expected: 'x', check: { kind: 'tool', tool: 'file_exists', path: 'a' } }, true), visible);
+  assert.deepEqual(workerCriterion(visible, undefined, true), visible);
   const noEvidence: CriterionReview = { ...visible, evidence: null };
-  assert.deepEqual(workerCriterion(noEvidence, h), noEvidence);
+  assert.deepEqual(workerCriterion(noEvidence, h, true), noEvidence);
+});
+
+test('while any accepted check hides a path, no check gives its output to the worker: at a review it finds the hidden files', () => {
+  const p = criterion('P', plain, 'The suite passes.');
+  for (const result of ['fail', 'unverified'] as const) {
+    const copy = workerCriterion(reviewOf('P', result, 'plain: exit 1.'), p, true);
+    assert.equal(copy.result, result);
+    assert.equal(copy.evidence?.observed, `plain: exit 1. ${KEPT_BACK} Passing shows: The suite passes.`);
+    assert.deepEqual(copy.evidence?.runs, []);
+  }
+  const passed = workerCriterion(reviewOf('P', 'pass', 'plain: exit 0.'), p, true);
+  assert.equal(passed.evidence?.observed, 'plain: exit 0.');
+  assert.deepEqual(passed.evidence?.runs, []);
+  // What an evaluator says of the point comes from its own runs, which find nothing hidden.
+  const judged = reviewOf('P', 'fail', 'The page is empty.');
+  const own: CriterionReview = { ...judged, evidence: judged.evidence && { ...judged.evidence, tool: 'evaluator' } };
+  assert.deepEqual(workerCriterion(own, p, true), own);
 });
 
 test('the worker\'s copy of a review leaves the stored review as it is', () => {
@@ -160,7 +177,7 @@ test('the worker\'s copy of a review leaves the stored review as it is', () => {
     createdAt: NOW,
   };
   const before = JSON.stringify(review);
-  const copy = workerReview(review, [criterion('H', holdout, 'The hidden expectation holds.'), criterion('P', plain)]);
+  const copy = workerReview(review, [criterion('H', holdout, 'The hidden expectation holds.'), criterion('P', plain)], false);
   assert.equal(JSON.stringify(review), before, 'the stored review is not changed');
   assert.equal(copy.criteria[0]?.evidence?.observed, hiddenFailure('holdout', 'The hidden expectation holds.'));
   assert.equal(copy.criteria[1]?.evidence?.observed, 'exit 2.');
@@ -171,7 +188,7 @@ test('the worker\'s copy of a review leaves the stored review as it is', () => {
 test('the brief says the sentence for a hidden check and the return reason as given, with no output', () => {
   const sentence = hiddenFailure('holdout', 'The hidden expectation holds.');
   const review: Review = { reviewId: 'rev_1', revision: 1, attempt: 1, candidate: 1, artifacts: [], criteria: [reviewOf('H', 'fail', 'exit 1.')], passed: 0, total: 1, createdAt: NOW };
-  const copy = workerReview(review, [criterion('H', holdout, 'The hidden expectation holds.')]);
+  const copy = workerReview(review, [criterion('H', holdout, 'The hidden expectation holds.')], true);
   const request = { returnReason: `Review 1: 0/1 criteria pass. Failed: H (${sentence})`, priorReview: copy, priorResolution: null } as unknown as ExecutorRequest;
   const text = returnedSection(request).join('\n');
   assert.ok(text.includes(`Failed: H (${sentence})`), text);

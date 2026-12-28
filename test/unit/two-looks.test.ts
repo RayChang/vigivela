@@ -39,6 +39,7 @@ async function play(workOrder: WorkOrder, ways: Way[], before: CriterionReview[]
   const input: LooksInput = {
     workOrder,
     checked: workOrder.criteria.map((c) => (c.check.kind === 'human' ? open(c.id) : c.id === failed ? fails(c.id) : passes(c.id))),
+    hides: false,
     before: before ? { criteria: before } : null,
     first: looker(ways[0] as Way),
     second: async () => ways.slice(1).map(looker),

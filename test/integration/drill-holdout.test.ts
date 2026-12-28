@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ExecutorRequest } from '../../src/executor/adapter.ts';
+import { KEPT_BACK } from '../../src/engine/holdout.ts';
 import { returnedSection } from '../../src/executor/brief.ts';
 import type { ErrorRecord, Review } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
@@ -237,11 +238,20 @@ for (const engine of ENGINES) {
 
 // --- 2. A failure tells the name and what passing shows -----------------------------------------------------
 
-test('a hidden check fails: the worker is told its name and what passing shows, in the prior review, the return reason and the brief, never the output; the person sees the output', async () => {
+// A check that hides nothing and prints what it finds under test/, as a project's whole test suite does.
+const SUITE = { name: 'suite', expected: 'Every test passes.', run: ['sh', 'tools/suite.sh'], dependsOn: ['tools'] };
+const WITH_SUITE: Record<string, string> = {
+  ...FILES,
+  'tools/suite.sh': 'cat test/visible.txt test/holdout/expect.txt\nexit 1\n',
+  [CHECKS]: checksFile([{ name: 'holdout', expected: EXPECTED, run: ['sh', 'tools/check.sh'], dependsOn: ['tools'], hidden: HIDDEN }, SUITE]),
+};
+
+test('a hidden check fails: the worker is told its name and what passing shows, in the prior review, the return reason and the brief, never the output, nor that of another check, which finds the hidden files too; the person sees the output', async () => {
+  const criteria = [hiddenCriterion(), { id: 'S', expected: 'Every test passes.', check: { kind: 'command', name: 'suite' } }];
   const { executorScript, requests } = await recording([
-    { match: 'fail hidden', intake: [{ respond: 'proposal', proposal: holdoutProposal({ budget: budget(2) }) }], execute: [WRONG, WRONG] },
+    { match: 'fail hidden', intake: [{ respond: 'proposal', proposal: holdoutProposal({ criteria, budget: budget(2) }) }], execute: [WRONG, WRONG] },
   ]);
-  const d = await setup(executorScript);
+  const d = await setup(executorScript, WITH_SUITE);
   const orderId = await approved(d, 'fail hidden');
   const blocked = await until(d, orderId, 'the block', inState('blocked'));
 
@@ -253,6 +263,8 @@ test('a hidden check fails: the worker is told its name and what passing shows, 
   assert.equal(h?.evidence?.observed, SENTENCE);
   assert.deepEqual(h?.evidence?.runs, []);
   assert.match(String(second?.returnReason), new RegExp(`H \\(${SENTENCE.replace(/[().]/g, '\\$&')}\\)`));
+  // The other check: that it failed and what passing shows, and why no more.
+  assert.equal(prior.criteria.find((c) => c.criterionId === 'S')?.evidence?.observed, `suite: exit 1. ${KEPT_BACK} Passing shows: Every test passes.`);
   // Nothing the worker was given holds the output.
   assert.equal(JSON.stringify(second).includes(SECRET), false, 'the second request');
   assert.equal(JSON.stringify(second).includes('needs '), false);
@@ -268,6 +280,7 @@ test('a hidden check fails: the worker is told its name and what passing shows, 
   const stored = blocked.latestReview?.criteria.find((c) => c.criterionId === 'H');
   assert.equal(stored?.evidence?.runs?.[0]?.outputTail, `needs ${SECRET}\n`);
   assert.match(stored?.evidence?.observed ?? '', /exit 1/);
+  assert.equal(blocked.latestReview?.criteria.find((c) => c.criterionId === 'S')?.evidence?.runs?.[0]?.outputTail, `visible\n${SECRET}\n`);
   const rows = queryDb<{ evidence: string }>(d.sb, 'SELECT evidence FROM criterion_results WHERE criterion_id = ?', 'H');
   assert.equal(rows.length, 2);
   for (const row of rows) assert.ok(row.evidence.includes(`needs ${SECRET}`), 'the stored review keeps the output of both reviews');

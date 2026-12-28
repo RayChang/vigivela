@@ -1,6 +1,6 @@
 # 0.6.1: eight faults that real orders showed
 
-Status: **draft of 2026-12-28, not agreed yet,** corrected after the check by a fresh agent (`review.md`). That check could not use `/cove`, which only a person can start. Nothing is built before the user agrees. Branch `bugfix/order-small-faults`, from `develop` at `8597fe5` (0.6.0).
+Status: **agreed by the user on 2026-12-28,** after the check by a fresh agent (`review.md`; it could not use `/cove`, which only a person can start), with the sentences of the specification below and six small orders on the plan's quota for item 7. Branch `bugfix/order-small-faults`, from `develop` at `8597fe5` (0.6.0).
 
 Each item is on `tasks/open-items.md` (section 5) and was named to the user on 2026-12-28. Nothing here is a new command. **Tried** means seen in a run on 2026-12-28 (`trials/results.md`); **read** means seen in the code only.
 

@@ -23,6 +23,8 @@ export interface LooksInput {
   workOrder: WorkOrder;
   // What the checks that need no judgment gave. Some may have failed; none is `unverified`.
   checked: readonly CriterionReview[];
+  // Whether an accepted check of the project hides a path (see workerCriterion).
+  hides: boolean;
   // The review before this one of the same agreement.
   before: Pick<Review, 'criteria'> | null;
   first: Looker;
@@ -119,7 +121,7 @@ export async function lookTwice(input: LooksInput): Promise<Looks> {
   const own = evaluatorCriteria(input.workOrder);
   const first = own.length > 0 ? await look(1, [input.first], own) : null;
   if (first && 'kind' in first) return first;
-  const second = await look(2, await input.second(), secondLookCriteria(input.workOrder, input.checked));
+  const second = await look(2, await input.second(), secondLookCriteria(input.workOrder, input.checked, input.hides));
   if ('kind' in second) return second;
 
   const made = [first, second].flatMap((d) => (d?.reviews ? [d] : []));

@@ -7,9 +7,10 @@ import type { ExecutorRequest } from '../executor/adapter.ts';
 import { covers } from '../project/checks-file.ts';
 import type { Database } from '../store/database.ts';
 import { getRevision, listEvents, type OrderEvent } from '../store/engine.ts';
+import { latestCheckSet } from '../store/checks.ts';
 import { listReviews } from '../store/execution.ts';
 import type { OrderRow } from '../store/orders.ts';
-import { workerReview } from './holdout.ts';
+import { hiddenPathsOf, workerReview } from './holdout.ts';
 
 export const GOES_ON = 'goes_on';
 export const TOOK_OVER = 'took_over';
@@ -57,7 +58,7 @@ export function goingOnFor(db: Database, order: OrderRow, from: OrderRow): Pick<
   const took = tookOver(db, order.orderId);
   const review = listReviews(db, order.orderId).length > 0 ? undefined : listReviews(db, from.orderId).at(-1);
   const criteria = review ? (getRevision(db, from.orderId, review.revision)?.workOrder.criteria ?? []) : [];
-  const found = (review ? workerReview(review, criteria).criteria : [])
+  const found = (review ? workerReview(review, criteria, hiddenPathsOf(latestCheckSet(db, order.projectId)).length > 0).criteria : [])
     .filter((c) => c.result !== 'pass')
     .map((c) => `${criteria.find((x) => x.id === c.criterionId)?.expected ?? c.criterionId} (${c.result}${c.evidence ? `: ${c.evidence.observed}` : ''})`);
   return {

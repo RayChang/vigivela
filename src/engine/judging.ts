@@ -233,13 +233,13 @@ export function acceptedTogether(results: readonly Accepted[], since: readonly s
 
 // What the second look is asked about: the evaluator's criteria, as at the first. Where there is none, what programs
 // checked, with what they found; and where there is none of that either, what is left to a person, of which only a fault counts.
-export function secondLookCriteria(workOrder: WorkOrder, checked: readonly CriterionReview[]): JudgeCriterion[] {
+export function secondLookCriteria(workOrder: WorkOrder, checked: readonly CriterionReview[], hides: boolean): JudgeCriterion[] {
   const judged = evaluatorCriteria(workOrder);
   const own = workOrder.criteria.filter((c) => c.from === undefined);
   if (judged.some((j) => own.some((c) => c.id === j.criterionId))) return judged;
   const byProgram = own.filter((c) => !isHuman(c));
-  // Of a check with hidden paths, only what the worker may know.
-  const shownOf = (c: Criterion): CriterionReview | undefined => checked.filter((r) => r.criterionId === c.id).map((r) => workerCriterion(r, c))[0];
+  // Only what the worker may know of a check, where one hides a path.
+  const shownOf = (c: Criterion): CriterionReview | undefined => checked.filter((r) => r.criterionId === c.id).map((r) => workerCriterion(r, c, hides))[0];
   const mine = (byProgram.length > 0 ? byProgram : own).map((c) => ({
     criterionId: c.id,
     expected: c.expected,
