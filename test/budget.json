@@ -144,8 +144,9 @@
           "ceiling": 5.8
         },
         "test/integration/drill-import-scope.test.ts": {
-          "measured": 7.66,
-          "ceiling": 12.7
+          "measured": 12.78,
+          "ceiling": 19.2,
+          "reason": "a test of 0.6.1 copies a project slowly on purpose for three orders (about 5 s): it shows what the service does while a copy is half made, and with less time in between it would miss that moment on a busy machine"
         },
         "test/integration/drill-journal.test.ts": {
           "measured": 3.88,
@@ -813,8 +814,9 @@
           "ceiling": 5.7
         },
         "test/integration/drill-import-scope.test.ts": {
-          "measured": 7.73,
-          "ceiling": 12.8
+          "measured": 11.71,
+          "ceiling": 17.6,
+          "reason": "a test of 0.6.1 copies a project slowly on purpose for three orders (about 5 s): it shows what the service does while a copy is half made, and with less time in between it would miss that moment on a busy machine"
         },
         "test/integration/drill-journal.test.ts": {
           "measured": 3.9,
