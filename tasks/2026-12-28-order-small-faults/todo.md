@@ -1,10 +1,11 @@
 # 0.6.1: eight faults that real orders showed
 
-Asked for on 2026-12-28: write the design, then have a fresh agent check it with `/cove`. The design is `design.md`, the trials behind it `trials/results.md`, the check `cove.md`.
+Asked for on 2026-12-28: write the design, then have a fresh agent check it with `/cove`. The design is `design.md`, the trials behind it `trials/results.md`, the check `review.md`.
 
 - [x] Read the code for each of the eight; try what could be tried (`trials/results.md`)
 - [x] Write the design
-- [ ] A fresh agent checks it with `/cove`; correct it by what was found; keep the outcome in `cove.md`
+- [x] A fresh agent checked it (`review.md`), and it was corrected by what was found
+- [ ] `/cove` itself: only the user can start it (`disable-model-invocation`); their choice
 - [ ] The user agrees to the design and to the sentences of the specification
 - [ ] Slices 1, 3, 2 + 5 + 8, 4, 6, 7 (each red first, committed when done)
 - [ ] A fresh verifier; the whole suite once on both machines; one real order

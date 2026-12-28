@@ -9,6 +9,7 @@ On this server (Linux, Bun 1.4.5), against `8597fe5`. Throwaway projects and sta
 | the same with `--main-line develop`, then `--deliver branch` again without it | `develop`, then **back to `main`** |
 | Copy, compare and remove 54,000 files of 28 KB (1.5 GB) as today, twice | 15.3 / 5.4 / 1.1 s and 13.8 / 5.7 / 1.0 s, the service held all the while |
 | The same walks with a pause after every 25 ms of work, and another process that asked on a socket all the while | Copy 14.1 s, comparison 5.6 s; 784 answers, the slowest 39 ms, 5.2 ms on average |
+| The copy as Codex needs it (each file through a checked descriptor), as today and with the pauses (added after the review) | 16.2 s and 16.3 s; with the pauses never more than 30 ms without a turn for others |
 | Removal with the asynchronous `rm` | 1.0 s; 99 of about 101 ticks of a 10 ms timer came through |
 | `vigivela doctor` on both machines of the user | "ok: No program is named that tells you of a waiting order" on both |
 
