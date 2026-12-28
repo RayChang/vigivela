@@ -15,8 +15,10 @@ import type {
   CriterionReview,
   Deliverable,
   Review,
+  StalePackages,
   ToolCheck,
 } from '../core/contracts.ts';
+import { staleWords } from '../core/words.ts';
 import { digestOf, resolveForRead, WorkspacePathError } from '../core/workspace.ts';
 import { overlaps } from '../project/checks-file.ts';
 import { hiddenAt, hiddenUnread, type HiddenPath } from './holdout.ts';
@@ -91,12 +93,17 @@ const REFUSED = process.platform === 'darwin' ? /\b(EPERM|EROFS)\b|[Oo]peration 
 export const readOnlyNote = (output: string): string | null =>
   REFUSED.test(output) ? 'Its output speaks of a write that was refused: a check sees the project read-only. For one that has to write there, the owner of the project sets "writes": true in .vigivela/checks.json.' : null;
 
+// What is said beside one that failed while other packages were installed than the lock file names. It may have failed for
+// a fault of the files all the same. `own`: the order changed the lock file itself, so the project cannot have them yet.
+export const packagesNote = (stale: StalePackages, own: boolean): string =>
+  `It may have failed for this alone: ${staleWords(stale)}. ${own ? `The order changed ${stale.lock} itself, and nothing can be installed while it is worked on: ${stale.install} in the directory of the order puts them there` : `Once they are installed in the project (${stale.install}), the order has them at its next try`}.`;
+
 // The verdict of a command criterion. The exit status decides: 0 within the
 // time limit passes, anything else fails. `problem` says that the command
 // could not be run as approved. Runs that disagree settle nothing: the
 // criterion is unverified and a person decides; the command is not run again
-// until one run passes. `readOnly`: the project was shown to them read-only.
-export function commandVerdict(check: CommandCheck, runs: readonly CommandRun[], problem: string | null, now: string, readOnly = false): CommandVerdict {
+// until one run passes. `noteOn`: what is to be said beside one that failed.
+export function commandVerdict(check: CommandCheck, runs: readonly CommandRun[], problem: string | null, now: string, noteOn: (run: CommandRun) => string | null = () => null): CommandVerdict {
   const evidence = (passed: boolean, observed: string): CheckEvidence => ({
     tool: 'command',
     args: { check: check.name, run: JSON.stringify(check.run) },
@@ -114,7 +121,7 @@ export function commandVerdict(check: CommandCheck, runs: readonly CommandRun[],
     const disagree = `The ${runs.length} runs of ${check.name} disagree (${outcomes}).`;
     return { evidence: evidence(false, disagree), unverifiable: disagree };
   }
-  const note = readOnly && passes[0] !== true ? (runs.map((run) => readOnlyNote(run.outputTail)).find((found) => found !== null) ?? null) : null;
+  const note = passes[0] === true || runs[0] === undefined ? null : noteOn(runs[0]);
   return { evidence: evidence(passes[0] === true, `${check.name}: ${outcomes}.${note === null ? '' : ` ${note}`}`), unverifiable: null };
 }
 

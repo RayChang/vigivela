@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path';
 import type { OrderPlace, OrderStart } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { landingPath } from '../core/workspace.ts';
+import { LOCK_NAMES, locksIn, staleIn, type LockFiles } from '../project/packages.ts';
 import type { Database } from '../store/database.ts';
 import { markMoved, markTreeReady, markTreeRemoved, orderRequestOf, orderTreeOf, recordKept, requestView, standingTrees, type NewOrderTree, type OrderTreeRow } from '../store/deliveries.ts';
 import { getRevision, listOrderAttempts } from '../store/engine.ts';
@@ -19,7 +20,7 @@ import { listArtifacts } from '../store/execution.ts';
 import { getOrderById, type OrderRow } from '../store/orders.ts';
 import { getProjectById } from '../store/projects.ts';
 import { placeInSeries } from '../store/series.ts';
-import { addOrderTree, branchRef, changeIn, commitLeft, commitPaths, contentOf, copyIgnored, dropEmptyBranch, fileIn, filesChanged, git, joinInto, lookAtRepository, mainLineCommit, notInOrder, ownCommit, projectIn, putOnto, removeOrderTree, rolledUp, setTree, takeIn, type ChangedFiles, type CommitResult, type Inspect, type JoinResult, type PutOnto, type TakeResult } from './repository.ts';
+import { addOrderTree, branchRef, changeIn, commitLeft, commitPaths, contentOf, copyIgnored, dropEmptyBranch, fileIn, filesChanged, git, joinInto, lookAtRepository, mainLineCommit, notInOrder, ownCommit, projectIn, putOnto, renewPackages, removeOrderTree, rolledUp, setTree, takeIn, type ChangedFiles, type CommitResult, type Inspect, type JoinResult, type PutOnto, type TakeResult } from './repository.ts';
 import { mainThere, seenThere } from './remote.ts';
 
 export const branchOf = (orderId: string): string => `vigivela/${orderId}`;
@@ -112,10 +113,16 @@ export class OrderTrees {
     }
     const base = await from(root);
     const left = await notInOrder(root, mainLine, base);
+    const locks: LockFiles = {};
+    for (const name of LOCK_NAMES) {
+      const text = await fileIn(root, look.repository.prefix, base, name).catch(() => null);
+      if (text !== null) locks[name] = new TextDecoder().decode(text);
+    }
+    const packages = staleIn(locks, root);
     const branch = branchOf(orderId);
     return {
       tree: { orderId, ...look.repository, mainLine, base, branch, tree: join(this.base, orderId, 'tree') },
-      start: { branch, mainLine, commit: base, notCommitted: left.files, notCommittedCount: left.fileCount, otherBranch: left.otherBranch, ...(left.commits > 0 ? { notPushed: left.commits } : {}) },
+      start: { branch, mainLine, commit: base, notCommitted: left.files, notCommittedCount: left.fileCount, otherBranch: left.otherBranch, ...(left.commits > 0 ? { notPushed: left.commits } : {}), ...(packages === null ? {} : { packages }) },
     };
   }
 
@@ -133,6 +140,20 @@ export class OrderTrees {
     await this.inTurn(tree.gitDir, () => addOrderTree(root, tree, tree.base));
     await copyIgnored(root, filesIn(tree), this.hidden(), halt);
     markTreeReady(this.db, order.orderId, this.now());
+  }
+
+  // Give an order the packages that are installed in the project now, where those fit its lock file better than the ones
+  // it was made with: the owner has installed what was missing. Only while nobody works in its directory.
+  async renewPackages(order: Pick<OrderRow, 'orderId' | 'projectId'>, halt: () => void): Promise<boolean> {
+    const tree = orderTreeOf(this.db, order.orderId);
+    if (!tree || tree.readyAt === null || tree.removedAt !== null) return false;
+    const files = filesIn(tree);
+    const root = projectRoot(this.db, order.projectId);
+    const locks = locksIn(files);
+    const stale = staleIn(locks, files);
+    if (stale === null || (staleIn(locks, root)?.count ?? 0) >= stale.count) return false;
+    await renewPackages(root, files, join(this.base, order.orderId, 'packages'), this.hidden(), halt);
+    return true;
   }
 
   // Every path the order wrote or removed, by where it really lies: git adds nothing through a link.

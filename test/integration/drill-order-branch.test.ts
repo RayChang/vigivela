@@ -190,6 +190,38 @@ test('the owner goes on in their own files; the accepted result waits on a branc
   assert.equal((await decide(d, 'take', orderId, waiting.stateVersion)).code, EXIT.conflict);
 });
 
+test('packages that are not the ones of the lock file: said when the order is placed and beside the check that fails; once they are installed the order has them', async () => {
+  const lock = JSON.stringify({ lockfileVersion: 1, workspaces: { '': { name: 'app', dependencies: { dep: '^2.0.0' } } }, packages: { dep: ['dep@2.0.0', '', {}, 'sha512-x'] } });
+  const installed = (version: string): Record<string, string> => ({ 'node_modules/dep/package.json': JSON.stringify({ name: 'dep', version }) });
+  const works = { ...edits({ path: 'app.txt', content: 'one\nTWO\nthree\n' }), checks: ['new'] };
+  const drafts = drafted('app.txt', [contains('A', 'app.txt', 'TWO'), { id: 'B', expected: 'it runs', check: { kind: 'command', name: 'new' } }]);
+  (drafts.proposal as { budget: unknown }).budget = { maxTokens: null, maxAttempts: 1 };
+  const d = await onBranches([{ match: 'line', intake: [drafts], execute: [works, works] }], {
+    'bun.lock': lock,
+    ...installed('1.0.0'),
+    '.vigivela/checks.json': checksFile([{ name: 'new', expected: 'it runs', run: ['grep', '-q', '2.0.0', 'node_modules/dep/package.json'], timeoutSeconds: 20 }]),
+  });
+  await acceptChecks(d);
+  const differs = 'he packages installed in the project are not the ones in bun.lock: dep is 1.0.0 and not 2.0.0';
+  assert.ok((await runCli(d.sb, d.project, ['doctor'])).stdout.includes(`T${differs}`));
+  const placed = await runCli(d.sb, d.project, ['submit', 'Change the line']);
+  assert.ok(placed.stdout.includes(`t${differs}. A check can fail for that alone; install them in the project: bun install`), placed.stdout);
+  const orderId = /Order (\S+) saved/.exec(placed.stdout)?.[1] ?? '';
+  await decideOk(d, 'approve', orderId, (await until(d, orderId, 'the proposal', pendingKind('approve_revision'))).stateVersion);
+  const stopped = await until(d, orderId, 'the limit', inState('blocked'));
+  const note = `It may have failed for this alone: t${differs}. Once they are installed in the project (bun install), the order has them at its next try.`;
+  assert.equal(stopped.latestReview?.criteria.find((c) => c.criterionId === 'B')?.evidence?.observed, `new: exit 1. ${note}`);
+  const said = (): string[] => queryDb<{ response: string }>(d.sb, "SELECT response FROM attempts WHERE order_id = ? AND purpose = 'execute' ORDER BY rowid", orderId).map((a) => (JSON.parse(a.response) as { summary: string }).summary);
+  assert.deepEqual(said(), [`| check new: exit 1: ${note}`]);
+
+  await writeFiles(d.project, installed('2.0.0'));
+  await decideOk(d, 'retry', orderId, stopped.stateVersion);
+  await until(d, orderId, 'the result', pendingKind('take_in'));
+  assert.equal(said()[1]?.trim(), '| check new: exit 0:');
+  assert.equal(queryDb(d.sb, "SELECT 1 FROM order_events WHERE order_id = ? AND kind = 'packages_renewed'", orderId).length, 1);
+  assert.equal(git(treeOf(d, orderId), 'status', '--porcelain'), '', 'nothing of it is part of the result');
+});
+
 test('a result sent back is worked on again on its branch; where it and the main line clash nothing is changed; a cancelled order leaves its branch', async () => {
   const requests = join(await makeTempDir('vigivela-asked-'), 'requests.jsonl');
   const d = await onBranches([

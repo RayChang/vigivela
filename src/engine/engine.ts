@@ -101,6 +101,7 @@ import {
 } from '../executor/roles.ts';
 import { CredentialError, type CredentialReader } from '../executor/credentials.ts';
 import { capitalized, placeWord, requestWord } from '../core/words.ts';
+import { locksIn, staleIn, type LockName } from '../project/packages.ts';
 import { inspectFile } from '../project/discovery.ts';
 import { secretsDirOf } from '../project/secrets.ts';
 import { transaction, type Database } from '../store/database.ts';
@@ -177,7 +178,7 @@ import { allCaseIds, endRun, getCase, getRun, insertCase, insertHold, insertRun,
 import { OWNER_PLACES } from '../project/skill.ts';
 import { getProjectById, getSources, projectRoots } from '../store/projects.ts';
 import { NO_SERVICE_SINK, type ServiceError, type ServiceSink } from '../store/journal.ts';
-import { baselineWarnings, changedSinceReview, commandVerdict, readOnlyNote, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
+import { baselineWarnings, changedSinceReview, commandVerdict, packagesNote, readOnlyNote, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
 import { Turns } from './turns.ts';
@@ -259,6 +260,8 @@ interface AskedRun {
   timeoutMs: number;
   wrap: () => ReturnType<Wall['wrap']>;
 }
+
+const sentences = (...said: (string | null)[]): string | null => said.filter((s) => s !== null).join(' ') || null;
 
 // Put the pointer to the version control of the order's worktree into a work copy, for one run of a check: the path it
 // stands at, or null where the agent has made something of that name itself, which stays.
@@ -2430,11 +2433,32 @@ export class Engine {
     if (names.length > 0) this.log(`order ${row.orderId}: takes over ${names.join(', ')}, accepted after it was agreed`);
   }
 
+  // Packages the owner installed since the order's directory was made are put there before it is worked on or checked.
+  private async withNewPackages(row: OrderRow): Promise<void> {
+    const renewed = await this.trees.renewPackages(row, () => {
+      if (this.stopping) throw new Error('The service is stopping.');
+    });
+    if (!renewed) return;
+    transaction(this.db, () => this.note(loadOrder(this.db, row.orderId), 'packages_renewed', 'The packages that are installed in the project now are put into the directory of the order.', {}));
+    this.log(`order ${row.orderId}: has the packages that are installed in the project now`);
+  }
+
+  // What is said of a check that failed with other packages than the lock file in `files` names; null where they are the same.
+  // `before` is where the lock file is as it was before the work that is checked.
+  private packagesNote(orderId: string, files: string, before: string): string | null {
+    const locks = locksIn(files);
+    const stale = staleIn(locks, files);
+    if (stale === null) return null;
+    const lock = stale.lock as LockName;
+    return packagesNote(stale, locks[lock] !== locksIn(before)[lock] || listArtifacts(this.db, orderId).some((a) => a.path === lock));
+  }
+
   private async startExecution(queued: OrderRow): Promise<void> {
     if (this.reconcileIntents(queued)) return;
     const row = loadOrder(this.db, queued.orderId);
     if (row.state !== 'queued') return;
     this.withLaterChecks(row);
+    await this.withNewPackages(row);
     const executor = this.requireExecutor(row.projectId);
     // Authorized for another executor than the one chosen now: not started.
     if (this.authorizedElsewhere(row) !== null) return;
@@ -3808,6 +3832,7 @@ export class Engine {
     // Checks that run a command go first, one at a time. They can take minutes,
     // so the order may be cancelled meanwhile: then nothing is recorded.
     const commandCriteria = revision.workOrder.criteria.filter((c) => c.check.kind === 'command');
+    if (commandCriteria.length > 0) await this.withNewPackages(row);
     const before = commandCriteria.length > 0 ? versionsOnDisk(root, submitted) : null;
     const verdicts = commandCriteria.length > 0 ? await this.runCommandChecks(row, attempt, root, commandCriteria) : new Map<string, CommandVerdict>();
     if (!verdicts) {
@@ -5277,7 +5302,7 @@ export class Engine {
             },
           };
         });
-        const note = writes || ran.exitCode === 0 ? null : readOnlyNote(ran.outputTail);
+        const note = ran.exitCode === 0 ? null : sentences(writes ? null : readOnlyNote(ran.outputTail), this.packagesNote(row.orderId, place, files));
         return note === null ? ran : { ...ran, note };
       } finally {
         if (lent !== null) takeBack(lent);
@@ -6149,7 +6174,7 @@ export class Engine {
       // A check may ask git, as it can in the project itself: a worktree's own metadata lies in the repository it was made from.
       const tree = orderTreeOf(this.db, row.orderId);
       const git = tree?.prefix === '' ? [tree.gitDir] : [];
-      return await this.commandChecksOn({ projectId: row.projectId, projectRoot: this.requireProject(row.projectId).root, source: root, read: git, criteria, signal: controller.signal, recorder: this.orderRecorder(row, attempt), label: `order ${row.orderId}` });
+      return await this.commandChecksOn({ projectId: row.projectId, projectRoot: this.requireProject(row.projectId).root, source: root, read: git, about: () => this.packagesNote(row.orderId, root, root), criteria, signal: controller.signal, recorder: this.orderRecorder(row, attempt), label: `order ${row.orderId}` });
     } finally {
       this.calls.delete(row.orderId);
     }
@@ -6163,6 +6188,8 @@ export class Engine {
     projectRoot: string;
     source: string;
     read?: readonly string[];
+    // What there is to say of the packages beside a check that failed.
+    about?: () => string | null;
     criteria: readonly Criterion[];
     signal: AbortSignal;
     recorder: RunRecorder;
@@ -6270,7 +6297,7 @@ export class Engine {
         this.log(`${label}: criterion ${criterion.id}: ${check.name} ${run.timedOut ? 'timed out' : `ended with ${run.exitCode ?? run.signal}`}`);
         runs.push(run);
       }
-      const verdict = commandVerdict(check, runs, problem, this.now(), !writes);
+      const verdict = commandVerdict(check, runs, problem, this.now(), (run) => sentences(writes ? null : readOnlyNote(run.outputTail), input.about?.() ?? null));
       if (!refused) ran.set(check.name, verdict);
       verdicts.set(criterion.id, verdict);
     }

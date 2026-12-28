@@ -10,7 +10,7 @@
 // that would touch what they have not committed is refused by it).
 import { execFile } from 'node:child_process';
 import { constants, existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
-import { chmod, copyFile, lstat, mkdir, readdir, rm, symlink } from 'node:fs/promises';
+import { chmod, copyFile, lstat, mkdir, readdir, rename, rm, symlink } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import type { Found } from './secret-search.ts';
 import { samePath } from './wall.ts';
@@ -271,8 +271,8 @@ export async function dropEmptyBranch(root: string, branch: string, base: string
 // worktree of its own, what is not a file, a link or a directory, and what the
 // tree holds already. Returns how many files were copied. `halt` is asked at
 // each directory: it throws where the copy is no longer wanted.
-export async function copyIgnored(root: string, into: string, hidden: readonly string[], halt: () => void = () => {}): Promise<number> {
-  const listed = parts(await gitOrThrow(root, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z', '--', '.']));
+export async function copyIgnored(root: string, into: string, hidden: readonly string[], halt: () => void = () => {}, listed?: readonly string[]): Promise<number> {
+  const entries = listed ?? (await ignoredIn(root));
   let copied = 0;
   halt();
   const walk = async (from: string, to: string): Promise<void> => {
@@ -308,12 +308,34 @@ export async function copyIgnored(root: string, into: string, hidden: readonly s
       if (code !== 'EACCES' && code !== 'EPERM' && code !== 'ENOENT') throw error;
     }
   };
-  for (const entry of listed) {
-    const path = entry.replace(/\/$/, '');
-    if (path === '' || isAbsolute(path) || path.split('/').includes('..')) continue;
-    await walk(join(root, path), join(into, path));
-  }
+  for (const path of entries) await walk(join(root, path), join(into, path));
   return copied;
+}
+
+// What git ignores in a project, by path: a directory that is ignored as a whole is one entry.
+async function ignoredIn(root: string): Promise<string[]> {
+  const listed = parts(await gitOrThrow(root, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z', '--', '.']));
+  return listed.map((entry) => entry.replace(/\/$/, '')).filter((path) => path !== '' && !isAbsolute(path) && !path.split('/').includes('..'));
+}
+
+// Put the packages that are installed in the project now in the place of those an order's tree was made with. The copy
+// is made in `beside` first, so that a tree keeps what it has where one cannot be made.
+export async function renewPackages(root: string, into: string, beside: string, hidden: readonly string[], halt: () => void = () => {}): Promise<void> {
+  const packagesIn = async (dir: string): Promise<string[]> => (await ignoredIn(dir)).filter((path) => basename(path) === 'node_modules');
+  await rm(beside, { recursive: true, force: true });
+  try {
+    const now = await packagesIn(root);
+    await copyIgnored(root, beside, hidden, halt, now);
+    for (const path of await packagesIn(into)) await rm(join(into, path), { recursive: true, force: true });
+    for (const path of now) {
+      // Not where the order has no such directory, nor through a link that stands there.
+      const parent = join(into, dirname(path));
+      if (!existsAsEntry(join(beside, path)) || !existsSync(parent) || realpathSync(parent) !== join(realpathSync(into), dirname(path))) continue;
+      await rename(join(beside, path), join(into, path));
+    }
+  } finally {
+    await rm(beside, { recursive: true, force: true });
+  }
 }
 
 const existsAsEntry = (path: string): boolean => {

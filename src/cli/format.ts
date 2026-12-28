@@ -54,7 +54,7 @@ import type {
 } from '../core/contracts.ts';
 import { goalIn } from '../core/order-form.ts';
 import type { HealthResult } from '../core/protocol.ts';
-import { briefRows, executorName, isReady, placeWord, requestLabel, requestWord, statusRow, waitsForOwner } from '../core/words.ts';
+import { briefRows, executorName, isReady, placeWord, requestLabel, requestWord, staleWords, statusRow, waitsForOwner } from '../core/words.ts';
 
 // Text without the characters that steer a terminal or turn the order in which a line is read. An agent, a file of the
 // project and a server that answers can write some: whatever is shown to a person goes through here, so that they read what is there.
@@ -220,6 +220,7 @@ function lackLines(s: OrderStart): string[] {
     const more = s.notCommittedCount - s.notCommitted.length;
     lines.push(`  not in it, because you have not committed them: ${s.notCommitted.join(', ')}${more > 0 ? ` and ${more} more` : ''}`);
   }
+  if (s.packages) lines.push(`  ${staleWords(s.packages)}. A check can fail for that alone; install them in the project: ${s.packages.install}`);
   if (s.otherBranch) lines.push(`  not in it: what is on your branch ${s.otherBranch} and not in ${s.mainLine}`);
   if (s.otherBranch === '') lines.push(`  not in it: what you have checked out now, which is on no branch, as far as ${s.mainLine} lacks it`);
   return lines;

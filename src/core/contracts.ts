@@ -197,6 +197,26 @@ export interface OrderStart {
   // Where results go to a remote: the commits of the main line on this machine that it lacks, and why what it holds now could not be fetched.
   notPushed?: number;
   notFetched?: string | null;
+  // The order takes the packages that are installed in the project: where they are not what the lock file it starts from says.
+  packages?: StalePackages;
+}
+
+// Installed packages of a project that are not the ones its lock file names (src/project/packages.ts).
+export interface StalePackages {
+  // The lock file, and the command that installs what it says.
+  lock: string;
+  install: string;
+  count: number;
+  // The first of them.
+  packages: StalePackage[];
+}
+
+export interface StalePackage {
+  name: string;
+  // The package of the project that asks for it, by its directory: '' for the project itself.
+  in: string;
+  wanted: string;
+  installed: string | null;
 }
 
 // The branch and the directory of an order that has its own.

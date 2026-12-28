@@ -11,12 +11,13 @@ import { SCHEMA_VERSION, type DoctorFinding, type DoctorView, type ExecutorChoic
 import { VigivelaError } from '../core/errors.ts';
 import { USAGE_CREDITS_NOTE, USAGE_CREDITS_REMEDY, type ListParams, type LoginShowResult } from '../core/protocol.ts';
 import { VERSION } from '../core/version.ts';
-import { notifyProgram } from '../core/words.ts';
+import { capitalized, notifyProgram, staleWords } from '../core/words.ts';
 import { findProgram } from '../engine/wall.ts';
 import { CLAUDE_CODE, CLAUDE_CODE_HOSTS } from '../executor/claude-code.ts';
 import { checkClaudeLogin } from '../executor/claude-login.ts';
 import { MODEL_API } from '../executor/model-api.ts';
 import { CHECKS_FILE } from '../project/checks-file.ts';
+import { locksIn, staleIn } from '../project/packages.ts';
 import { POLICY_FILE } from '../project/policy-file.ts';
 import { lastChecksNotGiven } from '../store/engine.ts';
 import { activeHold } from '../store/login-holds.ts';
@@ -118,6 +119,8 @@ function projectFindings(ctx: ServiceContext, project: ProjectRow, choice: Execu
   } else if (!checks.upToDate) {
     findings.push(found('checks', CHECKS_FILE, 'attention', 'The checks file changed since it was accepted; the accepted copy is still the one in force.', 'Look at the file and accept it again: vigivela checks, then vigivela checks accept.'));
   } else findings.push(ok('checks', CHECKS_FILE, 'The checks file is the one that was accepted.'));
+  const stale = staleIn(locksIn(project.root), project.root);
+  if (stale !== null) findings.push(found('checks', stale.lock, 'attention', `${capitalized(staleWords(stale))}. A check of an order can fail for that alone.`, `Install them: ${stale.install}. An order under way has them from its next try on.`));
   const policy = policyView(ctx, project);
   if (policy.accepted === null) {
     findings.push(found('policy', POLICY_FILE, 'attention', 'No policy is accepted: every decision is a person\'s.', 'To let the service decide some of them, see the rules and how to accept them: vigivela policy.'));
