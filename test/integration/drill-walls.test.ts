@@ -16,6 +16,7 @@
 // under the state directory, and the project's own path does not exist.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:net';
@@ -24,7 +25,7 @@ import type { HealthResult } from '../../src/core/protocol.ts';
 import { VERSION } from '../../src/core/version.ts';
 import { CLI, cleanup, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
 import { acceptChecks, checksFile, controlToken, decideOk, inState, pendingKind, proposal, report, script, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
-import { COUNT_PROCESSES, ENGINE_NAME, ENGINES, engineMissing, MAC, macProcesses, macProcessesWith, SETSID, wallEnv } from '../helpers/wall.ts';
+import { COUNT_PROCESSES, DEVELOPER_TOOLS, ENGINE_NAME, ENGINES, engineMissing, MAC, macProcesses, macProcessesWith, SETSID, wallEnv } from '../helpers/wall.ts';
 
 // An argument no other process on the machine has: the length of a sleep.
 let counter = 0;
@@ -431,6 +432,35 @@ for (const wall of [...ENGINES, 'off'] as const) {
     }
   });
 }
+
+test.skipIf(ENGINES.every(engineMissing))('a check that writes in the project runs in a copy made for the run; one that is not set up for it fails, and is told why', async () => {
+  // It generates a file, reads it, and asks git, which a work copy of a project without order branches has not.
+  const run = ['sh', '-c', 'mkdir -p made && cp report.txt made/copy.txt && cat made/copy.txt && (git rev-parse --abbrev-ref HEAD || echo no git)'];
+  const order = reportOrder('count report', 'makes', 1);
+  const [answer] = order.intake as { proposal: { criteria: unknown[] } }[];
+  answer?.proposal.criteria.push(named('U', 'reads'));
+  const d = await setup(
+    { ...script([{ ...order, execute: [{ respond: 'artifacts', edits: [{ path: 'report.txt', content: 'total: 3\n' }], checks: ['makes', 'reads'] }] }]), writes: 'work_copy' },
+    { [CHECKS]: checksFile([{ name: 'makes', expected: 'It generates.', run, writes: true }, { name: 'reads', expected: 'It generates.', run }]) },
+    'project',
+    DEVELOPER_TOOLS,
+  );
+  for (const args of [['init', '--quiet', '--initial-branch=main'], ['-c', 'user.name=Owner', '-c', 'user.email=owner@example.com', 'commit', '--quiet', '--allow-empty', '-m', 'first']]) execFileSync('git', args, { cwd: d.project });
+  assert.match((await runCli(d.sb, d.project, ['checks'])).stdout, /makes[^]*writes: +in the project; it runs in a copy[^]*reads/);
+  await acceptChecks(d);
+  const orderId = await approved(d, 'Write the count report');
+  const settled = await until(d, orderId, 'the review', inState('blocked'));
+  const of = (id: string) => settled.latestReview?.criteria.find((c) => c.criterionId === id);
+  assert.deepEqual([of('T')?.result, of('T')?.evidence?.runs?.[0]?.outputTail], ['pass', 'total: 3\nmain\n']);
+  assert.equal(of('U')?.result, 'fail');
+  assert.match(of('U')?.evidence?.observed ?? '', /^reads: exit \d+\. Its output speaks of a write that was refused: .*"writes": true in \.vigivela\/checks\.json/);
+  const summary = queryDb<{ response: string }>(d.sb, "SELECT response FROM attempts WHERE order_id = ? AND purpose = 'execute'", orderId)[0]?.response ?? '';
+  assert.match(summary, /check makes: exit 0: total: 3\\n[^|]*no git/);
+  assert.match(summary, /check reads: exit \d+: .*Its output speaks of a write that was refused/);
+  // Nothing of it is left: not in the project, and no copy.
+  assert.equal(existsSync(join(d.project, 'made')), false);
+  await waitFor('the copies to be gone', () => Promise.resolve(readdirSync(join(d.sb.stateDir, 'work')).length === 0 || undefined));
+});
 
 for (const engine of ENGINES) {
 test.skipIf(engineMissing(engine))(`a check stopped at its time limit behind the wall (${ENGINE_NAME[engine]}) leaves nothing running, not even what left its group`, async () => {

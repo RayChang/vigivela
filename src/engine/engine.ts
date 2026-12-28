@@ -177,7 +177,7 @@ import { allCaseIds, endRun, getCase, getRun, insertCase, insertHold, insertRun,
 import { OWNER_PLACES } from '../project/skill.ts';
 import { getProjectById, getSources, projectRoots } from '../store/projects.ts';
 import { NO_SERVICE_SINK, type ServiceError, type ServiceSink } from '../store/journal.ts';
-import { baselineWarnings, changedSinceReview, commandVerdict, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
+import { baselineWarnings, changedSinceReview, commandVerdict, readOnlyNote, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
 import { Turns } from './turns.ts';
@@ -270,6 +270,16 @@ function lendMetadata(files: string, copy: string): string | null {
   } catch {
     return null;
   }
+}
+
+// The same for a copy a check runs in, also where the files are the owner's own checkout: its `.git` is a directory there.
+// Returns what the run has to see beside the copy.
+function lendGit(files: string, copy: string): string[] {
+  if (lendMetadata(files, copy) !== null) return [];
+  const own = join(files, '.git');
+  if (!lstatSync(own, { throwIfNoEntry: false })?.isDirectory()) return [];
+  writeFileSync(join(copy, '.git'), `gitdir: ${own}\n`, { flag: 'wx' });
+  return [own];
 }
 
 function takeBack(at: string): void {
@@ -5235,8 +5245,9 @@ export class Engine {
     });
     const once = async (name: string): Promise<RoleRun> => {
       let lent: string | null = null;
+      const writes = latestCheckSet(this.db, row.projectId)?.checks.find((c) => c.name === name)?.writes ?? false;
       try {
-        return await runs.run(() => {
+        const ran = await runs.run(() => {
           const check = offered.find((c) => c.name === name);
           if (!check) throw new Error(`There is no check "${name}" to run here. The checks are: ${offered.map((c) => c.name).join(', ')}.`);
           const refusal = notRunNow(check, latestCheckSet(this.db, row.projectId), hides);
@@ -5247,13 +5258,27 @@ export class Engine {
             checkName: name,
             record: { roleCallId: null, argv: null, askedBy: 'worker' },
             timeoutMs: check.timeoutSeconds * 1000,
-            wrap: () => {
+            wrap: async () => {
+              if (writes) {
+                const inCopy = await this.copyForRun(place, [...this.kept(row.projectId).dirs, ...this.holdoutAt(row.projectId, [place], files)], this.calls.get(row.orderId)?.signal);
+                try {
+                  // Git where a run in the work copy itself would have it.
+                  const own = hides || (metadata === null && copy !== null) ? [] : lendGit(files, inCopy.tree);
+                  const walled = await this.wall.wrap(check.run, this.view(root, inCopy.tree, true), checkEnvironment(process.env), { hosts: [], read: metadata === null ? own : [metadata] });
+                  return { ...walled, release: () => void (walled.release(), inCopy.drop()) };
+                } catch (error) {
+                  inCopy.drop();
+                  throw error;
+                }
+              }
               if (copy !== null && metadata !== null) lent = lendMetadata(files, copy);
               const kept = [...this.holdoutAt(row.projectId, [files, place], files), ...(hides && hasGit && copy === null ? [join(files, '.git')] : [])];
               return this.wall.wrap(check.run, this.view(root, place, false, kept), checkEnvironment(process.env), { hosts: [], read: metadata !== null && (copy === null || lent !== null) ? [metadata] : [] });
             },
           };
         });
+        const note = writes || ran.exitCode === 0 ? null : readOnlyNote(ran.outputTail);
+        return note === null ? ran : { ...ran, note };
       } finally {
         if (lent !== null) takeBack(lent);
       }
@@ -5269,6 +5294,19 @@ export class Engine {
       },
       end: runs.end,
     };
+  }
+
+  // A copy of `from` for one run of a check that writes there. What is in it afterwards is nobody's.
+  private async copyForRun(from: string, hidden: readonly string[], signal: AbortSignal | undefined): Promise<{ tree: string; drop: () => void }> {
+    const copy = workCopyAt(this.workBase, newId('run'));
+    const drop = (): void => void this.dropWorkCopy(copy);
+    try {
+      await this.copyOf(from, copy, hidden, false, signal ?? new AbortController().signal);
+    } catch (error) {
+      drop();
+      throw new Error(`the copy it runs in could not be made: ${(error as Error).message}`);
+    }
+    return { tree: copy.tree, drop };
   }
 
   // Where an order's review records the commands it starts: check_runs.
@@ -6145,6 +6183,7 @@ export class Engine {
       }
       const runs: CommandRun[] = [];
       let problem: string | null = null;
+      let writes = false;
       // Refused before any run: the refusal is this criterion's own, and a later one that names the check asks again.
       let refused = false;
       for (let n = 0; n < (check.unstable ? 2 : 1); n++) {
@@ -6162,14 +6201,28 @@ export class Engine {
         const runId = newId('run');
         const startedAt = this.now();
         // Behind the wall the project is read-only: a check reads the
-        // candidate and writes only to its own scratch space.
+        // candidate and writes only to its own scratch space. One that the
+        // owner lets write has a copy of the candidate for this run alone.
+        writes = latestCheckSet(this.db, input.projectId)?.checks.find((c) => c.name === check.name)?.writes ?? false;
         let walled;
+        let drop = (): void => {};
         try {
-          walled = await this.wall.wrap(check.run, this.view(input.projectRoot, input.source, false), checkEnvironment(process.env), { hosts: [], read: input.read ?? [] });
+          const read = [...(input.read ?? [])];
+          let source = input.source;
+          if (writes) {
+            const inCopy = await this.copyForRun(input.source, this.kept(input.projectId).dirs, input.signal);
+            drop = inCopy.drop;
+            read.push(...lendGit(input.source, inCopy.tree));
+            source = inCopy.tree;
+          }
+          walled = await this.wall.wrap(check.run, this.view(input.projectRoot, source, writes), checkEnvironment(process.env), { hosts: [], read });
         } catch (error) {
+          drop();
+          if (input.signal.aborted || this.stopping) return null;
           problem = `The command of ${check.name} could not be started: ${(error as Error).message}`;
           break;
         }
+        const { release } = walled;
         const result = await runCommand(walled.argv, {
           cwd: walled.cwd,
           env: walled.env,
@@ -6182,7 +6235,10 @@ export class Engine {
             this.log(`${label}: criterion ${criterion.id}: started ${check.name} as process ${record.pid} (${record.executable})`);
           },
         // Whether it ran or could not start: what the wall set up for it goes.
-        }).finally(walled.release);
+        }).finally(() => {
+          release();
+          drop();
+        });
         if (result.kind === 'not_started') {
           problem = `The command of ${check.name} could not be started: ${result.reason}`;
           break;
@@ -6214,7 +6270,7 @@ export class Engine {
         this.log(`${label}: criterion ${criterion.id}: ${check.name} ${run.timedOut ? 'timed out' : `ended with ${run.exitCode ?? run.signal}`}`);
         runs.push(run);
       }
-      const verdict = commandVerdict(check, runs, problem, this.now());
+      const verdict = commandVerdict(check, runs, problem, this.now(), !writes);
       if (!refused) ran.set(check.name, verdict);
       verdicts.set(criterion.id, verdict);
     }

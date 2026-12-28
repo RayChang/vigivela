@@ -388,7 +388,7 @@
     "test/integration/drill-walls.test.ts": {
       "covers": "A process the service starts for an executor or a check runs behind the wall and reaches no home, state, token or network, while a twin without the wall shows what it would reach.",
       "whyNotUnit": "It needs the bubblewrap or sandbox-runtime wall, real child processes, the host's process table, the state directory and a loopback listener.",
-      "services": 14,
+      "services": 15,
       "raisedLimits": []
     },
     "test/integration/init.test.ts": {

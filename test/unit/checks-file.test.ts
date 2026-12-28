@@ -19,6 +19,7 @@ test('a check gets its defaults, and its paths are normalized', () => {
     { name: 'unit', expected: 'The unit tests pass.', run: ['bun', 'test'], timeoutSeconds: 20, unstable: true, appliesTo: ['src'], dependsOn: ['test', 'package.json'], hidden: [] },
   ]);
   assert.deepEqual(parseChecksFile(file([])), []);
+  assert.deepEqual([parseChecksFile(one({ writes: true }))[0]?.writes, 'writes' in (parseChecksFile(one({ writes: false }))[0] ?? {})], [true, false]);
 });
 
 test('a file with a mistake is refused, and the problem is named', () => {
@@ -29,6 +30,7 @@ test('a file with a mistake is refused, and the problem is named', () => {
     [file([], { schemaVersion: 2 }), /"schemaVersion" must be 1/],
     [file({}), /"checks" must be a list/],
     [file([], { commands: [] }), /unknown field "commands"/],
+    [one({ writes: 'yes' }), /checks\[0\]\.writes must be true or false/],
     // A command line is a list of arguments, never one string for a shell.
     [one({ run: 'bun test' }), /checks\[0\]\.run must be the command as a list/],
     [one({ run: [] }), /checks\[0\]\.run must be the command as a list/],

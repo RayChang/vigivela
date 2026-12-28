@@ -1,5 +1,5 @@
 // What a drill needs to run the service behind each wall engine.
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { findProgram, SYSTEM_DIRS, within } from '../../src/engine/wall.ts';
@@ -77,3 +77,7 @@ export function macProcessesWith(value: string): number[] {
     })
     .map((p) => p.pid);
 }
+
+// On a Mac /usr/bin/git only starts the one of Apple's developer tools, which lie where the wall shows nothing by
+// itself: a check that calls git needs that directory named by the machine's owner.
+export const DEVELOPER_TOOLS: Record<string, string> = process.platform === 'darwin' ? { VIGIVELA_WALL_READ: execFileSync('xcode-select', ['-p'], { encoding: 'utf8' }).trim() } : {};

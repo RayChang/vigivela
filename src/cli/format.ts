@@ -459,6 +459,7 @@ export function criterionLine(c: Criterion): string {
 
 function checkLines(check: RegisteredCheck): string[] {
   const lines = [`  ${check.name}: ${check.expected}`, `    runs:       ${commandLine(check.run)}`, `    time limit: ${check.timeoutSeconds} s${check.unstable ? '; unstable: runs twice, and runs that disagree go to a person' : ''}`];
+  if (check.writes) lines.push('    writes:     in the project; it runs in a copy made for the run, which is thrown away');
   if (check.doesNotCover !== undefined) lines.push(`    not covered: ${check.doesNotCover}`);
   if (check.appliesTo.length > 0) lines.push(`    applies to: ${check.appliesTo.join(', ')} (attached to every order that delivers there)`);
   if (check.dependsOn.length > 0) lines.push(`    depends on: ${check.dependsOn.join(', ')} (an executor may write there only as a listed deliverable)`);

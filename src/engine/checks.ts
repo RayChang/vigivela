@@ -85,12 +85,18 @@ function describeRun(check: CommandCheck, run: CommandRun): string {
   return run.exitCode !== null ? `exit ${run.exitCode}` : `ended by ${run.signal ?? 'a signal'}`;
 }
 
+// What is said beside a command that failed where it saw the project read-only and its output speaks of that: the fault may
+// lie in how the check is set up, and in no file. Linux names the cause; macOS only says that it was not permitted.
+const REFUSED = process.platform === 'darwin' ? /\b(EPERM|EROFS)\b|[Oo]peration not permitted|[Rr]ead-only file system/ : /\bEROFS\b|[Rr]ead-only file system/;
+export const readOnlyNote = (output: string): string | null =>
+  REFUSED.test(output) ? 'Its output speaks of a write that was refused: a check sees the project read-only. For one that has to write there, the owner of the project sets "writes": true in .vigivela/checks.json.' : null;
+
 // The verdict of a command criterion. The exit status decides: 0 within the
 // time limit passes, anything else fails. `problem` says that the command
 // could not be run as approved. Runs that disagree settle nothing: the
 // criterion is unverified and a person decides; the command is not run again
-// until one run passes.
-export function commandVerdict(check: CommandCheck, runs: readonly CommandRun[], problem: string | null, now: string): CommandVerdict {
+// until one run passes. `readOnly`: the project was shown to them read-only.
+export function commandVerdict(check: CommandCheck, runs: readonly CommandRun[], problem: string | null, now: string, readOnly = false): CommandVerdict {
   const evidence = (passed: boolean, observed: string): CheckEvidence => ({
     tool: 'command',
     args: { check: check.name, run: JSON.stringify(check.run) },
@@ -108,7 +114,8 @@ export function commandVerdict(check: CommandCheck, runs: readonly CommandRun[],
     const disagree = `The ${runs.length} runs of ${check.name} disagree (${outcomes}).`;
     return { evidence: evidence(false, disagree), unverifiable: disagree };
   }
-  return { evidence: evidence(passes[0] === true, `${check.name}: ${outcomes}.`), unverifiable: null };
+  const note = readOnly && passes[0] !== true ? (runs.map((run) => readOnlyNote(run.outputTail)).find((found) => found !== null) ?? null) : null;
+  return { evidence: evidence(passes[0] === true, `${check.name}: ${outcomes}.${note === null ? '' : ` ${note}`}`), unverifiable: null };
 }
 
 export interface CheckOutcome {

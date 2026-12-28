@@ -66,7 +66,7 @@ function hiddenPaths(value: unknown, where: string): string[] {
   return list;
 }
 
-const CHECK_KEYS = ['name', 'expected', 'run', 'timeoutSeconds', 'unstable', 'appliesTo', 'dependsOn', 'hidden', 'doesNotCover'] as const;
+const CHECK_KEYS = ['name', 'expected', 'run', 'timeoutSeconds', 'unstable', 'appliesTo', 'dependsOn', 'hidden', 'writes', 'doesNotCover'] as const;
 
 function parseCheck(value: unknown, where: string): RegisteredCheck {
   if (!isRecord(value)) bad(`${where} must be an object`);
@@ -94,6 +94,8 @@ function parseCheck(value: unknown, where: string): RegisteredCheck {
   }
   const unstable = value.unstable ?? false;
   if (typeof unstable !== 'boolean') bad(`${where}.unstable must be true or false`);
+  const writes = value.writes ?? false;
+  if (typeof writes !== 'boolean') bad(`${where}.writes must be true or false`);
   const doesNotCover = value.doesNotCover;
   if (doesNotCover !== undefined && (typeof doesNotCover !== 'string' || doesNotCover.trim() === '' || doesNotCover.length > MAX_EXPECTED_CHARS)) {
     bad(`${where}.doesNotCover must say what passing does not show, in 1-${MAX_EXPECTED_CHARS} characters`);
@@ -107,6 +109,7 @@ function parseCheck(value: unknown, where: string): RegisteredCheck {
     appliesTo: paths(value.appliesTo, `${where}.appliesTo`),
     dependsOn: paths(value.dependsOn, `${where}.dependsOn`),
     hidden: hiddenPaths(value.hidden, `${where}.hidden`),
+    ...(writes ? { writes } : {}),
     ...(doesNotCover === undefined ? {} : { doesNotCover: doesNotCover.trim() }),
   };
 }

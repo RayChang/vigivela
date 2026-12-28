@@ -316,6 +316,8 @@ export interface RoleRun {
   outputTail: string;
   // Set where the command printed more than `outputTail` holds.
   outputCut?: true;
+  // What the service has to say about the run, where the output may mislead.
+  note?: string;
 }
 
 // How much of the end of a command's output the evaluator is given, in characters. It judges from what it is shown, and the

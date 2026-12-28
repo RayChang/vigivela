@@ -511,6 +511,9 @@ export interface RegisteredCheck {
   dependsOn: string[];
   // Project paths only the check's own command reads (a file, or a directory with everything under it).
   hidden: string[];
+  // The command writes in the project (what it generates, a log): it runs in a copy that is made for the run and thrown
+  // away. Any other check sees the project read-only. Says where it runs and not what it shows, so a criterion holds none.
+  writes?: true;
   // What passing the check does not show, in the owner's words. Shown to people (checks, status, report); given to no model.
   doesNotCover?: string;
 }

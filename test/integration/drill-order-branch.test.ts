@@ -15,14 +15,12 @@ import type { ExecutorRequest } from '../../src/executor/adapter.ts';
 import { DRAFTS_DIR, OWNER_PLACES, SKILL_FILE } from '../../src/project/skill.ts';
 import { canTalk, cleanup, makeTempDir, openTerminal, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
 import { acceptChecks, checksFile, decide, decideOk, inState, pendingKind, proposal, report, setup, status, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
+import { DEVELOPER_TOOLS } from '../helpers/wall.ts';
 
 afterEach(cleanup);
 
 const git = (dir: string, ...args: string[]): string => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
 const read = (dir: string, path: string): string => readFileSync(join(dir, path), 'utf8');
-// On a Mac /usr/bin/git only starts the one of Apple's developer tools, which lie where the wall shows nothing by
-// itself: a check that calls git needs that directory named by the machine's owner.
-const DEVELOPER_TOOLS: Record<string, string> = process.platform === 'darwin' ? { VIGIVELA_WALL_READ: execFileSync('xcode-select', ['-p'], { encoding: 'utf8' }).trim() } : {};
 const branches = (d: Drill): string[] => git(d.project, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/vigivela').split('\n').filter((b) => b !== '');
 const treeOf = (d: Drill, orderId: string): string => join(d.sb.stateDir, 'orders', orderId, 'tree');
 
@@ -101,6 +99,8 @@ test('the owner goes on in their own files; the accepted result waits on a branc
   // The check runs what git ignores (an installed package) and asks git about the tree: both are there as in the project itself.
   const check = { name: 'works', expected: 'the app runs', run: ['sh', '-c', 'cat node_modules/dep/index.js && git ls-files && git log -1 --format=%s && test ! -e draft.txt'], timeoutSeconds: 20 };
   const slow = { name: 'slow', expected: 'it ends', run: ['sleep', '60'], timeoutSeconds: 70 };
+  // One that writes runs in a copy of its own, where git answers too.
+  const makes = { name: 'makes', expected: 'it generates', run: ['sh', '-c', 'echo made > made.txt && git status --short'], writes: true };
   const requests = join(await makeTempDir('vigivela-asked-'), 'requests.jsonl');
   const d = await onBranches(
     [
@@ -108,10 +108,10 @@ test('the owner goes on in their own files; the accepted result waits on a branc
         match: 'two',
         // Its goal is longer than a line of a commit takes; the draft has a title for that.
         intake: [titled('Shout the second line', drafted('app.txt', [contains('A', 'app.txt', 'TWO'), { id: 'B', expected: 'it works', check: { kind: 'command', name: 'works' } }], LONG_GOAL, ['src', 'old.txt', 'local.cfg']))],
-        execute: [{ ...edits({ path: 'app.txt', content: 'one\nTWO\nthree\n' }, { path: 'src/new.txt', content: 'new\n' }, { path: 'old.txt', remove: true }, { path: 'local.cfg', content: 'x\n' }), checks: ['works', 'other'], checksDetached: ['slow'] }],
+        execute: [{ ...edits({ path: 'app.txt', content: 'one\nTWO\nthree\n' }, { path: 'src/new.txt', content: 'new\n' }, { path: 'old.txt', remove: true }, { path: 'local.cfg', content: 'x\n' }), checks: ['works', 'makes', 'other'], checksDetached: ['slow'] }],
       },
     ],
-    { 'node_modules/dep/index.js': 'installed\n', '.vigivela/checks.json': checksFile([check, slow]) },
+    { 'node_modules/dep/index.js': 'installed\n', '.vigivela/checks.json': checksFile([check, slow, makes]) },
     '',
     requests,
   );
@@ -149,11 +149,12 @@ test('the owner goes on in their own files; the accepted result waits on a branc
 
   // The worker had the same check run on its work before it answered, with git in reach as at the review. What it had begun
   // and did not wait for ended with its call, and the pointer to the repository was not taken for a change of its own.
-  assert.deepEqual(asked(requests, 'execute')[0]?.runnable, { checks: [{ name: 'works', expected: 'the app runs', ofOrder: true }, { name: 'slow', expected: 'it ends', ofOrder: false }], withoutGit: false, withoutHidden: false });
+  assert.deepEqual(asked(requests, 'execute')[0]?.runnable, { checks: [{ name: 'works', expected: 'the app runs', ofOrder: true }, { name: 'slow', expected: 'it ends', ofOrder: false }, { name: 'makes', expected: 'it generates', ofOrder: false }], withoutGit: false, withoutHidden: false });
   const said = queryDb<{ response: string }>(d.sb, "SELECT response FROM attempts WHERE order_id = ? AND purpose = 'execute'", orderId)[0]?.response ?? '';
   const summary = (JSON.parse(said) as { summary: string }).summary;
   assert.match(summary, /check works: exit 0: installed\n[\s\S]*app\.txt\n[\s\S]*first\n/);
-  assert.match(summary, /check other: There is no check "other" to run here\. The checks are: works, slow\./);
+  assert.match(summary, /check makes: exit 0: [^|]*\?\? made\.txt/);
+  assert.match(summary, /check other: There is no check "other" to run here\. The checks are: works, slow, makes\./);
   const runs = queryDb<{ criterion_id: string; check_name: string; asked_by: string | null; outcome: string | null }>(d.sb, 'SELECT criterion_id, check_name, asked_by, outcome FROM check_runs WHERE order_id = ? ORDER BY rowid', orderId);
   assert.deepEqual(runs.filter((r) => r.check_name === 'works'), [
     { criterion_id: 'B', check_name: 'works', asked_by: 'worker', outcome: 'completed' },

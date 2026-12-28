@@ -868,7 +868,7 @@ export function resolveBrief(request: ResolveRequest): string {
 // What the service did with each command a judgment named, as the judgment is given it: the run, as the model API's
 // `run_command` answers (one text for both), or why no run was made.
 export function runResultText(run: RoleRun): string {
-  return `Run ${run.runId}\nexit status: ${run.exitCode === null ? '(none)' : run.exitCode}\nsignal: ${run.signal ?? '(none)'}\ntimed out: ${run.timedOut ? 'yes' : 'no'}\n${run.outputCut ? `the output is longer than this; its last ${run.outputTail.length} characters` : 'the end of the output'}:\n${run.outputTail}`;
+  return `Run ${run.runId}\nexit status: ${run.exitCode === null ? '(none)' : run.exitCode}\nsignal: ${run.signal ?? '(none)'}\ntimed out: ${run.timedOut ? 'yes' : 'no'}\n${run.outputCut ? `the output is longer than this; its last ${run.outputTail.length} characters` : 'the end of the output'}:\n${run.outputTail}${run.note === undefined ? '' : `\nFrom the service: ${run.note}`}`;
 }
 
 export function commandOutcomesSection(outcomes: readonly CommandOutcome[]): string {

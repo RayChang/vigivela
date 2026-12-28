@@ -657,7 +657,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
         for (const name of Array.isArray(step.checks) ? step.checks.map(String) : []) {
           try {
             const run = await (tools.runCheck?.(name) ?? Promise.reject(new Error('no check can be run')));
-            also += ` | check ${name}: exit ${run.exitCode ?? run.signal}: ${run.outputTail}`;
+            also += ` | check ${name}: exit ${run.exitCode ?? run.signal}: ${run.outputTail}${run.note ?? ''}`;
           } catch (error) {
             also += ` | check ${name}: ${(error as Error).message}`;
           }
