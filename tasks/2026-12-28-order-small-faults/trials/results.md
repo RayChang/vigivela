@@ -14,3 +14,19 @@ On this server (Linux, Bun 1.4.5), against `8597fe5`. Throwaway projects and sta
 | `vigivela doctor` on both machines of the user | "ok: No program is named that tells you of a waiting order" on both |
 
 Counts from the database of the service (numbers only; the project is private): 7 documents of 91,734 bytes in each call of its last orders, 4 of them skills with 68,360 bytes. The agreements of its accepted orders held 73 points: 28 `text_contains`, 2 `text_absent`, 5 `file_exists`, 8 commands, 30 for the evaluator or a person. One of 17 work attempts of the machine ended in a question.
+
+## Item 7: is a skill opened when it is needed (`skills.ts`, records in `skills/`)
+
+One small order, three times with the program as it was before the item (`34be75f`) and three times with it, Sonnet on a subscription, Claude Code 2.1.358. Its right result hangs on two rules that stand only in skills: how a refund is computed (the work the order names) and the first line of a test file (work it names in passing). Four other skills, 35 KB, do not matter to it. Written into the script before the first run: the item is left out if either rule is missed once with the new way and never with the old one.
+
+| | Rules kept | Skills opened | Tokens |
+|---|---|---|---|
+| Whole text, as before | both, 3 of 3 | not needed | 334,443 / 502,573 / 385,058 (mean 407,358) |
+| Named, to be opened | both, 3 of 3 | in each of the 21 calls the two that matter, and never one of the other four | 219,659 / 219,168 / 207,141 (mean 215,323) |
+
+One order of the old way was drafted twice (9 calls in place of 7), which is part of its 502,573. Call for call: drafting 68,000 → 30,000, the work 99,000 → 50,000, the evaluators about as before.
+
+All six were right at the first attempt. **The item goes in.** What this does not show: three runs show a gross loss, not a small one; the other two agents were not tried; and the share saved is that of a small order in a small project.
+
+A first pair is void and not counted: the runs lay below a `.claude` directory, where Claude Code writes nothing without an approval, so both orders stopped with a question.
+
