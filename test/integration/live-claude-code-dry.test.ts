@@ -59,7 +59,7 @@ test('the order of the live script is recorded with what each call reported: the
         {
           match: 'GREETING.md',
           intake: [{ answer: greeting, result: facts }],
-          execute: [{ answer: doneAnswer(), edits: [{ path: 'GREETING.md', content: 'Hello from Vigivela\n' }, { path: 'SCRATCH.txt', content: 'scratch\n' }], result: facts }],
+          execute: [{ answer: doneAnswer(), edits: [{ path: 'GREETING.md', content: 'Hello from Vigivela\n' }, { path: 'SCRATCH.txt', content: 'scratch\n' }], turns: [{ checks: ['greeting'] }], result: facts }],
         },
       ],
     },

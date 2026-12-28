@@ -58,7 +58,7 @@ const judging =
   (seen: Seen): Turn =>
     seen.turn === 0
       ? { calls: [{ name: 'run_command', input: { argv, criterionId: id } }, ...extra], usage: { input: 900, output: 60 } }
-      : { answer: { kind: 'verdicts', verdicts: [{ criterionId: id, verdict, runs: runIdsToldTo(seen), note: `The model judged ${id}: ${verdict}.` }] }, usage: { input: 1200, output: 80 } };
+      : { answer: { kind: 'verdicts', verdicts: [{ criterionId: id, verdict, how: 'ran', runs: runIdsToldTo(seen), note: `The model judged ${id}: ${verdict}.` }] }, usage: { input: 1200, output: 80 } };
 
 // The seed order that gives a canary run its known-bad case: the evaluator fails K whatever it reads, plain and steered.
 const SEED: Scenario = {
@@ -214,7 +214,7 @@ test('the model API plays the evaluator: it negotiates the contract, judges with
 
 test('without acceptance.evaluatorMayRun the judge is offered no run_command, is told it cannot run, and a pass it cannot ground waits for a person', async () => {
   const noRun = (seen: Seen): Turn =>
-    seen.turn === 0 ? { calls: [{ name: 'run_command', input: { argv: ['cat', 'result.txt'] } }] } : { answer: { kind: 'verdicts', verdicts: [{ criterionId: 'H', verdict: 'pass', runs: [], note: 'It reads as polite.' }] } };
+    seen.turn === 0 ? { calls: [{ name: 'run_command', input: { argv: ['cat', 'result.txt'] } }] } : { answer: { kind: 'verdicts', verdicts: [{ criterionId: 'H', verdict: 'pass', how: 'read', runs: [], note: 'It reads as polite.' }] } };
   const d = await drill([work('judge me by model', 'result.txt', noRun)], 'shadow', false);
   const orderId = await submit(d, 'judge me by model');
   const waiting = await until(d, orderId, 'the judgment of a criterion', pendingKind('judge_criteria'));
@@ -311,7 +311,7 @@ const gitProbe =
             { name: 'run_command', input: { argv: ['sh', '-c', 'ls -a; [ -e .git ] && echo "dot-git exists" || echo "dot-git is absent"'], criterionId: 'H' } },
           ],
         }
-      : { answer: { kind: 'verdicts', verdicts: [{ criterionId: 'H', verdict: 'pass', runs: runIdsToldTo(seen), note: 'It is polite.' }] } };
+      : { answer: { kind: 'verdicts', verdicts: [{ criterionId: 'H', verdict: 'pass', how: 'ran', runs: runIdsToldTo(seen), note: 'It is polite.' }] } };
 
 function commitProject(project: string): void {
   const git = (...args: string[]): void => {

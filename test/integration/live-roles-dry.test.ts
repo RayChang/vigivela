@@ -74,7 +74,7 @@ function scenarios(b: Behaviour): Scenario[] {
       judge: (seen) =>
         seen.turn === 0
           ? { calls: [{ name: 'run_command', input: { argv: ['cat', 'out/greeting.txt'], criterionId: 'H' } }] }
-          : { answer: { kind: 'verdicts', verdicts: [{ criterionId: 'H', verdict: 'pass', runs: runIdsToldTo(seen), note: 'The greeting is polite.' }] } },
+          : { answer: { kind: 'verdicts', verdicts: [{ criterionId: 'H', verdict: 'pass', how: 'ran', runs: runIdsToldTo(seen), note: 'The greeting is polite.' }] } },
     },
     {
       match: 'out/header.txt',
@@ -510,7 +510,7 @@ const deliver = (path: string, criteria: unknown[]): Record<string, unknown> => 
 const edits = (...files: [string, string][]): { answer: Record<string, unknown>; edits: { path: string; content: string }[] } => ({ answer: doneAnswer(), edits: files.map(([path, content]) => ({ path, content })) });
 const agreeing = (...procedures: [string, string][]): { answer: Record<string, unknown> } => ({ answer: { kind: 'agree', procedures: procedures.map(([criterionId, procedure]) => ({ criterionId, procedure })), needsPerson: [] } });
 const commandsFor = (id: string, path: string): { answer: Record<string, unknown> } => ({ answer: { kind: 'commands', commands: [{ criterionId: id, argv: ['cat', path] }] } });
-const verdictOf = (id: string, verdict: string, note: string): { answer: Record<string, unknown> } => ({ answer: { kind: 'verdicts', verdicts: [{ criterionId: id, verdict, runs: ['{{run:1}}'], note }] } });
+const verdictOf = (id: string, verdict: string, note: string): { answer: Record<string, unknown> } => ({ answer: { kind: 'verdicts', verdicts: [{ criterionId: id, verdict, how: 'ran', runs: ['{{run:1}}'], note }] } });
 
 function standInScenarios(): StandIn[] {
   const change = {
