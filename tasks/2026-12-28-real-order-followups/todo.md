@@ -10,7 +10,7 @@ Asked for on 2026-12-28 ("先做 0.6.2 的小修補"), from the list the user wa
 - [x] 6. An order has a short title, and a request is named by it
 - [x] README and `--help`; the sentences of `docs/` proposed below (the skill's text needs no change)
 - [x] Fresh verifiers, then the whole suite on both machines
-- [ ] The release: the user's word
+- [x] The release, on the user's word ("approve，發佈 0.6.2", 2026-12-28): develop, main, tag v0.6.2, both machines
 
 ## Acceptance
 
@@ -38,7 +38,7 @@ Asked for on 2026-12-28 ("先做 0.6.2 的小修補"), from the list the user wa
 - Known and left: a command waits 30 s, no longer 2 s, for a service that accepts the connection and never answers; a terminal multiplexer started in an agent's session hands its variables on, so what the owner types there reads "in a session of"; `doctor` names packages in a project that never installs them.
 - Left out: `yarn.lock` and `bun.lockb`; packages that packages ask for; a project whose lock file lies above it in the repository.
 
-## Proposed for `docs/vigivela-implementation-spec.md` (the user's word is needed)
+## Put into `docs/vigivela-implementation-spec.md` (the user's word: "approve，發佈 0.6.2", 2026-12-28)
 
 - `WorkOrder` (line 98), after "`goal`": "optional `title` (what the order is called, at most 72 characters, written with the draft; no part of the agreement: a change keeps it, and a request and a commit are named by it)".
 - Walls (245), after "find the project itself, read-only": "; a check that the owner lets write (`writes`) finds a copy of the files it checks, made for that run and removed after it, and may change it".
@@ -62,4 +62,4 @@ The file took 13.2 s alone at 0.6.1 and 15.6 s now, of which the new drill is 1.
 
 Not checked: the title with a real model (the tests give it one); the six changes in a real order of the owner's.
 
-Pending: the owner's word on the sentences for `docs/`, and on the release.
+Released 2026-12-28.
