@@ -7,7 +7,7 @@ aliases: ["command check", "standing check", "registered check", "checks.json"]
 status: developing
 sources: [tasks/2026-12-12-acceptance-check-hardening/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-21-checks-accepted-mid-review/todo.md]
 created: 2026-12-12
-updated: 2026-12-22
+updated: 2026-12-29
 ---
 
 # Checks that run a command, standing checks and protected files
@@ -24,7 +24,7 @@ On 2026-12-12 the user decided six questions (D1–D6 in `tasks/2026-12-12-accep
 
 **Why a file in the project:** it is versioned and reviewable with the code it checks. **Why a digest:** the owner accepts the bytes they read; a file that changed between reading and accepting is refused (`checks_changed`).
 
-**Decision (implementation).** Acceptance is its own command and is never part of `vigivela init`. The spec says that initialization grants no permission to execute project content; accepting checks is that permission, so it is asked for separately and explicitly. Every accepted set is kept (`project_check_sets`, append-only); the latest is in force. An empty list deregisters every check.
+**Outdated in part since 0.7.0** ([[decisions/finding-checks]]): at the end of `init` the owner may agree, in one answer, to have found commands tried and accepted. **Decision (implementation).** Acceptance is its own command and is never part of `vigivela init`. The spec says that initialization grants no permission to execute project content; accepting checks is that permission, so it is asked for separately and explicitly. Every accepted set is kept (`project_check_sets`, append-only); the latest is in force. An empty list deregisters every check.
 
 **Decision (implementation).** A command runs only when two things agree: the approved revision carries it, and the owner's accepted checks still carry the same command under that name. A review leaves a criterion unverified, without running anything, when they do not. The accepted checks are read when each command would start, not once when the review begins, so a change the owner accepts while a review runs reaches every command of it that has not started (since 2026-12-21; before, a review held to the checks it began with, `tasks/2026-12-21-checks-accepted-mid-review/todo.md`).
 
@@ -88,6 +88,7 @@ On 2026-12-12 the user decided six questions (D1–D6 in `tasks/2026-12-12-accep
 
 ## See Also
 
+- [[decisions/finding-checks]]
 - [[decisions/autonomous-delivery]] (since 2026-12-12 a write must also land inside the deliverables)
 - [[decisions/acceptance-hardening]]
 - [[decisions/engine-and-acceptance]]

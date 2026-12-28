@@ -4,6 +4,10 @@
 
 ---
 
+## [2026-12-29] capture | Finding a project's checks
+- `decisions/finding-checks.md` (new): why nothing is guessed from words, one question for two things, and the emptied script.
+- `decisions/command-checks.md`: "never part of `vigivela init`" is outdated in part.
+
 ## [2026-12-28] capture | What real orders showed
 - `decisions/orders-that-stop.md` (new): the reasons behind 0.6.1 and what its trials showed and did not.
 

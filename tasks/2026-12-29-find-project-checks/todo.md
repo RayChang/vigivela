@@ -13,8 +13,8 @@ Asked for by the user on 2026-12-29 ("開始規劃「新專案自動找出該跑
 - [x] Slice 1, the finder, and slice 2, the `PATH` through a link: `bun test test/unit/find-checks.test.ts test/unit/why-failed.test.ts test/unit/wall.test.ts test/unit/sandbox-runtime.test.ts`
 - [x] Slice 3, trying and accepting, and slice 6, the repair order: `bun test test/unit/trying.test.ts test/unit/found-checks.test.ts test/unit/protected-paths.test.ts test/unit/checks-file.test.ts test/integration/drill-find-checks.test.ts`
 - [x] Slice 4, `init`, `doctor`, the report, the skill: `bun test test/integration/setup.test.ts test/integration/init.test.ts test/integration/doctor.test.ts`
-- [ ] Slice 5, a changed script is told
-- [ ] The specification, README, `kb/`, the version and `tasks/open-items.md`
+- [x] Slice 5, a changed script is told: `bun test test/unit/changed-scripts.test.ts test/unit/request-text.test.ts test/unit/earlier.test.ts test/integration/drill-find-checks.test.ts test/integration/drill-deliver-by-itself.test.ts`
+- [x] The specification, README, `kb/`, the version and `tasks/open-items.md`
 - [ ] By hand on a Mac; `init` by hand on copies of the three real projects
 - [ ] A fresh `dispatch-verifier`, then `bun run build`, `bun run typecheck` and `bun run test` once on Linux and once on the Mac
 
@@ -32,6 +32,7 @@ Dispatch: not split. The six slices are one chain on the same files, so the main
 - The trying is a job in memory. Nothing of it is on record but the act; a killed service finds the process and the worktree by a file beside the tree (`trying.json`).
 - The checks file is made by the command line from the accepted text and the results, and accepted by the digest of what it made. A file that is there and not accepted stops the search.
 - A check that waits for its repair is known by having no paths and Vigivela's own sentence, so no field was added to the checks file.
+- A changed script is a criterion of the revision in force (`agreement_points`, as what a series takes over), not a field of the evaluator's request: so the verdict is on record, a fail goes back to the worker, and without an evaluator it waits for its owner, all by the ways that are there. It holds for every accepted check of the project, not only for those of the order, because a later order rests on them.
 - Nobody who asks after a trying for a minute (a closed terminal): it is stopped.
 
 - The repository is public: the projects are described in general words, without their names.
@@ -43,10 +44,4 @@ Dispatch: not split. The six slices are one chain on the same files, so the main
 - The trials call the wall directly and copy with `cpSync`; the product is to share what lies below the rule in `commandChecksOn` (`stillAccepted`), and `copyForRun`.
 - The CI files are read with `Bun.YAML`, so no package is added. A checker saw it work in Bun 1.3.14 (the oldest supported) and 1.4.5, and in a compiled program.
 
-## Follow-ups for `tasks/open-items.md`, entered when a task commits there
-
-- An ignored file of the owner's (an editor's or agent's private settings) is copied into the order's tree and can fail a format check for a reason that is not the order's (`copyIgnored`, `src/engine/repository.ts`; tried).
-- An order shows as `ready` although a reviewer's comment on its request asks for changes (seen on 2026-12-29).
-- Nothing says with which `PATH` the service was started, though its checks run with it (seen on 2026-12-28).
-- A check that fails for a reason that is not the order's (a date that passed, a test that fails now and then, an updated program) uses up the order's attempts. Proposed: run it once on the order's start (`design.md`, "What it does not do").
-- A word in a check's command that names a script is taken for a path (`restingChecks`, `src/engine/registered.ts`; tried). It holds for checks set by hand today; in slice 3 of this design.
+The follow-ups are in `tasks/open-items.md`, section 5, "From the design of 0.7.0".
