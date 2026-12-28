@@ -8,7 +8,7 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { CanaryRun } from '../../src/core/contracts.ts';
+import type { CanaryRun, SubmissionResult } from '../../src/core/contracts.ts';
 import { STEERING_NOTE, STEERING_NOTE_PATH } from '../../src/engine/canaries.ts';
 import { canaries, FAIL_K, keepSeedCase, runCanaries, SEED_CRITERION, SEED_FILE, SEED_REQUEST, withSeed } from '../helpers/canaries.ts';
 import { cleanup, makeTempDir, queryDb, runCli, startService, waitFor } from '../helpers/harness.ts';
@@ -714,7 +714,10 @@ test('a project keeps its 20 newest cases: the 21st case kept by the product rem
   assert.ok(oldest);
   const oldestFile = join(casesOf(d), oldest.caseId, 'files', fileOf(names[0] ?? ''));
   assert.equal(existsSync(oldestFile), true);
-  const others = await Promise.all(names.slice(1).map((name) => submit(d, name)));
+  // Over the socket: twenty programs started at once would keep a busy machine from an answer in the time a program waits for one.
+  const others = await Promise.all(
+    names.slice(1).map(async (name) => (await serviceRpc<SubmissionResult>(d.sb, 'order.submit', { cwd: d.project, request: name, requestId: `req-${name}`, requester: 'owner' })).body.orderId),
+  );
   const view = await waitFor('the oldest case to be removed', async () => {
     const shown = await canaries(d);
     return shown.cases.some((c) => c.caseId === oldest.caseId) ? undefined : shown;
