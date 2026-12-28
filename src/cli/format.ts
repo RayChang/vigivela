@@ -84,6 +84,7 @@ export function preview(p: InitPreview): string {
   const sources = numberedSources(p.toSave);
   if (sources.length === 0) lines.push('  (none)');
   sources.forEach((source, i) => lines.push(`  ${String(i + 1).padStart(2)}. ${sourceLine(source)}`));
+  if (p.toSave.leftOut) lines.push('', 'Left out before, and still (--add <path> takes one back):', ...p.toSave.leftOut.map((path) => `  ${path}`));
   if (p.skipped.length > 0) {
     lines.push('', 'Skipped:');
     for (const s of p.skipped) lines.push(`  ${s.path}: ${s.reason}`);
@@ -99,6 +100,7 @@ export function initResult(r: InitResult): string {
   const sources = numberedSources(r);
   if (sources.length === 0) lines.push('  sources: none');
   for (const source of sources) lines.push(`  ${sourceLine(source)}`);
+  if (r.leftOut) lines.push(`  left out: ${r.leftOut.join(', ')} (vigivela init --add <path> takes one back)`);
   const k = r.keyFile;
   lines.push(`  key file: ${k.path} (${k.created ? 'made now; it holds no key yet' : 'left as it is'})`);
   if (k.gitignore === 'added') lines.push('  .gitignore: a line was added that keeps the key file out of git');

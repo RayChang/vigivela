@@ -98,6 +98,7 @@ Usage:
       that contains it, or <path>) and confirm its context sources. Run without
       flags in a terminal to review them; scripts pass --preview or
       --accept-discovered. Returns the project ID; repeating init keeps it.
+      What you leave out stays out of the next init too, until you --add it.
       It also makes the project's key file, .vigivela/secrets/keys.env,
       without a key in it, and in a git project adds the directory to
       .gitignore. No executor is ever given that directory. Where the machine

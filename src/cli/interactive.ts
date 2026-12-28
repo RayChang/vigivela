@@ -42,6 +42,23 @@ function lineReader(rl: Interface): (prompt: string) => Promise<string | null> {
   };
 }
 
+// The numbers of a list of `count` that are left out by an answer: single ones and ranges (2 5-9), or with "only" in front
+// all but those.
+export function numbersLeftOut(answer: string, count: number): number[] {
+  const words = answer.split(/[\s,]+/).filter(Boolean);
+  const only = /^only$/i.test(words[0] ?? '');
+  if (only) words.shift();
+  if (only && words.length === 0) throw new VigivelaError('usage', '"only" needs the numbers to keep.');
+  const named = new Set<number>();
+  for (const word of words) {
+    const [, first = '', last = first] = /^(\d+)(?:-(\d+))?$/.exec(word) ?? [];
+    const [from, to] = [Number(first), Number(last)];
+    if (first === '' || from < 1 || to > count || from > to) throw new VigivelaError('usage', `"${word}" is not a number from the list.`);
+    for (let n = from; n <= to; n += 1) named.add(n);
+  }
+  return Array.from({ length: count }, (_, i) => i + 1).filter((n) => named.has(n) !== only);
+}
+
 // Let a person review what init found: leave sources out by number, add paths,
 // then confirm. Returns null when they decline or end the input.
 export async function reviewSources(preview: InitPreview): Promise<InitChoices | null> {
@@ -52,16 +69,11 @@ export async function reviewSources(preview: InitPreview): Promise<InitChoices |
     const sources = numberedSources(preview.toSave);
     const exclude: string[] = [];
     if (sources.length > 0) {
-      const answer = await ask('Numbers to leave out, separated by spaces (Enter keeps all): ');
+      const answer = await ask('Numbers to leave out, such as 2 5-9, or "only 3 7" to keep just those (Enter keeps all): ');
       if (answer === null) return null;
-      for (const token of answer.split(/[\s,]+/).filter(Boolean)) {
-        const source = sources[Number(token) - 1];
-        if (!/^\d+$/.test(token) || !source) {
-          throw new VigivelaError('usage', `"${token}" is not a number from the list.`);
-        }
-        // Absolute, so the service resolves it the same way from any subdirectory.
-        exclude.push(join(preview.root, source.path));
-      }
+      const out = new Set(numbersLeftOut(answer, sources.length));
+      // Absolute, so the service resolves it the same way from any subdirectory.
+      exclude.push(...sources.filter((_, i) => out.has(i + 1)).map((source) => join(preview.root, source.path)));
     }
 
     const add: string[] = [];

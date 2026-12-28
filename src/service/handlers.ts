@@ -150,6 +150,7 @@ function projectRecord(db: Database, row: ProjectRow, sources: SourceSet): Proje
     root: row.root,
     contextSources: sources.contextSources,
     skills: sources.skills,
+    ...(sources.leftOut ? { leftOut: sources.leftOut } : {}),
     executor: choice?.executor ?? null,
     allowedCapabilities: row.allowedCapabilities,
     budget: choice?.budget ?? null,

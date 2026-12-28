@@ -2,7 +2,10 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { numbersLeftOut } from '../../src/cli/interactive.ts';
+import type { SourceSet } from '../../src/core/contracts.ts';
 import { discoverSources, inspectFile, skillName } from '../../src/project/discovery.ts';
+import { selectSources } from '../../src/project/selection.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
@@ -36,6 +39,35 @@ test('broken links, directories named like files and identical files are reporte
     { path: 'CLAUDE.md', reason: 'not a regular file' },
     { path: 'kb/index.md', reason: 'same file as kb/wiki/index.md' },
   ]);
+});
+
+test('what was left out stays out until it is added again, and one that was left out may be left out again', async () => {
+  const root = await makeTempDir('vgv-unit-');
+  await writeFile(join(root, 'AGENTS.md'), 'a\n');
+  await writeFile(join(root, 'CLAUDE.md'), 'c\n');
+  await writeFile(join(root, 'notes.md'), 'n\n');
+  await mkdir(join(root, '.agents/skills/one'), { recursive: true });
+  await writeFile(join(root, '.agents/skills/one/SKILL.md'), '---\nname: one\n---\n');
+  const select = (saved: SourceSet | null, over: { add?: string[]; exclude?: string[] } = {}): SourceSet =>
+    selectSources({ root, cwd: root, discovered: discoverSources(root), saved, add: over.add ?? [], exclude: over.exclude ?? [] }).toSave;
+  const paths = (s: SourceSet): unknown => [[...s.contextSources, ...s.skills].map((x) => x.path), s.leftOut];
+  const first = select(null, { add: ['notes.md'], exclude: ['CLAUDE.md', '.agents/skills/one'] });
+  assert.deepEqual(paths(first), [['AGENTS.md', 'notes.md'], ['.agents/skills/one/SKILL.md', 'CLAUDE.md']]);
+  assert.deepEqual(paths(select(first)), paths(first));
+  assert.deepEqual(paths(select(first, { exclude: ['CLAUDE.md'] })), paths(first), 'a script that names it each time');
+  const back = select(first, { add: ['CLAUDE.md'] });
+  assert.deepEqual(paths(back), [['AGENTS.md', 'CLAUDE.md', 'notes.md'], ['.agents/skills/one/SKILL.md']]);
+  assert.equal(select(back, { add: ['.agents/skills/one'] }).leftOut, undefined);
+  // One that was added by hand is gone with that: nothing finds it again.
+  assert.deepEqual(paths(select(first, { exclude: ['notes.md'] })), [['AGENTS.md'], ['.agents/skills/one/SKILL.md', 'CLAUDE.md']]);
+});
+
+test('the numbers to leave out are single ones, ranges, or all but some', () => {
+  assert.deepEqual(numbersLeftOut('', 9), []);
+  assert.deepEqual(numbersLeftOut('2, 5-7 9', 9), [2, 5, 6, 7, 9]);
+  assert.deepEqual(numbersLeftOut('only 3 7', 9), [1, 2, 4, 5, 6, 8, 9]);
+  assert.deepEqual(numbersLeftOut('Only 2-8', 9), [1, 9]);
+  for (const wrong of ['0', '10', '7-5', '3-12', 'x', 'only', '2 - 4', '3.5']) assert.throws(() => numbersLeftOut(wrong, 9), /is not a number from the list|"only" needs/);
 });
 
 test('a digest changes with the content', async () => {

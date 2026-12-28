@@ -46,6 +46,8 @@ export interface SkippedSource {
 export interface SourceSet {
   contextSources: ContextSource[];
   skills: SkillSource[];
+  // What would be found and the owner left out: the next init leaves it out too, until it is added. Absent where there is none.
+  leftOut?: string[];
 }
 
 export interface ProjectRecord extends SourceSet {

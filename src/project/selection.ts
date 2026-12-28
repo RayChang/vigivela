@@ -80,21 +80,34 @@ export function selectSources(input: SelectionInput): Selection {
     }
   }
 
+  const addedNow = new Set<string>();
   for (const raw of input.add) {
     const rel = relativeOrThrow(root, cwd, raw, '--add');
     const added = inspectAdded(root, rel);
     if ('error' in added) throw new VigivelaError('usage', `--add ${raw}: ${added.error}.`);
+    addedNow.add(added.path);
     if (!candidates.has(added.path)) candidates.set(added.path, added);
   }
 
+  const leftOut = new Set<string>();
   for (const raw of input.exclude) {
     const rel = relativeOrThrow(root, cwd, raw, '--exclude');
     const matches = [...candidates.values()].filter((source) => matchesExclusion(source, rel));
     if (matches.length === 0) throw new VigivelaError('usage', `--exclude ${raw}: no source matches ${rel}.`);
-    for (const source of matches) candidates.delete(source.path);
+    for (const source of matches) {
+      candidates.delete(source.path);
+      // One that was added by hand is not found again, so there is nothing to remember.
+      if (source.origin === 'discovered') leftOut.add(source.path);
+    }
+  }
+  // After the exclusions, so that a script may name the same one each time.
+  for (const path of input.saved?.leftOut ?? []) {
+    if (addedNow.has(path)) continue;
+    candidates.delete(path);
+    leftOut.add(path);
   }
 
-  const toSave: SourceSet = { contextSources: [], skills: [] };
+  const toSave: SourceSet = { contextSources: [], skills: [], ...(leftOut.size > 0 ? { leftOut: [...leftOut].sort() } : {}) };
   for (const source of candidates.values()) {
     if (source.kind === 'skill') toSave.skills.push(source);
     else toSave.contextSources.push(source);

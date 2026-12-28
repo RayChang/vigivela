@@ -115,6 +115,8 @@ test('init confirms discovered sources, honors --exclude and --add, and executes
   const again = (await runCli(sb, project, ['init', '--accept-discovered', '--json'])).json<InitResult>();
   assert.equal(again.projectId, result.projectId);
   assert.ok(again.contextSources.some((s) => s.path === 'docs/rules.md' && s.origin === 'added'));
+  assert.deepEqual([again.leftOut, again.contextSources.some((s) => s.path === 'CLAUDE.md')], [['CLAUDE.md'], false]);
+  assert.match((await runCli(sb, project, ['init', '--preview'])).stdout, /\nLeft out before, and still \(--add <path> takes one back\):\n {2}CLAUDE\.md\n/);
 
   // Each accepting init added a set with its act: the first stays, and the latest is in force.
   const sets = queryDb<{ act_id: string; sources: string; kind: string; payload: string }>(

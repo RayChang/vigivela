@@ -120,6 +120,7 @@ function shaped(set: SourceSet): SourceSet {
   return {
     contextSources: set.contextSources.map((s) => ({ kind: s.kind, path: s.path, digest: s.digest, origin: s.origin })),
     skills: set.skills.map((s) => ({ kind: s.kind, name: s.name, path: s.path, digest: s.digest, origin: s.origin })),
+    ...(set.leftOut?.length ? { leftOut: [...set.leftOut] } : {}),
   };
 }
 
@@ -128,6 +129,7 @@ function ordered(set: SourceSet): SourceSet {
   return {
     contextSources: shown.contextSources.sort((a, b) => byText(a.kind, b.kind) || byText(a.path, b.path)),
     skills: shown.skills.sort((a, b) => byText(a.path, b.path)),
+    ...(shown.leftOut ? { leftOut: shown.leftOut.sort(byText) } : {}),
   };
 }
 
