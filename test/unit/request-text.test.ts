@@ -47,7 +47,7 @@ test('a request is called by the title of its draft, and says the whole goal in 
   assert.equal(text.parts[0]?.lines[0], goal);
   // Without one it is the goal, which is cut.
   assert.equal(requestText(report, order(goal), 'x').title, `${goal.slice(0, 71)}…`);
-  assert.deepEqual([titled(undefined), titled(' \n'), titled(' Keep\n it. ')], [{}, {}, { title: 'Keep it' }]);
+  assert.deepEqual([titled(undefined), titled(' \n'), titled(' 。 '), titled(' Keep\n\u001b it. ')], [{}, {}, {}, { title: 'Keep it' }]);
 });
 
 test('an order in Chinese gets its headings in Traditional Chinese; a failed point stands first among the open ones', () => {

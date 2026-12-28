@@ -92,7 +92,7 @@ const oneLine = (text: string): string => text.trim().replace(/\s+/g, ' ');
 const quiet = (text: string): string => oneLine(text).replace(/@(?=[\w-])/g, '@\u200b').replace(/([#!&%])(?=\d)/g, '$1\u200b');
 
 export function titleOf(goal: string): string {
-  const line = oneLine(goal).replace(/[.。]$/, '');
+  const line = oneLine(goal.replace(/\p{Cc}/gu, ' ')).replace(/[.。]$/, '').trim();
   return line.length > 72 ? `${line.slice(0, 71).trimEnd()}…` : line;
 }
 
@@ -100,7 +100,10 @@ export function titleOf(goal: string): string {
 export const nameOf = (workOrder: Pick<WorkOrder, 'title' | 'goal'> | undefined, asked: string): string => titleOf(workOrder?.title ?? workOrder?.goal ?? asked);
 
 // The title of a draft as the agreement keeps it. One that says nothing is none.
-export const titled = (title: string | undefined): { title?: string } => (title === undefined || oneLine(title) === '' ? {} : { title: titleOf(title) });
+export function titled(said: string | undefined): { title?: string } {
+  const title = titleOf(said ?? '');
+  return title === '' ? {} : { title };
+}
 
 // What an order gave up of the earlier ones of its series.
 const undoneLines = (workOrder: WorkOrder, words: (typeof WORDS)['en' | 'zh']): string[] => (workOrder.replaces ?? []).map((r) => words.undone(quiet(r.expected).replace(/[.。]$/, ''), quiet(r.reason).replace(/[.。]$/, '')));

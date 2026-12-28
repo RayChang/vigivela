@@ -5285,7 +5285,7 @@ export class Engine {
             timeoutMs: check.timeoutSeconds * 1000,
             wrap: async () => {
               if (writes) {
-                const inCopy = await this.copyForRun(place, [...this.kept(row.projectId).dirs, ...this.holdoutAt(row.projectId, [place], files)], this.calls.get(row.orderId)?.signal);
+                const inCopy = await this.copyForRun(place, [...this.kept(row.projectId).dirs, ...this.holdoutAt(row.projectId, [place], files)], copy !== null && this.executorFor(row.projectId)?.agentTools === true, this.calls.get(row.orderId)?.signal);
                 try {
                   // Git where a run in the work copy itself would have it.
                   const own = hides || (metadata === null && copy !== null) ? [] : lendGit(files, inCopy.tree);
@@ -5322,11 +5322,11 @@ export class Engine {
   }
 
   // A copy of `from` for one run of a check that writes there. What is in it afterwards is nobody's.
-  private async copyForRun(from: string, hidden: readonly string[], signal: AbortSignal | undefined): Promise<{ tree: string; drop: () => void }> {
+  private async copyForRun(from: string, hidden: readonly string[], brokered: boolean, signal: AbortSignal | undefined): Promise<{ tree: string; drop: () => void }> {
     const copy = workCopyAt(this.workBase, newId('run'));
     const drop = (): void => void this.dropWorkCopy(copy);
     try {
-      await this.copyOf(from, copy, hidden, false, signal ?? new AbortController().signal);
+      await this.copyOf(from, copy, hidden, brokered, signal ?? new AbortController().signal);
     } catch (error) {
       drop();
       throw new Error(`the copy it runs in could not be made: ${(error as Error).message}`);
@@ -6211,6 +6211,8 @@ export class Engine {
       const runs: CommandRun[] = [];
       let problem: string | null = null;
       let writes = false;
+      // Of a run that could read a hidden file nothing is told that its output says.
+      const hides = hiddenPathsOf(latestCheckSet(this.db, input.projectId)).length > 0;
       // Refused before any run: the refusal is this criterion's own, and a later one that names the check asks again.
       let refused = false;
       for (let n = 0; n < (check.unstable ? 2 : 1); n++) {
@@ -6237,7 +6239,7 @@ export class Engine {
           const read = [...(input.read ?? [])];
           let source = input.source;
           if (writes) {
-            const inCopy = await this.copyForRun(input.source, this.kept(input.projectId).dirs, input.signal);
+            const inCopy = await this.copyForRun(input.source, this.kept(input.projectId).dirs, false, input.signal);
             drop = inCopy.drop;
             read.push(...lendGit(input.source, inCopy.tree));
             source = inCopy.tree;
@@ -6297,7 +6299,7 @@ export class Engine {
         this.log(`${label}: criterion ${criterion.id}: ${check.name} ${run.timedOut ? 'timed out' : `ended with ${run.exitCode ?? run.signal}`}`);
         runs.push(run);
       }
-      const verdict = commandVerdict(check, runs, problem, this.now(), (run) => sentences(writes ? null : readOnlyNote(run.outputTail), input.about?.() ?? null));
+      const verdict = commandVerdict(check, runs, problem, this.now(), (run) => sentences(writes || hides ? null : readOnlyNote(run.outputTail), input.about?.() ?? null));
       if (!refused) ran.set(check.name, verdict);
       verdicts.set(criterion.id, verdict);
     }

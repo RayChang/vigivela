@@ -381,7 +381,7 @@ test('when the accepted checks change, a draft cannot be approved and an approve
   // neither command runs: not the approved one (no longer accepted) and not the
   // new one (never approved for this order).
   await writeFile(join(d.project, CHECKS), v2);
-  await acceptChecks(d);
+  assert.deepEqual((await acceptChecks(d)).ordersAgreedBefore?.map((o) => [o.orderId, o.checks, o.outdated]), [[orderId, [], ['total']]]);
   await writeFile(join(d.project, 'go'), '');
   const blocked = await until(d, orderId, 'the review to be blocked', inState('blocked'));
   assert.equal(blocked.waiting?.cause, 'unverifiable_criteria');

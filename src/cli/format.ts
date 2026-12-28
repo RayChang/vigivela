@@ -496,12 +496,15 @@ export function checksView(v: ChecksView): string {
 // After an acceptance: which orders under way it reaches.
 function agreedBeforeLines(orders: readonly OrderAgreedBefore[]): string[] {
   const list = (held: boolean, heading: string): string[] => {
-    const some = orders.filter((o) => o.held === held);
+    const some = orders.filter((o) => o.held === held && o.checks.length > 0);
     return some.length === 0 ? [] : [heading, ...some.map((o) => `  ${o.orderId}: ${o.checks.join(', ')}  (${o.goal})`)];
   };
+  const old = orders.filter((o) => o.outdated);
+  const outdated = old.length === 0 ? [] : ['Orders agreed with a check whose command is another one now, or that is gone. It is not run any more, so a review of them stops and asks you:', ...old.map((o) => `  ${o.orderId}: ${o.outdated?.join(', ')}  (${o.goal})`)];
   return [
     ...list(true, 'Orders under way that are held to these checks too from now on:'),
-    ...list(false, 'Orders whose work was done before, so that these checks were not run on it. They are run once the order is worked on again (vigivela return):'),
+    ...list(false, 'Orders whose work was done before, so that these checks were not run on it. They are run if the order is returned and worked on again:'),
+    ...outdated,
   ];
 }
 

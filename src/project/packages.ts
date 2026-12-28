@@ -28,7 +28,7 @@ interface Locked extends Pick<StalePackage, 'name' | 'in' | 'wanted'> {
 const NAME = /^(?:@[a-z0-9~_-][\w.~-]*\/)?[a-z0-9~_-][\w.~-]*$/i;
 const VERSION = /^\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/;
 const DEPENDENCIES = ['dependencies', 'devDependencies', 'optionalDependencies'] as const;
-const isPlace = (dir: string): boolean => dir === '' || (!dir.startsWith('/') && !dir.includes('\\') && !dir.split('/').some((part) => part === '' || part === '.' || part === '..'));
+const isPlace = (dir: string): boolean => dir === '' || (!/\p{Cc}/u.test(dir) && !dir.startsWith('/') && !dir.includes('\\') && !dir.split('/').some((part) => part === '' || part === '.' || part === '..'));
 
 // What each package of the project asks for, with the version that `versionOf` finds for it in the lock.
 function asked(places: Iterable<[dir: string, asks: unknown]>, versionOf: (dir: string, name: string, asks: Record<string, unknown>, entry: unknown) => unknown): Locked[] {

@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { connect, probe, readControlToken, rpc, ServiceUnreachable } from '../client/client.ts';
+import { connect, LEAST_WAIT_MS, probe, readControlToken, rpc, ServiceUnreachable } from '../client/client.ts';
 import {
   REQUEST_PROGRAMS,
   SCHEMA_VERSION,
@@ -1128,8 +1128,9 @@ async function cmdService(args: string[]): Promise<number> {
       }
       await rpc(paths.socketPath, 'shutdown', {}, undefined, { via: 'cli', token: readControlToken(paths) });
       const deadline = Date.now() + 10_000;
-      while ((await probe(paths)) && Date.now() < deadline) await delay(50);
-      if (await probe(paths)) throw new VigivelaError('service_unavailable', 'The service did not stop within 10 s.');
+      const answers = (): ReturnType<typeof probe> => probe(paths, Math.max(deadline - Date.now(), LEAST_WAIT_MS));
+      while ((await answers()) && Date.now() < deadline) await delay(50);
+      if (await answers()) throw new VigivelaError('service_unavailable', 'The service did not stop within 10 s.');
       emit(json, { schemaVersion: SCHEMA_VERSION, stopped: true, pid: health.pid }, () =>
         `Service ${health.pid} stopped.`,
       );

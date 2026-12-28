@@ -577,6 +577,9 @@ export interface OrderAgreedBefore {
   goal: string;
   checks: string[];
   held: boolean;
+  // Checks of its agreement that were accepted with another command now, or not at all. They are not run any more, so its
+  // review cannot settle them and asks a person. Absent where there are none.
+  outdated?: string[];
 }
 
 export interface Criterion {

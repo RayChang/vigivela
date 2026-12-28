@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import type { ErrorRecord, OrderList, OrdersPlaced, PushResult, SeriesList, SeriesResult, SeriesView } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
 import { addCleanup, cleanup, makeTempDir, runCli, startService, waitFor } from '../helpers/harness.ts';
-import { decide, decideOk, inState, pendingKind, proposal, report, setup, status, until, writeFiles, type Drill } from '../helpers/orders.ts';
+import { acceptChecks, checksFile, decide, decideOk, inState, pendingKind, proposal, report, setup, status, until, writeFiles, type Drill } from '../helpers/orders.ts';
 import { bareRepository, gitAt as git, httpGit, programStandIn, withoutStoredLogins } from '../helpers/remote.ts';
 
 afterEach(cleanup);
@@ -165,6 +165,10 @@ test('three orders are worked one after another, each from the result before it 
   assert.match(pushes[0] ?? '', /\tmerge_request\.title=Work offline\tmerge_request\.description=.*Keep a store.*Show a page.*Sync the two/);
   // Only the last directory stands: it holds all of it.
   await waitFor('the earlier directories to go', () => Promise.resolve(directories(d, ids).join() === 'false,false,true' ? true : undefined));
+
+  // Checks accepted now name the orders they come too late for, also those whose directories are gone.
+  await writeFiles(d.project, { '.vigivela/checks.json': checksFile([{ name: 'stored', expected: 'it stores', run: ['true'], appliesTo: ['store.txt'] }]) });
+  assert.deepEqual((await acceptChecks(d)).ordersAgreedBefore?.map((o) => [o.orderId, o.checks, o.held]), [[first, ['stored'], false], [second, ['stored'], false]]);
 
   const other = join(d.sb.base, 'other');
   git(d.sb.base, 'clone', '-q', there, other);

@@ -3,6 +3,7 @@
 // without a new revision and without being asked again. An approved agreement is not altered: what it took over stands
 // beside it (insertAgreementPoint). A result that is made already stays as it was judged, and takes the check over when it is
 // worked on again (every attempt asks here first).
+import { existsSync } from 'node:fs';
 import type { CheckSet, OrderAgreedBefore, RegisteredCheck } from '../core/contracts.ts';
 import type { OrderId, ProjectId } from '../core/ids.ts';
 import { reachOf } from '../core/workspace.ts';
@@ -11,7 +12,7 @@ import type { Database } from '../store/database.ts';
 import { getRevision, insertAgreementPoint, insertEvent } from '../store/engine.ts';
 import { listOpenOrderIds, type OrderRow } from '../store/orders.ts';
 import { filesOf } from './ordertree.ts';
-import { commandCheckFrom, STANDING_PREFIX, standingChecks } from './registered.ts';
+import { commandCheckFrom, STANDING_PREFIX, standingChecks, stillAccepted } from './registered.ts';
 import { nameOf } from './request-text.ts';
 import { hasJoined } from './series.ts';
 import { loadOrder } from './transitions.ts';
@@ -21,11 +22,18 @@ function lacking(db: Database, row: OrderRow, set: CheckSet | undefined): Regist
   const revision = getRevision(db, row.orderId, row.revision);
   if (!set || revision?.status !== 'approved') return [];
   const { criteria, deliverables } = revision.workOrder;
-  const reach = reachOf(
-    filesOf(db, row),
-    deliverables.map((d) => d.path),
-  );
+  const paths = deliverables.map((d) => d.path);
+  // The directory of an order is gone where a later one of its series holds the result: then the paths as they are written.
+  const files = filesOf(db, row);
+  const reach = existsSync(files) ? reachOf(files, paths) : paths;
   return standingChecks(set, deliverables, reach).filter((check) => !criteria.some((c) => c.check.kind === 'command' && c.check.name === check.name));
+}
+
+// The checks of an approved agreement that are accepted with another command now, or not at all: they are not run any more.
+function outdatedIn(db: Database, row: OrderRow, set: CheckSet | undefined): string[] {
+  const revision = getRevision(db, row.orderId, row.revision);
+  if (revision?.status !== 'approved') return [];
+  return [...new Set(revision.workOrder.criteria.flatMap(({ check }) => (check.kind === 'command' && !stillAccepted(check, set) ? [check.name] : [])))];
 }
 
 // Give an order the checks it lacks, and return their names. Call inside a transaction.
@@ -53,16 +61,19 @@ export function takeOverChecks(db: Database, row: OrderRow, now: string): string
   return names;
 }
 
-// After an acceptance: every order of the project that was agreed before it and lacks one of the checks. Call inside its transaction.
+// After an acceptance: every order of the project that was agreed before it and lacks one of the checks, or holds one that is
+// not run any more. Call inside its transaction.
 export function reachOrdersAgreedBefore(db: Database, projectId: ProjectId, now: string): OrderAgreedBefore[] {
   return listOpenOrderIds(db).flatMap((orderId) => {
     const row = loadOrder(db, orderId);
     if (row.projectId !== projectId) return [];
-    const checks = lacking(db, row, latestCheckSet(db, projectId)).map((c) => c.name);
-    if (checks.length === 0) return [];
+    const set = latestCheckSet(db, projectId);
+    const checks = lacking(db, row, set).map((c) => c.name);
+    const outdated = outdatedIn(db, row, set);
+    if (checks.length === 0 && outdated.length === 0) return [];
     // What waits for its owner was reviewed already, or waits for their word on something else first.
     const held = row.state !== 'waiting_for_person' && !hasJoined(db, orderId);
     if (held) takeOverChecks(db, row, now);
-    return [{ orderId: row.orderId as OrderId, goal: nameOf(getRevision(db, orderId, row.revision)?.workOrder, row.originalRequest), checks, held }];
+    return [{ orderId: row.orderId as OrderId, goal: nameOf(getRevision(db, orderId, row.revision)?.workOrder, row.originalRequest), checks, held, ...(outdated.length > 0 ? { outdated } : {}) }];
   });
 }

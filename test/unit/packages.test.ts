@@ -178,6 +178,7 @@ test('a lock file that says nothing usable says nothing: not read, of another sh
     bun('../../etc', 'x@1.0.0'),
     bun('zod', 'zod@github:colinhacks/zod#abc'),
     bun('zod', 'zod@1.0.0', '../elsewhere'),
+    bun('zod', 'zod@1.0.0', 'apps/\u001b[2J'),
     bun('zod', 'zod@1.0.0\u001b[2J'),
   ] satisfies LockFiles[]) assert.equal(staleIn(locks, root), null, JSON.stringify(locks));
   assert.equal(staleIn(bun('zod', 'zod@1.0.0'), root)?.count, 1, 'the shape itself is read');

@@ -275,13 +275,14 @@ export function verifyHealth(health: HealthResult, paths: VigivelaPaths): Health
 // Where none answers at this client's own place, the service may have been started in another environment: it is looked
 // for where it wrote that it listens. Found there, `paths` names that socket from then on, so that the requests that
 // follow go to it.
-export async function probe(paths: VigivelaPaths): Promise<HealthResult | undefined> {
+// `timeoutMs`: how long one that listens is waited for, where the caller has a limit of its own.
+export async function probe(paths: VigivelaPaths, timeoutMs?: number): Promise<HealthResult | undefined> {
   const accepted = (health: HealthResult, at: VigivelaPaths): HealthResult => (health?.protocolVersion < PROTOCOL_VERSION ? verifyIdentity(health, at) : verifyHealth(health, at));
-  const here = await healthAt(paths.socketPath);
+  const here = await healthAt(paths.socketPath, timeoutMs);
   if (here !== undefined) return accepted(here, paths);
   const address = readServiceAddress(paths.addressPath);
   if (address === null || address.socketPath === paths.socketPath) return undefined;
-  const there = await healthAt(address.socketPath);
+  const there = await healthAt(address.socketPath, timeoutMs);
   // Left by a service that was killed, and another program or a service of other data has the place now.
   if (there?.service !== SERVICE_NAME || there.stateDir !== paths.stateDir) return undefined;
   paths.socketPath = address.socketPath;
@@ -289,9 +290,9 @@ export async function probe(paths: VigivelaPaths): Promise<HealthResult | undefi
 }
 
 // Nothing listening is told at once. What listens and is slow to answer is a busy machine, and is waited for as with any request.
-async function healthAt(socketPath: string): Promise<HealthResult | undefined> {
+async function healthAt(socketPath: string, timeoutMs?: number): Promise<HealthResult | undefined> {
   try {
-    return await rpc<HealthResult>(socketPath, 'health', {});
+    return await rpc<HealthResult>(socketPath, 'health', {}, timeoutMs);
   } catch (error) {
     if (error instanceof ServiceUnreachable) return undefined;
     throw error;
@@ -320,6 +321,9 @@ function spawnService(paths: VigivelaPaths): ChildProcess {
     closeSync(logFd);
   }
 }
+
+// What a service that listens is given to answer, however little is left of the time to wait for it.
+export const LEAST_WAIT_MS = 2000;
 
 // How long after a start that met the lock the next one is tried.
 const LOCK_RETRY_MS = 500;
@@ -369,7 +373,7 @@ export async function connect(options: ConnectOptions): Promise<HealthResult> {
   const timeoutMs = options.startTimeoutMs ?? 10_000;
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const health = await probe(paths);
+    const health = await probe(paths, Math.max(deadline - Date.now(), LEAST_WAIT_MS));
     if (health) return verifyHealth(health, paths);
     if (exitCode !== null && exitCode !== EXIT.alreadyRunning) {
       throw new VigivelaError(
