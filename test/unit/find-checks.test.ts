@@ -63,14 +63,30 @@ test('a step of several commands is taken apart only where each is a check by it
     [['npm test; npm run lint'], 'npm test; npm run lint: its end does not say whether the check passed'],
     [['pytest --token $TOKEN'], 'pytest --token $TOKEN: it needs a value that only the CI has'],
     [['npm run lint || true'], 'npm run lint || true: it changes something, or cannot fail'],
+    [['npm test || echo "tests failed"'], 'npm test || echo "tests failed": its end does not say whether the check passed'],
+    [['bun test -u'], 'bun test -u: it changes something, or cannot fail'],
+    [['npx vitest run --update'], 'npx vitest run --update: it changes something, or cannot fail'],
+    [['npx jest --ci --updateSnapshot'], 'npx jest --ci --updateSnapshot: it changes something, or cannot fail'],
+    [['npm test -- -u'], 'npm test -- -u: it changes something, or cannot fail'],
+    [['pytest --snapshot-update'], 'pytest --snapshot-update: it changes something, or cannot fail'],
+    [['go test ./... -update'], 'go test ./... -update: it changes something, or cannot fail'],
+    [['gofmt -l .'], 'gofmt -l .: it changes something, or cannot fail'],
     [['ruff format .'], 'ruff format .: a formatter that is not told to check'],
     [['cargo fmt'], 'cargo fmt: a formatter that is not told to check'],
     [['npx turbo run test'], 'npx turbo run test: not understood'],
   ] as const) assert.deepEqual([await shown(step(...lines)), await left(step(...lines))], [[], [why]]);
   assert.deepEqual(await shown(step('cargo fmt --all -- --check')), ['1 format cargo fmt --all -- --check']);
   assert.deepEqual(await shown(step('CI=true npm test')), ['1 test bash -c CI=true npm test']);
+  assert.deepEqual(await shown(step('npm test || exit 1')), ['1 test bash -c npm test || exit 1']);
+  assert.deepEqual(await shown(step('python -m pytest -x')), ['1 test python -m pytest -x']);
   // What names no check is not spoken of.
   assert.deepEqual(await findChecks(step('./deploy.sh', 'curl -f https://example.org')), { found: [], leftOut: [] });
+});
+
+test('a script whose end is not that of the check is no check, whatever it is called', async () => {
+  const kept = async (body: string): Promise<boolean> => (await findChecks(project({ 'package.json': scripts({ test: body }) }))).found.length === 1;
+  for (const body of ['vitest run || echo failed', 'jest || node report.js', 'vitest run; echo done', 'vitest run | tee log', 'vitest run -u', 'jest -u --ci', 'vitest run; exit 0']) assert.equal(await kept(body), false, body);
+  for (const body of ['vitest run', 'tsc && vitest run', 'vitest run || exit 1', 'vitest run || (echo failed && exit 1)', 'vitest run || { echo failed; exit 1; }', 'jest --testPathPattern "(a|b)"', "node -e 'a || b; c' && jest", 'python3 -u -m pytest', 'cd web; vitest run']) assert.equal(await kept(body), true, body);
 });
 
 test('what the CI lets fail, and what stands in another file, is listed and not tried', async () => {

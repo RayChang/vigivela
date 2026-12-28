@@ -38,7 +38,13 @@ const NOT_A_CHECK = /[:_-](watch|ui|coverage|e2e|browser|update|debug|open|heade
 const INSTALL = /^(npm|pnpm|yarn|bun) (ci|install|i)\b|^yarn$|^(python3? -m )?pip3? install\b|^uv sync\b|^poetry install\b|^bundle install\b|^corepack (enable|prepare)\b/;
 // Lines that change nothing of what the ones beside them show.
 const NO_MATTER = /^set [-+][a-z]+( pipefail)?$|^echo [^>`$]*$/;
-const CHANGES = /(^|\s)--(remote|watch|fix|write|apply|update|ui)\b|\|\|\s*(true|exit 0|:)(\s|$)/;
+const CHANGES = /(^|\s)--(remote|watch|fix|write|apply|update\w*|snapshot-update|ui)\b|\|\|\s*(true|exit 0|:)(\s|$)/;
+// A test that is told to take what it sees for what it expects, and `gofmt`, which lists what is wrong and ends well.
+const AGREES = /\b(?:vitest|jest|ava|test)\b[^;&|]*\s-u(\s|$)|\bgo test\b[^;&|]*\s-update\b|(^|[;&]\s*)gofmt\b/;
+const QUOTED = /"(?:\\.|[^"\\])*"|'[^']*'/g;
+// `|| exit 1`, with or without a word before it: a failure stays one.
+const FAILS_STILL = /\|\|\s*(?:[({]\s*)?(?:(?:echo|printf)\b[^;&|]*(?:;|&&)\s*)*(?:exit [1-9]\d*|false)\b\s*;?\s*[)}]?/g;
+const ENDS_WELL = /(?:;\s*(?:true|:|exit(?: 0)?|(?:echo|printf)\b[^;&|]*)|[^&]&)\s*;?\s*$/;
 const NO_TEST = /no test specified/;
 // These rewrite files when they are given nothing else, or only print and never fail.
 const FORMATTER = /\b(cargo fmt|go fmt|gofmt|ruff format|black|isort|prettier)\b/;
@@ -76,7 +82,9 @@ const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? val
 // Why a command that was recognised is no check, or null.
 function unfit(command: string): string | null {
   if (command.length > MAX_LINE_CHARS) return WHY.long;
-  if (CHANGES.test(command)) return WHY.changes;
+  if (CHANGES.test(command) || AGREES.test(command)) return WHY.changes;
+  const plain = command.replace(QUOTED, 'x').replace(FAILS_STILL, ' ');
+  if (plain.includes('|') || ENDS_WELL.test(plain)) return WHY.pipe;
   if (FORMATTER.test(command) && !TOLD_TO_CHECK.test(command)) return WHY.formatter;
   return null;
 }

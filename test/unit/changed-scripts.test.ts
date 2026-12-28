@@ -25,7 +25,8 @@ test('a script that was changed, taken out or put around another is told; a new 
 test('it matters where an accepted check runs something by name, or a script file that may', () => {
   const by = (...run: string[]): boolean => runsByName({ run });
   assert.deepEqual([by('bun', 'run', 'lint'), by('make', 'test'), by('bash', '-c', "cd 'app' && npm test"), by('sh', 'tools/test.sh'), by('./check.sh')], [true, true, true, true, true]);
-  assert.deepEqual([by('pytest', '-q'), by('go', 'test', './...'), by('.venv/bin/ruff', 'check')], [false, false, false]);
+  assert.deepEqual([by('npx', 'turbo', 'run', 'test'), by('pnpm', 'exec', 'nx', 'test'), by('deno', 'task', 'test'), by('node', '--run', 'test'), by('bash', '-c', 'CI=1 npm test')], [true, true, true, true, true]);
+  for (const run of [['pytest', '-q'], ['go', 'test', './...'], ['.venv/bin/ruff', 'check'], ['bun', 'test'], ['npx', 'eslint', '.'], ['bash', '-c', "cd 'app' && pytest"], ['deno', 'test'], ['bun', 'run', 'tools/check.ts']]) assert.equal(by(...run), false, run.join(' '));
   assert.deepEqual(['package.json', 'apps/a/package.json', 'Makefile', '.justfile', 'tsconfig.json', 'package.json.md'].map(holdsScripts), [true, true, true, true, false, false]);
   const point = scriptsPoint([{ path: 'package.json', name: 'lint', before: 'eslint .', after: 'true' }], ['lint']);
   assert.equal(point.id, 'check:SCRIPTS');

@@ -7,6 +7,7 @@
 import { posix } from 'node:path';
 import type { ChangedScript, Criterion, RegisteredCheck } from '../core/contracts.ts';
 import { changeWords } from '../core/words.ts';
+import { scriptOf } from '../project/run-by-name.ts';
 import { STANDING_PREFIX } from './registered.ts';
 
 // No check can have this name: those are in lower case.
@@ -15,10 +16,26 @@ export const SCRIPTS_POINT = `${STANDING_PREFIX}SCRIPTS`;
 const MAX_LISTED = 20;
 const MAX_CHARS = 400;
 const NAMED_FILE = /^(GNUmakefile|makefile|Makefile|\.?justfile)$/i;
-// What runs something by its name, or may do so in a script file. A tool that is named itself (`pytest`, `go test`) does not.
-const BY_NAME = /(^|[\s/'"(&|;])(npm|npx|pnpm|yarn|bun|bunx|deno|turbo|nx|lerna|make|just|sh|bash|node --run)([\s'")]|$)|\.sh\b/;
+// What runs a script or a target that is named in one of those files.
+const RUNNERS = new Set(['make', 'gmake', 'just', 'turbo', 'nx', 'lerna']);
+const SHELL = /^(?:ba|da|z)?sh$/;
 
-export const runsByName = (check: Pick<RegisteredCheck, 'run'>): boolean => BY_NAME.test(check.run.join(' '));
+// Whether one command runs something by its name. A script file may, so it counts; a tool that is named itself (`pytest`,
+// `bun test`, `npx eslint`) does not.
+function named(words: readonly string[]): boolean {
+  const [first, ...rest] = words.slice(words.findIndex((word) => !/^\w+=/.test(word)));
+  if (first === undefined) return false;
+  const program = posix.basename(first);
+  if (program === 'npx' || program === 'bunx') return named(rest.filter((word) => !word.startsWith('-')));
+  if (/^(?:npm|pnpm|yarn)$/.test(program) && /^(?:exec|dlx|x)$/.test(rest[0] ?? '')) return named(rest.slice(1).filter((word) => word !== '--'));
+  return scriptOf([program, ...rest]) !== null || RUNNERS.has(program) || (program === 'deno' && rest.includes('task')) || (program === 'node' && rest.includes('--run')) || SHELL.test(program) || words.some((word) => word.endsWith('.sh'));
+}
+
+export function runsByName({ run }: Pick<RegisteredCheck, 'run'>): boolean {
+  const line = SHELL.test(posix.basename(run[0] ?? '')) ? run.findIndex((word) => /^-[a-z]*c$/.test(word)) : -1;
+  if (line === -1) return named(run);
+  return (run[line + 1] ?? '').split(/[;&|()\n]+/).some((command) => named(command.trim().split(/\s+/).map((word) => word.replace(/^['"]|['"]$/g, ''))));
+}
 
 export const holdsScripts = (path: string): boolean => posix.basename(path) === 'package.json' || NAMED_FILE.test(posix.basename(path));
 

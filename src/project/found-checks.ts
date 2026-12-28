@@ -52,8 +52,12 @@ export function withTried(text: string | null, results: readonly TriedCheck[], t
     const timeoutSeconds = timeoutFor(tried.seconds);
     const measured = { appliesTo: tried.passed ? [WHOLE_PROJECT] : [], ...(timeoutSeconds === DEFAULT_TIMEOUT_SECONDS ? {} : { timeoutSeconds }), ...(tried.writes ? { writes: true } : {}) };
     const waiting = file.checks.find((check) => check.name === tried.name);
-    if (waiting !== undefined) Object.assign(waiting, measured);
-    else file.checks.push({ name: tried.name, expected: expectedOf(tried.kind, tried.run), run: tried.run, ...measured });
+    if (waiting !== undefined) {
+      // What was measured when it failed says nothing of it now.
+      delete waiting.timeoutSeconds;
+      delete waiting.writes;
+      Object.assign(waiting, measured);
+    } else file.checks.push({ name: tried.name, expected: expectedOf(tried.kind, tried.run), run: tried.run, ...measured });
   }
   return `${JSON.stringify(file, null, 2)}\n`;
 }

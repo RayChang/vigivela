@@ -32,6 +32,9 @@ test('one that is to be put right is registered for no order, offered again, and
   const offer = stillToOffer([lint, { ...tests, name: 'test-2' }, types], accepted);
   assert.deepEqual([offer.registered, offer.found.map((c) => c.name)], [['lint'], ['test', 'types']]);
   assert.deepEqual(parseChecksFile(withTried(waiting, [tried(tests)])).map((c) => [c.name, c.appliesTo]), [['lint', ['.']], ['test', ['.']]]);
+  // What was measured when it failed is not kept.
+  const slow = withTried(null, [tried(tests, { passed: false, seconds: 500, writes: true })], ['test']);
+  assert.deepEqual((JSON.parse(withTried(slow, [tried(tests)])) as { checks: object[] }).checks, [{ name: 'test', expected: expectedOf('test', tests.run), run: tests.run, appliesTo: ['.'] }]);
   // One that its owner wrote without paths is theirs.
   assert.deepEqual(stillToOffer([tests], [{ ...(accepted[1] as (typeof accepted)[number]), expected: 'Mine.' }]).registered, ['test']);
   assert.match(expectedOf('test', tests.run), /^The project's own tests pass: /);
