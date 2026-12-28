@@ -12,7 +12,7 @@ import { digestOf } from '../../src/core/workspace.ts';
 import { reviewCriteria, takeBaseline } from '../../src/engine/checks.ts';
 import { hiddenAt, hiddenDeliverableProblems, hiddenFailure, hiddenPathsOf, hiddenPlaces, hiddenToolProblems, hiddenWriteRefusal, type HiddenPath, workerCriterion, workerReview } from '../../src/engine/holdout.ts';
 import { listProjectDir, readProjectFile, ViewRefusal } from '../../src/engine/projectview.ts';
-import { draftProblems, resolveCriteria, writeRefusal } from '../../src/engine/registered.ts';
+import { draftProblems, notRunNow, resolveCriteria, writeRefusal } from '../../src/engine/registered.ts';
 import { additions } from '../../src/engine/sandbox-runtime.ts';
 import { bwrapCommand, type BwrapOptions } from '../../src/engine/wall.ts';
 import { createWorkCopy, workCopyAt } from '../../src/engine/workcopy.ts';
@@ -763,3 +763,14 @@ function isLink(path: string): boolean {
     return false;
   }
 }
+
+test('a check the worker asks for is run as the accepted checks stand at that moment, or not at all', () => {
+  const unit: RegisteredCheck = { ...holdout, name: 'unit', run: ['bun', 'test'], hidden: [] };
+  const set = (...checks: RegisteredCheck[]): CheckSet => ({ path: '.vigivela/checks.json', digest: 'sha256:x', checks, acceptedBy: 'cli:owner', acceptedAt: NOW });
+  assert.equal(notRunNow(unit, set(unit), false), null);
+  assert.equal(notRunNow(unit, set(unit, holdout), true), null, 'what is hidden was kept from the runs of this call from its start');
+  for (const now of [undefined, set(), set({ ...unit, run: ['bun', 'x'] }), set({ ...unit, hidden: ['held'] })]) {
+    assert.match(notRunNow(unit, now, true) ?? '', /The owner changed or removed the check unit meanwhile: it was not run/);
+  }
+  assert.match(notRunNow(unit, set(unit, holdout), false) ?? '', /The owner accepted a check meanwhile that keeps files from you/);
+});

@@ -136,6 +136,16 @@ export function stillAccepted(check: CommandCheck, set: CheckSet | undefined): b
   return current !== undefined && JSON.stringify(current.run) === JSON.stringify(check.run);
 }
 
+// Why a check that was offered to a worker is not run now: the accepted checks decide as they stand when the command would
+// start. `hid`: a check kept files from the runs of this call from its start. Where one does only now, the runs were made
+// ready with the project's history in reach, which would print such a file.
+export function notRunNow(check: RegisteredCheck, set: CheckSet | undefined, hid: boolean): string | null {
+  const now = set?.checks.find((c) => c.name === check.name);
+  if (!now || now.hidden.length > 0 || !same(now.run, check.run)) return `The owner changed or removed the check ${check.name} meanwhile: it was not run.`;
+  if (!hid && hiddenPathsOf(set).length > 0) return `The owner accepted a check meanwhile that keeps files from you: ${check.name} was not run.`;
+  return null;
+}
+
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 // Why a draft no longer fits the accepted checks, one clause per problem. The

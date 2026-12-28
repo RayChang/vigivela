@@ -72,7 +72,7 @@ test('a request asks for the chosen model with thinking it paces itself, the ans
   assert.equal('tool_choice' in work, false);
   assert.match(String(work.system), /You cannot run commands of your own\./);
   // Where the project has checks, the worker may have them run by name; the rest of the request is the same.
-  const able = requestFor('claude-sonnet-5-5', 'execute', false, { checks: [{ name: 'unit', expected: 'The tests pass', ofOrder: true }], withoutGit: false });
+  const able = requestFor('claude-sonnet-5-5', 'execute', false, { checks: [{ name: 'unit', expected: 'The tests pass', ofOrder: true }], withoutGit: false, withoutHidden: false });
   assert.deepEqual(able.tools?.slice(0, -1), work.tools);
   const runCheck = able.tools?.at(-1) as { name: string; input_schema: unknown };
   assert.equal(runCheck.name, 'run_check');

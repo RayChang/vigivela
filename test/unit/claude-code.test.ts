@@ -433,10 +433,11 @@ test('the work is asked with the agreement, how it is taken, what was sent back 
   assert.match(prompt, /# Why the previous result was sent back\n\nCriterion A failed\.\nCriterion A was fail: CHANGELOG\.md does not contain "Fixed the parser"\nYour change to docs\/notes\.md was left out \(out_of_scope\)/);
   assert.doesNotMatch(prompt, /Criterion B was/);
   assert.doesNotMatch(prompt, /run_check/, 'nothing is said of a tool it does not have');
-  const able = (more: object): string => workPrompt(request({ purpose: 'execute', workOrder: ORDER, revision: 2, runnable: { checks: [{ name: 'tests', expected: 'The test suite passes', ofOrder: true }, { name: 'lint', expected: 'It is tidy', ofOrder: false }], withoutGit: false, ...more } }));
+  const able = (more: object): string => workPrompt(request({ purpose: 'execute', workOrder: ORDER, revision: 2, runnable: { checks: [{ name: 'tests', expected: 'The test suite passes', ofOrder: true }, { name: 'lint', expected: 'It is tidy', ofOrder: false }], withoutGit: false, withoutHidden: false, ...more } }));
   assert.match(able({}), /the service runs the checks, when you ask for one and again after your call\./);
   assert.match(able({}), /# The checks you can have run\n[\s\S]*before you answer "done", and put right what it finds:\n- tests: The test suite passes\n\nThe project has these too, [^\n]*:\n- lint: It is tidy\n\nSay in your summary/);
   assert.match(able({ withoutGit: true }), /a check that asks git can fail here and pass in the service's own review/);
+  assert.match(able({ withoutHidden: true }), /Files that a check keeps from you, and the project's version control, are out of reach of these runs: a check that needs them can fail here and pass in the service's own review/);
   // The service counts the attempt under way among those left: one left is this one.
   assert.match(prompt, /# What is left\n\nThis is the last attempt the agreement allows\. 4000 token\(s\) are left of its budget\./);
 });
@@ -585,10 +586,10 @@ test('one call starts the program once, with the request on its input, its own c
 
 // --- The tool that runs a check -------------------------------------------------------------------
 
-const CHECKS = { checks: [{ name: 'unit', expected: 'The tests pass', ofOrder: true }, { name: 'lint', expected: 'It is tidy', ofOrder: false }], withoutGit: false };
+const CHECKS = { checks: [{ name: 'unit', expected: 'The tests pass', ofOrder: true }, { name: 'lint', expected: 'It is tidy', ofOrder: false }], withoutGit: false, withoutHidden: false };
 
 // A program that speaks the control protocol: `play` is told each message written on its input and may write lines of its own.
-function speaking(first: Record<string, unknown> | null, asks: Record<string, unknown>[]): { tools: ExecutorTools; answers: Record<string, unknown>[]; started: { argv: readonly string[]; options: SpawnOptions | undefined }[]; closed: () => boolean } {
+function speaking(first: Record<string, unknown> | null, asks: Record<string, unknown>[] | null): { tools: ExecutorTools; answers: Record<string, unknown>[]; started: { argv: readonly string[]; options: SpawnOptions | undefined }[]; closed: () => boolean } {
   const answers: Record<string, unknown>[] = [];
   const started: { argv: readonly string[]; options: SpawnOptions | undefined }[] = [];
   let closed = false;
@@ -596,7 +597,7 @@ function speaking(first: Record<string, unknown> | null, asks: Record<string, un
   tools.spawn = async (argv, options) => {
     started.push({ argv, options });
     const plain = options?.keepInput !== true;
-    if (!plain && first === null) return { pid: 1, exited: Promise.resolve({ code: 1, signal: null, stdout: '', stderr: "error: unknown option '--input-format'" }), stop: async () => {} };
+    if (asks === null || (!plain && first === null)) return { pid: 1, exited: Promise.resolve({ code: 1, signal: null, stdout: '', stderr: "error: unknown option '--input-format'" }), stop: async () => {} };
     let end!: () => void;
     const exited = new Promise<{ code: number; signal: null; stdout: string; stderr: string }>((resolve) => (end = () => resolve({ code: 0, signal: null, stdout: '', stderr: '' })));
     const left = [...asks];
@@ -681,6 +682,10 @@ test('a program that does not take the tool works as before there was one, and t
   assert.deepEqual([second.response.kind, second.refusals, refused.started.length], ['result', why, 2]);
   assert.equal(refused.started[1]?.argv.includes('--input-format'), false);
   assert.equal(refused.started[1]?.options?.stdin, workPrompt(request({ purpose: 'execute', revision: 2, workOrder: ORDER })));
+  // It ends so the second time too: something else is wrong, and the tool is not blamed for it.
+  const dead = speaking(null, null);
+  const both = await run(dead, { runnable: CHECKS });
+  assert.deepEqual([both.response.kind, both.refusals, dead.started.length], ['error', [], 2]);
   const plain = speaking(init([]), []);
   const third = await run(plain, {});
   assert.deepEqual([third.response.kind, third.refusals, plain.started[0]?.argv.includes('--mcp-config')], ['result', [], false]);

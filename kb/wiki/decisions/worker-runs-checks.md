@@ -29,10 +29,12 @@ The agent asks on its own standard input and output, and the service, outside, r
 
 A check that asks git fails in a plain work copy and passes at the review, so the worker would chase a fault that is not there. The worktree's `.git` file is written into the copy just before a run and taken out after it, and only the wall of the command shows the metadata. Where any accepted check hides a path the metadata stays out, because `git show` prints a hidden file that is committed; the worker is told.
 
+The agent has no tool for the history, but a check runs what the agent wrote, its tests included, so what a run prints of the history can reach the agent and its model. The same holds at a review, for the shorter end of the output that goes back with a failure. Whoever has something in the history that no model may see hides a path, or takes it out of the history.
+
 ## Every fault in one round
 
 Both looks are made also where a check or the first look found a fault. A question that asks for every fault was tried and dropped: it found no more. A second look that did not know of the first did: together they named both known faults of a real delivery in 7 of 9 pairs, one look alone in 1 of 3.
 
 ## Ran, or only read
 
-The evaluator says of each verdict which it was, and the service takes "ran" only where a cited run started more than a program that prints files (`src/engine/run-kind.ts`). A wrong word can so only make the text the owner reads more careful.
+The evaluator says of each verdict which it was, and the service takes "ran" only where a cited run started more than a program that prints files (`src/engine/run-kind.ts`). The service so makes the word more careful and never less. It cannot catch everything: where an evaluator prints a file with an interpreter and says it ran the work, its word stands.

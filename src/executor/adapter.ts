@@ -134,6 +134,9 @@ export interface RunnableChecks {
   // The version control metadata of the project is not in reach of these runs, as it is of a check's at the review: one that
   // asks for it fails here only.
   withoutGit: boolean;
+  // A check of the project hides files. They are not in reach of these runs and nor is the metadata, which would print them;
+  // at the review another check finds both.
+  withoutHidden: boolean;
 }
 
 // A criterion as an executor proposes it. For a check that runs a command the

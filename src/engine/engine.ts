@@ -195,7 +195,7 @@ import { listProjectDir, readProjectFile, replaceCopyFile, ViewRefusal } from '.
 import { openCanonicalDescriptor, readCanonicalLink } from './view-descriptor.ts';
 import { AgentBroker, brokeredTools, type AgentActions, type AgentChild } from '../executor/agent-tools.ts';
 import { realPath, recordedWalls, within, type Wall, type WallView } from './wall.ts';
-import { checkWarnings, draftProblems, pipelinesTouched, pipelineWarnings, restedOn, secretsRefusal, stillAccepted, withinDeliverables, writeRefusal } from './registered.ts';
+import { checkWarnings, draftProblems, notRunNow, pipelinesTouched, pipelineWarnings, restedOn, secretsRefusal, stillAccepted, withinDeliverables, writeRefusal } from './registered.ts';
 import { criteriaOf, earlierPoints, givenUpWords, ownCriteria, passedWords, pointsToTakeOver, type AgreementCriteria } from './earlier.ts';
 import { GOES_ON, goesOnFrom, goingOnFor, TOOK_OVER, tookOver, withTakenOver, type GoesOn, type TookOver } from './going-on.ts';
 import { hiddenAt, hiddenPathsOf, hiddenPlaces, workerCriterion, workerReview } from './holdout.ts';
@@ -5102,7 +5102,8 @@ export class Engine {
     const hides = hiddenPathsOf(accepted).length > 0;
     const tree = orderTreeOf(this.db, row.orderId);
     const metadata = tree?.prefix === '' && !hides ? tree.gitDir : null;
-    const withoutGit = lstatSync(join(files, '.git'), { throwIfNoEntry: false }) !== undefined && (copy === null ? hides : metadata === null);
+    const hasGit = lstatSync(join(files, '.git'), { throwIfNoEntry: false }) !== undefined;
+    const lacks = { withoutHidden: hides, withoutGit: !hides && hasGit && copy !== null && metadata === null };
     const place = copy ?? files;
     const runs = this.runnerOf({
       who: 'worker',
@@ -5119,9 +5120,8 @@ export class Engine {
         return await runs.run(() => {
           const check = offered.find((c) => c.name === name);
           if (!check) throw new Error(`There is no check "${name}" to run here. The checks are: ${offered.map((c) => c.name).join(', ')}.`);
-          // As at the review, the accepted checks decide, as they stand when the command would start.
-          const now = latestCheckSet(this.db, row.projectId)?.checks.find((c) => c.name === name);
-          if (!now || now.hidden.length > 0 || !isDeepStrictEqual(now.run, check.run)) throw new Error(`The owner changed or removed the check ${name} meanwhile: it was not run.`);
+          const refusal = notRunNow(check, latestCheckSet(this.db, row.projectId), hides);
+          if (refusal !== null) throw new Error(refusal);
           return {
             argv: check.run,
             criterionId: criterionOf(name) ?? '',
@@ -5130,7 +5130,7 @@ export class Engine {
             timeoutMs: check.timeoutSeconds * 1000,
             wrap: () => {
               if (copy !== null && metadata !== null) lent = lendMetadata(files, copy);
-              const kept = [...this.holdoutAt(row.projectId, [files, place], files), ...(withoutGit && copy === null ? [join(files, '.git')] : [])];
+              const kept = [...this.holdoutAt(row.projectId, [files, place], files), ...(hides && hasGit && copy === null ? [join(files, '.git')] : [])];
               return this.wall.wrap(check.run, this.view(root, place, false, kept), checkEnvironment(process.env), { hosts: [], read: metadata !== null && (copy === null || lent !== null) ? [metadata] : [] });
             },
           };
@@ -5142,7 +5142,7 @@ export class Engine {
     // One after another: a check has the machine to itself, as at the review.
     let last: Promise<unknown> = Promise.resolve();
     return {
-      runnable: { checks: offered.map((c) => ({ name: c.name, expected: c.expected, ofOrder: criterionOf(c.name) !== undefined })), withoutGit },
+      runnable: { checks: offered.map((c) => ({ name: c.name, expected: c.expected, ofOrder: criterionOf(c.name) !== undefined })), ...lacks },
       run: (name) => {
         const next = last.then(() => once(name));
         last = next.catch(() => undefined);

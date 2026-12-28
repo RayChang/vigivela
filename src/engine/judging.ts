@@ -102,7 +102,8 @@ export type Judged =
   | { criterionId: string; kind: 'pending'; why: string; note: string };
 
 // Whether a pass rests on a run of the work or on reading it: the evaluator's word, and "ran" only where a run it cites
-// started more than a program that prints files. A wrong word can so only make the text the owner reads more careful.
+// started more than a program that prints files. The service so makes the word more careful and never less; where a run printed
+// a file with a program that can do more (an interpreter), the evaluator's word is all there is.
 export const howSettled = (verdict: CriterionVerdict, callRuns: readonly CallRun[]): 'ran' | 'read' =>
   verdict.how === 'ran' && callRuns.some((r) => verdict.runs.includes(r.runId) && counts(r) && r.argv != null && startsWork(r.argv)) ? 'ran' : 'read';
 

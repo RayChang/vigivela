@@ -784,12 +784,13 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     const checks = !intake && request.runnable && tools.runCheck ? { runnable: request.runnable, run: tools.runCheck } : null;
     let started = await this.start(spawn, argv, { ...inputOf(request), ...(checks ? { checks } : {}) }, ready.program, signal);
     if (checks && 'exit' in started && started.taken !== true) {
-      tools.checksNotGiven?.(`Claude Code ${this.version} did not take the tool that runs the project's checks`);
       // The program ended before it began (it does not know the options, say): the work is asked for as it was before there was the tool.
       if (started.taken === null && started.exit.code !== 0 && !started.exit.stdout.includes('"result"')) {
         const { runnable: _runnable, ...plain } = request;
         started = await this.start(spawn, argv, inputOf(plain), ready.program, signal, Math.max(0, deadline - Date.now()));
       }
+      // Where the program ends so without the tool too, something else is wrong.
+      if ('exit' in started && started.exit.stdout.includes('"result"')) tools.checksNotGiven?.(`Claude Code ${this.version} did not take the tool that runs the project's checks`);
     }
     if ('refused' in started) return started.refused;
     if ('stopped' in started) return withEntry(started.stopped, unfinished(usageOf({}, request, ready.source), endOfStop(started)));

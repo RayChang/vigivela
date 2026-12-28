@@ -56,7 +56,7 @@ The three share one function in the engine, taken out of `judgeToolsOn`, so that
 - Tried behind the real walls on Linux and on the Mac (`trials/two-walls.ts`): `git ls-files` and `status` answer for the copy, the metadata cannot be written, the agent's wall does not show it, and the order's own worktree and its back pointer stay as they were.
 - On a Mac `git` is found only where the owner lists its directory for the wall, as at a review.
 - `.git` is never brought back from a copy (`NOT_COPIED`), but it would be reported as left out at every import: the service's own pointer is not reported. The agent may write in its copy, so the pointer is written anew before each run.
-- The metadata is that of the whole repository, with every branch. A check at a review has the same in reach today; new is that more of the output reaches the model (16,000 characters, not 2,000).
+- The metadata is that of the whole repository, with every branch. A check at a review has the same in reach today; new is that more of the output reaches the model (16,000 characters, not 2,000). (Added 2026-12-28, tried by the verifier: a check runs what the agent wrote, its tests included, so the agent can have it print any part of the history, a secret in a deleted file too.)
 - Where any accepted check hides a path, the metadata is **not** shown, because `git show` would print a hidden file that is committed. The worker is then told that a check that asks git may fail here only.
 
 **A5. Limits.** 20 runs a call, as the evaluator has; each check's own time limit, and Claude Code's limit for a tool (`MCP_TOOL_TIMEOUT`, about 28 hours when unset) set above the longest of them; the last 16,000 characters of the output. The time counts in the call's 30 minutes: the longest work attempt took 18. A cancelled order stops the run.
@@ -90,7 +90,7 @@ Three groups in place of two:
 | 只讀過程式、沒有實際跑過的 / Judged by reading only | judgments that rest on printed files; a test that was written and not run stands here |
 | 還沒確認的 / Not confirmed | as today |
 
-- **C1.** The evaluator says for each pass whether it ran the thing or read it. The service takes "ran" only where a cited run started something other than a program that prints files; otherwise it is "read". So a wrong word can only make the text more careful.
+- **C1.** The evaluator says for each pass whether it ran the thing or read it. The service takes "ran" only where a cited run started something other than a program that prints files; otherwise it is "read". The service so makes the word more careful and never less. (Corrected 2026-12-28: "a wrong word can only make the text more careful" was too much. An evaluator that prints a file with an interpreter and says it ran the work is believed.)
 - **C2.** A point stands in one group only. What a check does not cover follows the point itself; today the same point stands under both headings.
 - **C3.** The report carries it as an optional field beside `by`; no value of a public record changes.
 

@@ -145,7 +145,7 @@ test('the owner goes on in their own files; the accepted result waits on a branc
 
   // The worker had the same check run on its work before it answered, with git in reach as at the review. What it had begun
   // and did not wait for ended with its call, and the pointer to the repository was not taken for a change of its own.
-  assert.deepEqual(asked(requests, 'execute')[0]?.runnable, { checks: [{ name: 'works', expected: 'the app runs', ofOrder: true }, { name: 'slow', expected: 'it ends', ofOrder: false }], withoutGit: false });
+  assert.deepEqual(asked(requests, 'execute')[0]?.runnable, { checks: [{ name: 'works', expected: 'the app runs', ofOrder: true }, { name: 'slow', expected: 'it ends', ofOrder: false }], withoutGit: false, withoutHidden: false });
   const said = queryDb<{ response: string }>(d.sb, "SELECT response FROM attempts WHERE order_id = ? AND purpose = 'execute'", orderId)[0]?.response ?? '';
   const summary = (JSON.parse(said) as { summary: string }).summary;
   assert.match(summary, /check works: exit 0: installed\n[\s\S]*app\.txt\n[\s\S]*first\n/);
@@ -209,7 +209,7 @@ test('a result sent back is worked on again on its branch; where it and the main
   assert.equal(git(d.project, 'rev-list', '--count', `main..${branch}`), '2', 'each accepted result is a commit');
   // A check hides a file that is committed: the worker is not offered that check, and no run of another prints the file, from
   // the project or from its history.
-  assert.deepEqual(asked(requests, 'execute')[0]?.runnable, { checks: [{ name: 'listed', expected: 'git knows the file', ofOrder: false }], withoutGit: true });
+  assert.deepEqual(asked(requests, 'execute')[0]?.runnable, { checks: [{ name: 'listed', expected: 'git knows the file', ofOrder: false }], withoutGit: false, withoutHidden: true });
   const said = queryDb<{ response: string }>(d.sb, "SELECT response FROM attempts WHERE order_id = ? AND purpose = 'execute' ORDER BY rowid", orderId)[0]?.response ?? '';
   assert.match(said, /check listed: exit \d+: .*held\/answer\.txt.*not a git repository/);
   assert.match(said, /check secret: There is no check \\"secret\\" to run here\. The checks are: listed\./);
@@ -262,7 +262,7 @@ test('an order cancelled in the middle leaves what it had made on its branch, an
   assert.equal(placed.code, 0, placed.stdout + placed.stderr);
   const { orderId: next, continues } = placed.json<SubmissionResult>();
   assert.equal(continues, orderId);
-  assert.deepEqual(branches(d), [`vigivela/${orderId}`]);
+  assert.ok(branches(d).includes(`vigivela/${orderId}`), 'the new order may have its own by now');
   assert.equal(git(d.project, 'log', '-1', '--format=%s', `vigivela/${orderId}`), 'Unfinished: Change app.txt');
   assert.equal(git(d.project, 'show', `vigivela/${orderId}:app.txt`), 'half');
   const left = (await status(d, orderId)).place;

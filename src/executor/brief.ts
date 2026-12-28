@@ -440,6 +440,7 @@ export function runnableSection(request: Pick<ExecutorRequest, 'runnable'>): str
         ...(own.length > 0 ? [`The service runs these on what you deliver, and sends the work back where one fails. Have each run once your work is there, before you answer "done", and put right what it finds:\n${bullets(own)}`] : []),
         ...(others.length > 0 ? [`${own.length > 0 ? 'The project has these too, which are no part of this order. Have one run only where it helps you' : 'None of these is part of this order. Have one run where it helps you'}:\n${bullets(others)}`] : []),
         ...(runnable.withoutGit ? ["The project's version control is out of reach of these runs: a check that asks git can fail here and pass in the service's own review. Do not change your work for that."] : []),
+        ...(runnable.withoutHidden ? ["Files that a check keeps from you, and the project's version control, are out of reach of these runs: a check that needs them can fail here and pass in the service's own review. Do not change your work for that."] : []),
         'Say in your summary which you had run, and which still fail and why. It decides nothing: the service runs its checks again. If you find no such tool, go on without it.',
       ].join('\n\n'),
     ),
@@ -760,7 +761,7 @@ export function judgeBrief(request: JudgeRequest, commands: string = API_TOOL_WO
   parts.push(section('The candidate: the files the service reviewed', bullets([...request.artifacts.map((a) => `${a.path} (${a.size} bytes, ${a.digest})${changedWords(a)}`), ...(request.removed ?? []).map((path) => `${path}: this work took the file out`)])));
   // The rest is judged though a check failed, so that the worker gets everything at once.
   const goesBack = request.evidence.some((c) => c.result === 'fail')
-    ? '\n\nWhat failed there goes back to the worker. Judge your criteria all the same, and look for faults beside them, so that everything there is to put right goes back with it. Where a procedure cannot be carried out because of what failed there, answer "cannot_judge" for that criterion.'
+    ? '\n\nWhat failed there goes back to the worker. Judge your criteria all the same, for what you find goes back with it. Where a procedure cannot be carried out because of what failed there, answer "cannot_judge" for that criterion.'
     : '';
   parts.push(section('What the service established about the other criteria', `${evidenceLines(request.evidence)}${goesBack}`));
   parts.push(section('Commands', request.mayRun ? commands : 'You may not run commands.'), ...contextSection(request));

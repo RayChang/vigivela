@@ -42,7 +42,7 @@ test('a worker with checks is given run_check, which takes the name of a check a
   const broker = new AgentBroker({
     read: async () => 'text',
     check: {
-      runnable: { checks: [{ name: 'unit', expected: 'The tests pass', ofOrder: true }, { name: 'lint', expected: 'It is tidy', ofOrder: false }], withoutGit: false },
+      runnable: { checks: [{ name: 'unit', expected: 'The tests pass', ofOrder: true }, { name: 'lint', expected: 'It is tidy', ofOrder: false }], withoutGit: false, withoutHidden: false },
       run: async (name) => {
         asked.push(name);
         if (name !== 'unit') throw new Error(`There is no check "${name}" to run here.`);
