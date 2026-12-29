@@ -392,6 +392,7 @@ export class Requests {
       clash: [],
       gone: false,
     });
+    if (made?.address) recordClosedThere(this.db, order.orderId, false);
   }
 
   // The request, made or renewed by the program the owner named. Null with plain git.
@@ -402,9 +403,7 @@ export class Requests {
     const made = 'problem' in program ? program : await openRequest(program, branch, mainLine, text);
     const problem = 'problem' in made ? made.problem : made.oldText;
     if (problem !== null) this.o.log(`order ${order.orderId}: its request at ${row.remote.name} was not ${'problem' in made ? 'made' : 'renewed'}: ${problem}`);
-    if ('problem' in made) return { address: null, problem: made.problem };
-    recordClosedThere(this.db, order.orderId, false);
-    return { address: { address: made.address, opens: 'request' }, problem: null };
+    return 'problem' in made ? { address: null, problem: made.problem } : { address: { address: made.address, opens: 'request' }, problem: null };
   }
 
   // Close the request of an order that was cancelled, with the program the owner named. Its address, or null where nothing was closed.
@@ -538,6 +537,7 @@ export class Requests {
       else if (row.opens !== 'request' && !gone) {
         const made = await this.opened(order, row, this.textOf(order));
         updateOrderRequest(this.db, orderId, { ...(made?.address ?? {}), notOpened: made?.problem ?? null });
+        if (made?.address) recordClosedThere(this.db, orderId, false);
       }
     }
     if (at === null) return null;

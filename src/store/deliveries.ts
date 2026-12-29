@@ -223,12 +223,17 @@ export function updateOrderRequest(db: Database, orderId: string, change: Partia
   db.query(`UPDATE order_requests SET ${entries.map(([name]) => `${REQUEST_COLUMNS[name]} = ?`).join(', ')} WHERE order_id = ?`).run(...entries.map(([, v]) => value(v)), orderId);
 }
 
-// Whether the request there was closed without being merged; the orders of a series share one.
+// Whether the order's request was closed there without being merged, for every order that shares it. A request is known by
+// its address: a series may have had one that was closed, and another after it. Call once the address is on record.
 export function recordClosedThere(db: Database, orderId: string, closed: boolean): void {
-  db.query(
-    `UPDATE order_requests SET closed = ?1
-      WHERE order_id = ?2 OR order_id IN (SELECT t.order_id FROM order_trees t JOIN order_trees own ON own.goes_to = t.goes_to WHERE own.order_id = ?2)`,
-  ).run(Number(closed), orderId);
+  db.query('UPDATE order_requests SET closed = ?1 WHERE order_id = ?2 OR address = (SELECT address FROM order_requests WHERE order_id = ?2)').run(Number(closed), orderId);
+}
+
+// The addresses of the requests of these orders that are open there as far as is known.
+export function openRequests(db: Database, orderIds: readonly string[]): string[] {
+  const known = orderIds.flatMap((id) => orderRequestOf(db, id) ?? []).filter((row) => row.opens === 'request');
+  const ended = new Set(known.filter((row) => row.seen !== null || row.gone || row.closed).map((row) => row.address));
+  return [...new Set(known.flatMap(({ address }) => (address === null || ended.has(address) ? [] : [address])))];
 }
 
 export function requestView(row: OrderRequestRow): OrderRequest {

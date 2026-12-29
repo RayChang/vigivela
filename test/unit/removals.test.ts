@@ -8,7 +8,7 @@ import { OrderTrees } from '../../src/engine/ordertree.ts';
 import { requireProject, type ServiceContext } from '../../src/service/handlers.ts';
 import { handleRemoval } from '../../src/service/removing.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
-import { insertOrderRequest, insertOrderTree, recordClosedThere, recordDelivered, updateOrderRequest } from '../../src/store/deliveries.ts';
+import { insertOrderRequest, insertOrderTree, openRequests, recordClosedThere, recordDelivered, updateOrderRequest } from '../../src/store/deliveries.ts';
 import { insertOrder, listOrders } from '../../src/store/orders.ts';
 import { insertProject } from '../../src/store/projects.ts';
 import { beginRemoval, clearTheFile, deleteRowsOf, eraseRemoval, listRemovals } from '../../src/store/removals.ts';
@@ -112,10 +112,24 @@ test('an order that waits to be taken in is counted with its ignored files, and 
     return handleRemoval({ db } as ServiceContext, { projectId }).requests;
   };
   expect([requests({ sent: 'c1', address: 'https://example.com/new', opens: 'form' }), requests({ address: 'https://example.com/1', opens: 'request' }), requests({}, true), requests({ gone: true })]).toEqual([0, 1, 0, 0]);
+  // Two orders of a series share the first request, which was closed; a third opened another one, which is what counts.
+  const [second, third] = [place(), place()] as const;
+  for (const id of [second, third]) {
+    insertOrderTree(db, { orderId: id, top: dir, prefix: '', gitDir: join(dir, '.git'), mainLine: 'main', base: 'c0', branch: `vigivela/${id}`, tree: join(dir, 'orders', id, 'tree') });
+    insertOrderRequest(db, id, { name: 'origin', host: 'example.com', path: 'owner/app', web: null, service: 'github' });
+  }
+  updateOrderRequest(db, orderId, { gone: false });
+  updateOrderRequest(db, second, { address: 'https://example.com/1', opens: 'request' });
+  recordClosedThere(db, second, true);
+  updateOrderRequest(db, third, { address: 'https://example.com/2', opens: 'request' });
+  recordClosedThere(db, third, false);
+  expect(openRequests(db, [orderId, second, third])).toEqual(['https://example.com/2']);
+  updateOrderRequest(db, third, { seen: 'told' });
+  expect(openRequests(db, [orderId, second, third])).toEqual([]);
 
   beginRemoval(db, projectId, { orders: 1, actor: 'person:me', caller: null }, now);
   expect(place).toThrow(/Nothing was changed: this project has just been removed/);
-  expect(listOrders(db, projectId).length).toBe(1);
+  expect(listOrders(db, projectId).length).toBe(3);
   // What was under way before is still written down.
   expect(() => requireProject(db, { projectId })).toThrow(/being removed/);
   expect(requireProject(db, { projectId }, true).projectId).toBe(projectId);

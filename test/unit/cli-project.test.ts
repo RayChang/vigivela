@@ -1,7 +1,7 @@
 // Which project `vigivela project remove` means, and what it says before it asks (src/cli/project.ts).
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, realpathSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { projectMeant, removalWords } from '../../src/cli/project.ts';
 import type { ProjectSummary, RemovalView } from '../../src/core/contracts.ts';
@@ -21,6 +21,8 @@ test('a project is meant by its ID or its directory, through a link and after th
   mkdirSync(join(base, 'fox', 'src'));
   assert.equal(meant('fox/src'), undefined);
   assert.equal(meant('fo'), undefined);
+  // On a Mac it is the same directory.
+  if (!existsSync(join(base, 'FOX'))) assert.equal(meant('FOX'), undefined);
 });
 
 test('what is said before a removal counts what goes, and names what stays', () => {

@@ -10,7 +10,7 @@ import type { InProject, RemoveParams } from '../core/protocol.ts';
 import type { Engine } from '../engine/engine.ts';
 import { secretsDirOf } from '../project/secrets.ts';
 import { transaction, type Database } from '../store/database.ts';
-import { orderRequestOf, orderTreeOf } from '../store/deliveries.ts';
+import { openRequests, orderTreeOf } from '../store/deliveries.ts';
 import { insertEntry, type Act } from '../store/journal.ts';
 import { listOrders } from '../store/orders.ts';
 import { getProjectById } from '../store/projects.ts';
@@ -49,13 +49,7 @@ export function handleRemoval(ctx: ServiceContext, params: InProject): RemovalVi
     onlyHere: kept[0] === undefined ? null : { orders: kept.length, directory: dirname(dirname(kept[0])) },
     keys: keysOf(project.root),
     branches: trees.filter((tree) => tree.branchKept !== false).length,
-    // Those known to have been opened there and not to be closed; the orders of a series share one.
-    requests: new Set(
-      trees.filter((tree) => {
-        const request = orderRequestOf(ctx.db, tree.orderId);
-        return request?.opens === 'request' && request.seen === null && !request.gone && !request.closed;
-      }).map((tree) => tree.goesTo),
-    ).size,
+    requests: openRequests(ctx.db, orders.map((order) => order.orderId)).length,
   };
 }
 
