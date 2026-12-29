@@ -113,8 +113,10 @@ export class Dashboard {
   // Open the page at the port it is to have now; nothing changes where it has it already. Never throws: a port that is
   // taken does not stop the service, and the page does not move to another, as nobody would find it there.
   settle(): Promise<void> {
-    this.turn = this.turn.then(() => this.reach());
-    return this.turn;
+    const mine = this.turn.then(() => this.reach());
+    // One that fails tells whoever asked for it, and holds neither the next one nor the stop.
+    this.turn = mine.catch(() => {});
+    return mine;
   }
 
   private async reach(): Promise<void> {

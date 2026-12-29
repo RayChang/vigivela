@@ -8,11 +8,8 @@ export const nameOf = (project: ProjectSummary): string => project.root.split('/
 
 // None is orange, which says "you" everywhere on the page.
 const COLORS = ['#6a4df4', '#0b8aa3', '#a8741a', '#c03a86', '#3d7a2e', '#4a63c9', '#7a5a45', '#5c6b80'];
-export function colorOf({ projectId }: ProjectSummary): string {
-  let sum = 0;
-  for (const letter of projectId) sum = (sum * 31 + letter.charCodeAt(0)) % 9973;
-  return COLORS[sum % COLORS.length] as string;
-}
+// By the order they were registered in, which their IDs sort by: a new one takes the next colour and changes no other's.
+export const colorsOf = (list: ProjectSummary[]): Map<string, string> => new Map(list.map((p) => p.projectId).sort().map((id, i) => [id, COLORS[i % COLORS.length] as string]));
 
 const isOpen = ({ orders }: ProjectSummary): boolean => orders.waiting + orders.working > 0;
 const rank = (p: ProjectSummary): number => (p.orders.waiting > 0 ? 0 : p.orders.working > 0 ? 1 : p.orders.total > 0 ? 2 : 3);
@@ -23,6 +20,7 @@ const STANDS: readonly Stands[] = ['succeeded', 'failed', 'cancelled', 'working'
 export function Projects({ list, machine, words, language }: { list: ProjectList | null; machine: MachineSettingsView | null; words: Words; language: Language }): ReactNode {
   if (list === null) return <p className="reading">{words.loading}</p>;
   const { projects } = list;
+  const colors = colorsOf(projects);
   const sum = (key: 'total' | 'working' | 'waiting'): number => projects.reduce((n, p) => n + p.orders[key], 0);
   // Nothing of the machine was ever set: `vigivela setup` was not run.
   const setUp = machine === null || machine.changedAt !== null || machine.defaultExecutor !== null;
@@ -48,21 +46,21 @@ export function Projects({ list, machine, words, language }: { list: ProjectList
       ) : (
         <>
           <div className="sum"><h1>{words.count(projects.length)}</h1><p>{words.sum(sum('total'), sum('working'), sum('waiting'))}</p></div>
-          <ul className="projects">{projects.slice().sort(byNeed).map((p, i) => <Project key={p.projectId} project={p} place={i} words={words} language={language} />)}</ul>
+          <ul className="projects">{projects.slice().sort(byNeed).map((p, i) => <Project key={p.projectId} project={p} color={colors.get(p.projectId)} place={i} words={words} language={language} />)}</ul>
         </>
       )}
     </>
   );
 }
 
-function Project({ project, place, words, language }: { project: ProjectSummary; place: number; words: Words; language: Language }): ReactNode {
+function Project({ project, color, place, words, language }: { project: ProjectSummary; color: string | undefined; place: number; words: Words; language: Language }): ReactNode {
   const { delivery, orders, last, executor } = project;
   const at = placeOf(delivery);
   const shown = STANDS.filter((stands) => orders[stands] > 0);
   return (
     <li className={`project ${isOpen(project) ? 'open' : ''}`} style={{ '--i': place } as CSSProperties}>
       <header>
-        <span className="tile" style={{ background: colorOf(project) }}><Icon name="folder" /></span>
+        <span className="tile" style={{ background: color }}><Icon name="folder" /></span>
         <div className="name"><h2>{nameOf(project)}</h2><p className="path" title={project.root}>{project.root}</p></div>
         {project.missing && <span className="chip bad" title={words.goneWhy}><Icon name="alert" size={14} />{words.gone}</span>}
       </header>

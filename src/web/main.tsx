@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import type { DoctorView, MachineSettingsView, ProjectList } from '../core/contracts.ts';
 import { findingsToShow, Machine } from './machine.tsx';
 import { Command, Icon, type IconName } from './parts.tsx';
-import { colorOf, nameOf, Projects } from './projects.tsx';
+import { colorsOf, nameOf, Projects } from './projects.tsx';
 import { enter, useAsked } from './service.ts';
 import { WORDS, type Language } from './words.ts';
 
@@ -64,6 +64,7 @@ function App({ letIn }: { letIn: boolean }): ReactNode {
   const doctor = useAsked<DoctorView>('doctor.show', { cwd: '/' }, onMachine ? MACHINE_EVERY_MS : DOCTOR_EVERY_MS);
 
   const list = projects.data?.projects ?? [];
+  const colors = colorsOf(list);
   const waiting = list.reduce((sum, p) => sum + p.orders.waiting, 0);
   const problems = findingsToShow(doctor.data).filter((f) => f.level === 'problem').length;
   const lost = projects.trouble === 'lost';
@@ -118,7 +119,7 @@ function App({ letIn }: { letIn: boolean }): ReactNode {
           <ul className="tree">
             {list.map((p) => (
               <li key={p.projectId} title={p.root}>
-                <i style={{ background: colorOf(p) }} />
+                <i style={{ background: colors.get(p.projectId) }} />
                 <span>{nameOf(p)}</span>
                 {p.orders.waiting > 0 && <em className="count">{p.orders.waiting}</em>}
               </li>

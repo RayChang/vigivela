@@ -209,6 +209,17 @@ test('of two changes at once the last one holds, and none opens a port after the
   await assert.rejects(fetch(`http://127.0.0.1:${third}/`));
 });
 
+test('a change that fails holds neither the next one nor the stop', async () => {
+  const p = await page();
+  const { port } = p.state;
+  Object.defineProperty(p.state, 'port', { configurable: true, get: () => { throw new Error('the database cannot be read'); } });
+  await assert.rejects(p.dashboard.settle(), /cannot be read/);
+  Object.defineProperty(p.state, 'port', { configurable: true, writable: true, value: port });
+  await p.dashboard.settle();
+  assert.equal(p.dashboard.view().status, 'open');
+  await p.dashboard.stop();
+});
+
 test('a value that is no port keeps the page closed and says so, and stops nothing', async () => {
   const p = await page();
   p.state.port = 0;

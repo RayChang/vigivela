@@ -129,7 +129,7 @@ export const FINDINGS_ZH: Record<MachineFinding, (f: Facts, when: When) => strin
   service_runs: (f) => `服務正在執行（${f.version} 版）。`,
   wall_on: () => 'AI 做事時被關在隔離的環境裡，只碰得到它該碰的檔案。',
   wall_off: () => '隔離被關掉了，所以每張訂單的每個決定都要你自己來。要打開它，啟動服務時就不要設 VIGIVELA_WALL=off。',
-  wall_missing: () => '建不起隔離的環境，所以服務不會啟動任何 AI，也不會執行檢查。',
+  wall_missing: () => '建不起隔離的環境，所以服務不會啟動任何 AI，也不會執行檢查。先照下面的原文把缺的裝好，再執行這個指令。',
   ant_sign_in: () => '隔離關掉時，Claude Code 自己的登入失效後會改用 ant 的登入，費用算在那個組織上。',
   test_executor: () => '服務用的是測試用的 AI，不會做真的工作。',
   agent_ready: (f) => `${f.agent} ${f.version} 可以用，費用由${payer(f.payer ?? '')}付。`,
