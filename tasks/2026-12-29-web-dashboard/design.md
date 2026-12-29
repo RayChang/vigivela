@@ -170,6 +170,8 @@ Motion shows something. In the list of projects a light runs along an order's li
 
 The page stays open for hours, so motion has a budget: only position, scale and opacity move, on small areas; nothing moves where nothing is at work or waits, nor in a tab that is not seen. What moves without a pause costs most, however small it is: an arrow that swayed all the time took as much as the rest of its page (`trials/results.md`, 9). So a movement rests between two beats. The order's page of the sketch is still heavy where a processor draws it; slice 7 measures it on the Mac and on a machine without a graphics card, where the page falls back to still lines.
 
+No text is ever cut off by its own box. In a low window the panel at the side scrolls; its parts keep their height. In the sketch the orange head was squeezed there and lost its last lines (the user, 2026-12-29), because a box that hides what overflows may shrink to nothing in a flex column. So each page is looked at in a low window too (1360 x 640, 1440 x 560), not only in a narrow one, with every kind of waiting.
+
 From 360 px up. On a narrow screen the side bar becomes a drawer, an order's line of steps names only the step it is at, the canvas becomes a column of cards from top to bottom, and the panel with the next step comes first.
 
 The canvas is about a hundred lines of our own. A graph library is not needed: the places of the cards are known, and nothing is edited.

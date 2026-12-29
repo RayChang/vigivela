@@ -25,3 +25,5 @@ Slice 1 was one chain (server, key, page) and touches who is let in, so the main
 **Verification:** a fresh `dispatch-verifier` after each batch and after 3 and 6, never the one who wrote the code. The whole suite once at the end of a slice that touches the service.
 
 **A rule for every brief:** the sketch is drawn from real orders of a private project. Workers take its shapes, never its words; examples and tests use made-up names.
+
+**And another:** every page is looked at in a low window too (1360 x 640, 1440 x 560). Nothing in the side panel shrinks; the panel scrolls.
