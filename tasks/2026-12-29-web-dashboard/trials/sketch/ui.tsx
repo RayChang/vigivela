@@ -21,6 +21,7 @@ const PATHS: Record<string, ReactNode> = {
   trash: <><path d="M5 7h14M10 7V4.500h4V7M7 7l1 13h8l1-13" /></>, open: <><path d="M14 4h6v6M20 4l-9 9" /><path d="M18 14v6H4V6h6" /></>,
   chart: <path d="M5 20V11M12 20V4M19 20v-6" />, clock: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.500V12l3 2" /></>,
   copy: <><rect x="8.5" y="8.5" width="11" height="11" rx="2" /><path d="M15.5 8.500v-4h-11v11h4" /></>, key: <><circle cx="8" cy="15" r="4" /><path d="m11 12 8.5-8.500M16 7l3 3" /></>,
+  up: <path d="M12 19V5M6 11l6-6 6 6" />, next: <path d="m9 5 7 7-7 7" />,
   docs: <><path d="M4 5.500c3-1.3 5.5-1 8 .5 2.5-1.5 5-1.8 8-.5V19c-3-1.3-5.5-1-8 .5-2.5-1.5-5-1.8-8-.5z" /><path d="M12 6v13.5" /></>, people: <><circle cx="9" cy="8.5" r="3.5" /><path d="M3 20c0-4 2.5-6 6-6s6 2 6 6M16 5.500a3.5 3.5 0 0 1 0 6.500M17.5 14.500c2.3.700 3.5 2.5 3.5 5.5" /></>, flask: <path d="M9.5 3.500h5M10.5 3.500V10L5 19.500h14L13.5 10V3.500M8 15h8" />,
 };
 export const Icon = ({ n, s = 18 }: { n: string; s?: number }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={n === 'hand' || n === 'ok' ? 2.6 : 1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{PATHS[n]}</svg>;

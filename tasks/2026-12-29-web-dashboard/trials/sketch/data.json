@@ -1600,5 +1600,83 @@
 "pr": null,
 "total": 1763708
 }
+],
+"folders": {
+"/": [
+[
+"home",
+0
+],
+[
+"mnt",
+0
 ]
+],
+"/home": [
+[
+"you",
+0
+]
+],
+"/mnt": [
+[
+"disk",
+0
+]
+],
+"/home/you": [
+[
+"notes",
+0
+],
+[
+"project-a",
+1
+],
+[
+"project-c",
+0
+],
+[
+"project-d",
+0
+],
+[
+"project-e",
+1
+],
+[
+"project-f",
+1
+],
+[
+"website",
+1
+]
+],
+"/home/you/project-a": [
+[
+"apps",
+0
+],
+[
+"docs",
+0
+],
+[
+"packages",
+0
+]
+],
+"/home/you/project-e": [
+[
+"docs",
+0
+],
+[
+"src",
+0
+]
+]
+}
 }
