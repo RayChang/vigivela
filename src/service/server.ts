@@ -31,7 +31,10 @@ import {
   parseLoginReplaceParams,
   parseLoginCancelParams,
   parseLoginReservationParams,
+  parseChecksSaveParams,
   parseInProject,
+  parsePageInit,
+  parseRemoveParams,
   parseListParams,
   parsePageDecision,
   parsePageMachineChange,
@@ -126,6 +129,7 @@ import {
   type WallInputs,
   type WallKeeper,
 } from './handlers.ts';
+import { handleChecksSave } from './adding.ts';
 import { handleNumbers, handleOpen } from './afterwards.ts';
 import { Dashboard, dashboardPort } from './dashboard.ts';
 import { PAGE_FILES } from './page-files.ts';
@@ -133,6 +137,8 @@ import { handleChecksFind, handleChecksStopTrying, handleChecksTried, handleChec
 import { handleDoctorShow, handleLoginShow } from './doctor.ts';
 import { handleTryoutRun } from './tryout.ts';
 import { ExecutorRegistry } from './executors.ts';
+import { handleUsage } from './figures.ts';
+import { handleRemoval, handleRemove } from './removing.ts';
 import { handleConfigDelivery, handlePush } from './delivery.ts';
 import { handleOrdersSubmit, handleSeriesAdd, handleSeriesCancel, handleSeriesGoOn, handleSeriesShow, handleSeriesSubmit } from './series.ts';
 import { Notifier, settleNotices } from './notices.ts';
@@ -294,7 +300,7 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
     case 'project.init': {
       const params = parseInitParams(body);
       // A preview only reads; accepting records the person's choice of sources.
-      if (params.mode === 'accept') admit();
+      if (params.mode === 'accept' && via === null) admit();
       return handleInit(ctx, params, params.mode === 'accept' ? act : null);
     }
     case 'project.show':
@@ -302,6 +308,10 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
     case 'projects.list':
       parseMachineShowParams(body);
       return handleProjectsList(ctx);
+    case 'project.removal':
+      return handleRemoval(ctx, parseInProject(body));
+    case 'project.remove':
+      return handleRemove(ctx, parseRemoveParams(body), act);
     case 'dashboard.open':
       parseMachineShowParams(body);
       // A port that was taken when the service started may be free by now.
@@ -318,6 +328,8 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
       return handleChecksTried(ctx, parseChecksTriedParams(body));
     case 'checks.stop-trying':
       return handleChecksStopTrying(ctx, parseChecksTriedParams(body), act);
+    case 'checks.save':
+      return handleChecksSave(ctx, parseChecksSaveParams(body), act);
     case 'policy.show':
       return handlePolicyShow(ctx, parseListParams(body));
     case 'policy.accept':
@@ -439,6 +451,8 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
       return shownNow(ctx, parseStatusParams(body), handleOpen);
     case 'numbers.show':
       return shownNow(ctx, parseListParams(body), handleNumbers);
+    case 'usage.show':
+      return handleUsage(ctx, parseInProject(body));
     case 'journal.show':
       return handleJournalShow(ctx, parseJournalParams(body));
     default:
@@ -1009,7 +1023,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       act.via = 'page';
       const requester = (act.requester = accountName());
       if (!engine.wallInForce()) throw new VigivelaError('not_authorized', 'No wall is in force, so the page only shows: without one the coding agents could decide here in your name. Decide with the command, or see "vigivela doctor" for the wall.');
-      const asked = method === 'machine.change' ? parsePageMachineChange(params) : parsePageDecision(params);
+      const asked = method === 'machine.change' ? parsePageMachineChange(params) : method === 'project.init' ? parsePageInit(params) : parsePageDecision(params);
       return { ok: true, result: await dispatch(ctx, method, { ...asked, requester }, refuse, 'page', act, keeper) };
     } catch (error) {
       if (act) keeper.refused(act, error);

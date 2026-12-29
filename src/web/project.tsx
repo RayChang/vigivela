@@ -3,6 +3,8 @@ import type { ReactNode } from 'react';
 import { STAGES, type OrderRowView, type ProjectPage } from '../core/page-views.ts';
 import { Link, orderAddress, useQuery } from './address.tsx';
 import { Tabs } from './glass.tsx';
+import { ProjectFigures, Usage } from './figures/figures.tsx';
+import { Remove } from './removing/removing.tsx';
 import { barOf, choicesOf, countsOf, filtered, showOf } from './orders.ts';
 import { Badge, Icon, Stale } from './parts.tsx';
 import { Facts, Gone, nameOf, Tile } from './projects.tsx';
@@ -18,6 +20,8 @@ const EVERY_MS = 60_000;
 export function Project({ projectId, color, words, language }: { projectId: string; color: string | undefined; words: Words; language: Language }): ReactNode {
   const page = useAsked<ProjectPage>('project.page', { projectId }, EVERY_MS);
   const own = PROJECT_WORDS[language];
+  const [asked, setPart] = useQuery('part');
+  const part = asked === 'usage' ? 'usage' : 'orders';
   const said = typeof page.trouble === 'object' ? page.trouble : null;
   if (said !== null && (said.gone || page.data === null)) {
     return (
@@ -41,6 +45,7 @@ export function Project({ projectId, color, words, language }: { projectId: stri
         <div className="proj-facts">
           {project.missing && <Gone words={words} />}
           <Facts project={project} words={words} />
+          <Remove project={project} words={words} language={language} />
         </div>
       </header>
       {project.missing && <p className="proj-gone">{words.goneWhy}</p>}
@@ -52,7 +57,11 @@ export function Project({ projectId, color, words, language }: { projectId: stri
           <ol className="first-steps">{own.steps(project.root).map((step) => <li key={step}>{step}</li>)}</ol>
         </section>
       ) : (
-        <Orders projectId={projectId} orders={orders} words={words} language={language} />
+        <>
+          <ProjectFigures projectId={projectId} words={words} language={language} />
+          <Tabs label={own.parts} value={part} onChange={(value) => setPart(value === 'usage' ? value : '')} options={[{ value: 'orders', label: own.orders }, { value: 'usage', label: own.usage }]} />
+          {part === 'usage' ? <Usage projectId={projectId} words={words} language={language} /> : <Orders projectId={projectId} orders={orders} words={words} language={language} />}
+        </>
       )}
     </>
   );

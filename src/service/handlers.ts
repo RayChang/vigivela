@@ -997,7 +997,7 @@ export function projectSummary(ctx: ServiceContext, project: ProjectRow): Projec
 
 // Before an order is shown: a look at the remote for those whose request waits to be merged. Nothing to look at takes no time.
 export async function lookFirst(ctx: ServiceContext, params: ListParams & { orderId?: string }): Promise<void> {
-  const project = findEnclosingProject(ctx.db, canonicalDir(params.cwd));
+  const project = params.projectId === undefined ? findEnclosingProject(ctx.db, canonicalDir(params.cwd)) : getProjectById(ctx.db, params.projectId);
   if (!project) return;
   await ctx.watched.refresh(listOrders(ctx.db, project.projectId).filter((row) => row.state !== 'closed' && (params.orderId === undefined || row.orderId === params.orderId)));
 }

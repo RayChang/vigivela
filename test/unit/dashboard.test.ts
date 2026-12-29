@@ -80,7 +80,7 @@ test('without the key nothing is answered; with it only what the page needs, and
   await refused(await p.post('/api/ask/projects.page', {}), 401, 'not_authorized');
   await refused(await p.post('/api/ask/projects.page', {}, { [KEY_HEADER]: `${key}x` }), 401, 'not_authorized');
   await refused(await p.post('/api/ask/projects.page', {}, { cookie: `${KEY_HEADER}=${key}` }), 401, 'not_authorized');
-  for (const method of ['shutdown', 'dashboard.open', 'machine.key', 'orders.submit', 'project.init', 'order.decide', 'projects.page/', 'projects.list', 'order.list', 'constructor', '']) await refused(await p.post(`/api/ask/${method}`, {}, mine), 404, 'invalid_request');
+  for (const method of ['shutdown', 'dashboard.open', 'machine.key', 'orders.submit', 'config.delivery', 'order.decide', 'projects.page/', 'projects.list', 'order.list', 'constructor', '']) await refused(await p.post(`/api/ask/${method}`, {}, mine), 404, 'invalid_request');
   await refused(await p.at('/api/ask/projects.page', { method: 'POST', body: 'not json', headers: mine }), 400, 'invalid_request');
   assert.equal((await p.at('/api/ask/projects.page', { headers: mine })).status, 405);
   assert.deepEqual(p.asked, []);

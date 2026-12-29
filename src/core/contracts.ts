@@ -153,6 +153,23 @@ export interface InitOffer {
   // The command that starts the project's page: the one on record ('' for a project without a page, null where nobody was asked), and the one found in the project.
   page: string | null;
   pageFound: string | null;
+  // Whether this machine has a program that can make requests: for each remote at GitHub or GitLab the one that fits;
+  // without such a remote both, asked about nothing. Absent from a service of an earlier version.
+  programs?: ProgramFound[];
+}
+
+// `gh` or `glab` on this machine. ready: it answered for this remote with its own login. login: it is installed and not
+// logged in there. missing: not installed. trouble: it is there and did not do what is needed, or could not be asked.
+export interface ProgramFound {
+  name: Exclude<RequestProgram, 'git'>;
+  // The remote by its name; null where there is none to ask about.
+  remote: string | null;
+  state: 'ready' | 'login' | 'missing' | 'trouble';
+  // What the program said, for `trouble`.
+  detail: string | null;
+  // The command that logs in, and the page that says how to install it.
+  login: string;
+  install: string;
 }
 
 export interface InitPreview {
@@ -1756,6 +1773,10 @@ export interface ModelUsage {
   outputTokens: number | null;
   cacheReadTokens: number | null;
   cacheWriteTokens: number | null;
+  // Of cacheWriteTokens, those kept for the longer of the provider's two times, which cost more. Absent where nobody said.
+  cacheWriteLongTokens?: number;
+  // What the program says the tokens cost at list prices, in US dollars. Absent where it says nothing.
+  costUsd?: number;
 }
 
 // One model call. callId makes a repeated callback for the same call a no-op.
@@ -2050,6 +2071,78 @@ export interface NumbersView {
   withdrawn: number;
   open: number;
   recent: FaultShare;
+}
+
+// --- `usage.show`: what the calls of a project's orders used -------------------------------------------
+
+// What tokens would cost at the provider's list prices, in US dollars. It is a conversion and never what was paid. The
+// two differ where something that the price depends on was not recorded.
+export interface ListPrice {
+  low: number;
+  high: number;
+}
+
+// The work of an order as its usage is told. again: work after a review sent it back. rest: settling a disagreement or a
+// stop, and the renewal of a login.
+export const USAGE_STEPS = ['draft', 'check', 'work', 'again', 'review', 'rest'] as const;
+export type UsageStep = (typeof USAGE_STEPS)[number];
+
+export interface UsageDay {
+  // The day where the service runs, YYYY-MM-DD. Days without a call are left out.
+  day: string;
+  // The most used first. `model` is null for calls that nobody named a model for.
+  models: { model: string | null; tokens: number }[];
+}
+
+export interface UsageView {
+  schemaVersion: typeof SCHEMA_VERSION;
+  projectId: ProjectId;
+  orders: { total: number; open: number; succeeded: number; failed: number; cancelled: number };
+  // Orders whose result was reviewed, and those of them that were never sent back.
+  reviewed: { orders: number; atOnce: number };
+  // Every token that was measured, and how many calls were not.
+  tokens: number;
+  calls: number;
+  unmeasuredCalls: number;
+  days: UsageDay[];
+  // All of USAGE_STEPS, in their order.
+  steps: { step: UsageStep; calls: number; tokens: number }[];
+  // The most used first. `price` is null for a model without a known price.
+  models: (ModelUsageTotal & { tokens: number; price: ListPrice | null })[];
+  // Calls that nobody named a model for: no price can be told for them.
+  unnamed: { calls: number; tokens: number };
+  // Of everything that has a price; null where nothing has. `unpriced`: the models that are not in it. `asOf`: the day of
+  // the table of prices.
+  price: (ListPrice & { unpriced: string[]; asOf: string }) | null;
+}
+
+// --- `vigivela project remove` ------------------------------------------------------------------------
+
+// What a removal would delete for good, counted before it is asked for.
+export interface RemovalView {
+  schemaVersion: typeof SCHEMA_VERSION;
+  projectId: ProjectId;
+  root: string;
+  // The project's folder is not there any more.
+  missing: boolean;
+  orders: number;
+  // Of them, those not finished: they are stopped first.
+  unfinished: number;
+  // The orders whose results hold files that git ignores: those lie in `directory` alone, and go too.
+  onlyHere: { orders: number; directory: string } | null;
+  // The folder of the project's keys, where it holds any: it stays, and stays hidden from every agent.
+  keys: string | null;
+  // The requests at a remote that are open: they stay as they are.
+  requests: number;
+}
+
+export interface ProjectRemoved {
+  schemaVersion: typeof SCHEMA_VERSION;
+  projectId: ProjectId;
+  root: string;
+  orders: number;
+  // Files that could not be deleted yet; the service tries again when it starts.
+  left: string[];
 }
 
 // --- `vigivela login`: a change of Vigivela's own login of Claude Code ---------------------------------------

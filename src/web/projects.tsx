@@ -3,6 +3,8 @@ import { useState, type CSSProperties, type ReactNode } from 'react';
 import type { MachineSettingsView, ProjectSummary } from '../core/contracts.ts';
 import { STAGES, type OrderRowView, type ProjectOverview, type ProjectsPage } from '../core/page-views.ts';
 import { Link, orderAddress, projectAddress } from './address.tsx';
+import { CardFigures } from './figures/figures.tsx';
+import { Remove } from './removing/removing.tsx';
 import { barOf, needFirst, type Bar } from './orders.ts';
 import { AGENTS, Badge, Command, Icon, Mark, placeOf, Spin, useNow, type IconName, type Stands } from './parts.tsx';
 import { shownIn } from './waiting/moves.ts';
@@ -69,12 +71,15 @@ export function Projects({ list, machine, words, language }: { list: ProjectsPag
           <span className="sign"><Icon name="folder" size={26} /></span>
           <h1>{words.noProject}</h1>
           <p>{words.noProjectHow}</p>
+          <Link to="/add" className="onward">{words.add}<Icon name="arrow" size={15} /></Link>
           <Command text="vigivela init" words={words} />
         </section>
       ) : (
         <>
           <div className="sum"><h1>{words.count(projects.length)}</h1><p>{words.sum(sum('total'), sum('working'), sum('waiting'))}</p></div>
-          <ul className="projects">{projects.slice().sort(byNeed).map((p, i) => <Project key={p.projectId} project={p} color={colors.get(p.projectId)} place={i} words={words} language={language} />)}</ul>
+          <ul className="projects">{projects.slice().sort(byNeed).map((p, i) => <Project key={p.projectId} project={p} color={colors.get(p.projectId)} place={i} words={words} language={language} />)}
+            <li className="project add" style={{ '--i': projects.length } as CSSProperties}><Link to="/add"><Icon name="plus" /><b>{words.add}</b></Link></li>
+          </ul>
         </>
       )}
     </>
@@ -125,16 +130,19 @@ function Project({ project, color, place, words, language }: { project: ProjectO
         <div className="name"><h2><Link to={projectAddress(project.projectId)} title={nameOf(project)}>{nameOf(project)}</Link></h2><p className="path" title={project.root}>{project.root}</p></div>
         {project.missing && <Gone words={words} />}
         {wide && <div className="facts"><Facts project={project} words={words} /></div>}
+        <Remove project={project} words={words} language={language} />
       </header>
       {!wide && <div className="facts"><Facts project={project} words={words} /></div>}
       {wide ? (
-        <>
-          <ul className="live" aria-label={PROJECT_WORDS[language].openOrders}>
-            {needFirst(open).slice(0, OPEN_SHOWN).map((row) => <Open key={row.orderId} projectId={project.projectId} row={row} words={words} language={language} />)}
-          </ul>
-          {open.length > OPEN_SHOWN && <Link to={projectAddress(project.projectId)} className="more-open">{PROJECT_WORDS[language].moreOpen(open.length - OPEN_SHOWN)}<Icon name="arrow" size={15} /></Link>}
-          {counted}
-        </>
+        <div className="wide">
+          <div>
+            <ul className="live" aria-label={PROJECT_WORDS[language].openOrders}>
+              {needFirst(open).slice(0, OPEN_SHOWN).map((row) => <Open key={row.orderId} projectId={project.projectId} row={row} words={words} language={language} />)}
+            </ul>
+            {open.length > OPEN_SHOWN && <Link to={projectAddress(project.projectId)} className="more-open">{PROJECT_WORDS[language].moreOpen(open.length - OPEN_SHOWN)}<Icon name="arrow" size={15} /></Link>}
+          </div>
+          <CardFigures project={project} words={words} language={language} />
+        </div>
       ) : last === null ? (
         <div className="last"><small>{words.none}</small><p>{words.first}</p></div>
       ) : (

@@ -3,6 +3,7 @@ import { Component, StrictMode, useEffect, useState, type ReactNode } from 'reac
 import { createRoot } from 'react-dom/client';
 import type { DoctorView, MachineSettingsView } from '../core/contracts.ts';
 import type { ProjectsPage } from '../core/page-views.ts';
+import { Adding } from './adding/adding.tsx';
 import { AddressOfPage, Link, placeAt, projectAddress, usePath } from './address.tsx';
 import { findingsToShow, Machine } from './machine.tsx';
 import { Order } from './order/order.tsx';
@@ -81,7 +82,7 @@ function App({ letIn }: { letIn: boolean }): ReactNode {
   // The order's own page says what it is called.
   const [called, setCalled] = useState<{ orderId: string; called: string } | null>(null);
   const order = place.page === 'order' ? (called?.orderId === place.orderId ? called.called : words.order) : null;
-  const name = onMachine ? words.machine : projectId === null ? words.allProjects : (order ?? (project ? nameOf(project) : words.project));
+  const name = onMachine ? words.machine : place.page === 'add' ? words.add : projectId === null ? words.allProjects : (order ?? (project ? nameOf(project) : words.project));
 
   useEffect(() => {
     document.documentElement.lang = language === 'zh' ? 'zh-Hant-TW' : 'en';
@@ -132,6 +133,7 @@ function App({ letIn }: { letIn: boolean }): ReactNode {
               </li>
             ))}
           </ul>
+          {link('/add', 'plus', words.add)}
         </nav>
         <div className="low">
           <button type="button" className="nav" onClick={turn}><Icon name="words" /><span>{words.language}</span></button>
@@ -156,6 +158,7 @@ function App({ letIn }: { letIn: boolean }): ReactNode {
         <main className={`body on-${place.page}`}>
           {lost && <section className="notice"><Icon name="alert" /><div><p>{words.lostHow}</p><Command text="vigivela dashboard" words={words} /></div></section>}
           <Held key={path} words={words}>
+            {place.page === 'add' && <Adding projects={list} words={words} language={language} />}
             {place.page === 'machine' && <Machine doctor={doctor} machine={machine} words={words} language={language} />}
             {place.page === 'projects' && <Projects list={projects.data} machine={machine.data} words={words} language={language} />}
             {place.page === 'project' && <Project key={place.projectId} projectId={place.projectId} color={colors.get(place.projectId)} words={words} language={language} />}

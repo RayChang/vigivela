@@ -3,6 +3,8 @@ import type { Language } from '../words.ts';
 
 const en = {
   orders: 'Orders',
+  parts: 'Parts of this page',
+  usage: 'Usage and cost',
   search: 'Search orders',
   filter: 'Filter by state',
   all: 'all',
@@ -27,6 +29,8 @@ const en = {
 
 const zh: typeof en = {
   orders: '訂單',
+  parts: '這一頁的內容',
+  usage: '用量與費用',
   search: '搜尋訂單',
   filter: '依狀態篩選',
   all: '全部',

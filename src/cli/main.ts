@@ -37,6 +37,7 @@ import {
   type SeriesList,
   type SeriesResult,
   type SubmissionResult,
+  type UsageView,
 } from '../core/contracts.ts';
 import { EXIT, exitCodeFor, VigivelaError } from '../core/errors.ts';
 import { nameOfForm, sameWords } from '../core/arrange.ts';
@@ -52,10 +53,12 @@ import { cmdLogout } from './logout.ts';
 import { runPage } from './open.ts';
 import { stayUntilStarted, type PlacedOrder } from './placing.ts';
 import { askInit, type WhereAnswers } from './where.ts';
+import { cmdProject } from './project.ts';
 import { pushHere } from './push.ts';
 import { cmdSkill } from './skill.ts';
 import { afterInit, checkUseDefault, cmdSetup } from './setup.ts';
 import { renderUserUnit } from '../service/unit.ts';
+import { usageLines } from './usage-format.ts';
 import { cmdWait } from './wait.ts';
 import * as format from './format.ts';
 import { confirmDecision, reviewSources } from './interactive.ts';
@@ -303,6 +306,12 @@ Usage:
       reach it from the machine you sit at.
   vigivela projects [--json]
       Show every registered project of this machine and how its orders stand.
+  vigivela project remove [<project>] [--json]
+      Remove a project, named by its ID or its directory (default: the one
+      here), with all of its orders, finished or not, and every record of
+      them, for good. It counts what goes and has you type the project's
+      name. The project's folder, its branches and its requests at a remote
+      stay as they are.
   vigivela list [--json]
       Show the current project's orders, newest first. "needs you" marks the
       ones that stand still without you, "ready" a result that waits to be
@@ -368,7 +377,8 @@ Usage:
       Show how the last ten orders of the current project went: how many
       never waited for you between the start and the delivery, in how many no
       fault was found, and what an order used; then each of them, with what
-      it waited for and what was wrong.
+      it waited for and what was wrong. Below it, what all of its orders used,
+      by model, and what that would cost at list prices.
   vigivela report <orderId> [--json]
       Show the closure report, or what remains before an open order closes.
   vigivela report <orderId> --calls [--json]
@@ -1105,8 +1115,9 @@ async function cmdFault(args: string[]): Promise<number> {
 
 async function cmdNumbers(args: string[]): Promise<number> {
   const { values } = parse(() => parseArgs({ args, strict: true, options: { json: { type: 'boolean' } } }));
-  const view = await call<NumbersView>('numbers.show', { cwd: process.cwd() });
-  emit(values.json ?? false, view, () => format.numbersView(view));
+  const cwd = process.cwd();
+  const [view, usage] = await Promise.all([call<NumbersView>('numbers.show', { cwd }), call<UsageView>('usage.show', { cwd })]);
+  emit(values.json ?? false, { ...view, usage }, () => [format.numbersView(view), ...usageLines(usage)].join('\n'));
   return EXIT.ok;
 }
 
@@ -1247,6 +1258,8 @@ async function main(argv: string[]): Promise<number> {
       return cmdSeries(rest);
     case 'dashboard':
       return cmdDashboard(rest);
+    case 'project':
+      return cmdProject(rest);
     case 'projects':
       return cmdProjects(rest);
     case 'list':

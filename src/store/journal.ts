@@ -18,9 +18,11 @@ import { transaction, type Database } from './database.ts';
 export const ACT_KINDS = [
   'shutdown',
   'project.init',
+  'project.remove',
   'checks.accept',
   'checks.try',
   'checks.stop-trying',
+  'checks.save',
   'policy.accept',
   'canaries.run',
   'canaries.remove',

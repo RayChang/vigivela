@@ -1,7 +1,7 @@
 // What the page the service serves reads by requests only it makes (PAGE_ONLY_METHODS in protocol.ts). The page comes out
 // of the same program as the service, so these shapes have no version and no reader but src/web/.
-import type { ClosureOutcome, DeliveryReport, OrderState, OrderStatus, ProjectSummary, SeriesPlaceView, TextIn, UsageSummary } from './contracts.ts';
-import type { OrderId } from './ids.ts';
+import type { ClosureOutcome, ConfigView, DeliveryReport, HostingService, InitPreview, MachineDefaultExecutor, OrderState, OrderStatus, PolicyRules, ProjectSummary, SeriesPlaceView, TextIn, UsageSummary, UsageView } from './contracts.ts';
+import type { OrderId, ProjectId } from './ids.ts';
 
 // The way of an order, from left to right.
 export const STAGES = ['draft', 'check', 'work', 'review', 'delivery', 'merge'] as const;
@@ -56,8 +56,18 @@ export interface OrderRowView {
   after: { orderId: OrderId; called: string; calledIn: TextIn | null; done: boolean }[];
 }
 
-// `lastIn`: what its last order is called, in the owner's language.
-export type ProjectOverview = ProjectSummary & { open: OrderRowView[]; lastIn: TextIn | null };
+// An order as one bar of its project's chart.
+export interface OrderBar {
+  orderId: OrderId;
+  called: string;
+  calledIn: TextIn | null;
+  stands: Stands;
+  tokens: number;
+}
+
+// `lastIn`: what its last order is called, in the owner's language. `bars` and `usage` only for a project with open orders:
+// its last orders, the oldest of them first, and its figures.
+export type ProjectOverview = ProjectSummary & { open: OrderRowView[]; lastIn: TextIn | null; bars: OrderBar[]; usage: UsageView | null };
 
 // `projects.page`: every registered project, with the orders under way.
 export interface ProjectsPage {
@@ -140,4 +150,41 @@ export interface Changes {
   mayAct: boolean;
   // The language the owner wants to be spoken to in, by its tag; null where they said none.
   language: string | null;
+}
+
+// `directories.list`: the folders in one folder of the service's machine, by name; no files, no hidden ones.
+export interface FolderList {
+  // The folder looked into, with links resolved; the owner's home where none was asked for.
+  path: string;
+  // Null at the root of the machine.
+  parent: string | null;
+  home: string;
+  folders: FolderView[];
+  // There are more than are listed.
+  more: boolean;
+  // The folder itself, as one of the list of its parent.
+  self: Omit<FolderView, 'name'>;
+}
+
+export interface FolderView {
+  name: string;
+  path: string;
+  // The project registered at this very folder.
+  projectId: ProjectId | null;
+  // Null for a folder that is no git repository of its own. `service` is null where the host's name does not say it, and
+  // `host` where the repository has no remote.
+  git: { host: string | null; service: HostingService | null } | null;
+  // The owner's account may not look into it.
+  closed: boolean;
+}
+
+// `adding.look`: what `init` would propose for a folder, with what the page needs beside it.
+export interface AddingLook {
+  preview: InitPreview;
+  // The agents of this machine with their logins, and the machine's default.
+  connections: ConfigView['connections'];
+  machineDefault: MachineDefaultExecutor | null;
+  wallInForce: boolean;
+  // The rules a project without a policy file of its own can have: Vigivela works by itself, or asks each time.
+  rules: { byItself: { digest: string; rules: PolicyRules }; asking: { digest: string; rules: PolicyRules } } | null;
 }

@@ -29,6 +29,9 @@ export const RPC_METHODS = [
   'project.show',
   // Every registered project with how its orders stand: `ProjectList`.
   'projects.list',
+  // What the removal of a project would delete (`RemovalView`), and the removal: the one act that deletes orders.
+  'project.removal',
+  'project.remove',
   'checks.show',
   'checks.accept',
   // The commands of the project that look like its checks (`ChecksFound`), and the trying of them (`ChecksTried`): started
@@ -37,6 +40,8 @@ export const RPC_METHODS = [
   'checks.try',
   'checks.tried',
   'checks.stop-trying',
+  // Write the checks that passed a trying to the project's checks file, and accept it: `ChecksView`.
+  'checks.save',
   'policy.show',
   'policy.accept',
   'canaries.show',
@@ -84,6 +89,8 @@ export const RPC_METHODS = [
   'order.open',
   // How the last orders of a project went: `NumbersView`.
   'numbers.show',
+  // What the calls of a project's orders used, and what that would cost at list prices: `UsageView`.
+  'usage.show',
   // Send the branch of an order to the project's remote now.
   'order.push',
   ...DECISION_METHODS,
@@ -94,18 +101,18 @@ export type RpcMethod = (typeof RPC_METHODS)[number];
 // Requests that only read. Every other request acts in a person's name (it
 // submits, decides, accepts or stops) and must present the control token of
 // the running service. `project.init` reads in its preview mode only.
-export const READ_METHODS: readonly RpcMethod[] = ['health', 'project.show', 'projects.list', 'checks.show', 'checks.find', 'checks.tried', 'policy.show', 'canaries.show', 'audits.show', 'config.show', 'doctor.show', 'machine.show', 'login.show', 'series.show', 'order.list', 'order.status', 'order.report', 'order.calls', 'order.open', 'numbers.show', 'journal.show'];
+export const READ_METHODS: readonly RpcMethod[] = ['health', 'project.show', 'projects.list', 'project.removal', 'checks.show', 'checks.find', 'checks.tried', 'policy.show', 'canaries.show', 'audits.show', 'config.show', 'doctor.show', 'machine.show', 'login.show', 'series.show', 'order.list', 'order.status', 'order.report', 'order.calls', 'order.open', 'numbers.show', 'usage.show', 'journal.show'];
 
 // What only the page asks for, and the socket does not answer (src/service/page-answers.ts, the shapes in core/page-views.ts). A
 // project is named by its ID, so that one whose directory is gone is still found.
-export const PAGE_ONLY_METHODS = ['changes.since', 'projects.page', 'project.page', 'order.page'] as const;
+export const PAGE_ONLY_METHODS = ['changes.since', 'projects.page', 'project.page', 'order.page', 'directories.list', 'adding.look'] as const;
 export type PageOnlyMethod = (typeof PAGE_ONLY_METHODS)[number];
 
 // What the page may ask for (src/service/dashboard.ts), and nothing else: whatever is presented at its port, the rest of
 // the service is not there. Of the machine's settings it changes the language alone.
-const PAGE_READS = ['doctor.show', 'machine.show', 'config.show'] as const satisfies readonly RpcMethod[];
+const PAGE_READS = ['doctor.show', 'machine.show', 'config.show', 'checks.show', 'checks.find', 'checks.tried', 'numbers.show', 'usage.show', 'project.removal'] as const satisfies readonly RpcMethod[];
 // Decisions of the owner's: only where a wall is in force (src/service/server.ts).
-export const PAGE_ACTS = ['order.reply', 'order.approve', 'order.return', 'order.cancel', 'order.retry', 'order.fail', 'order.take', 'order.push', 'series.go-on', 'series.cancel', 'config.executor', 'machine.change'] as const satisfies readonly RpcMethod[];
+export const PAGE_ACTS = ['order.reply', 'order.approve', 'order.return', 'order.cancel', 'order.retry', 'order.fail', 'order.take', 'order.push', 'series.go-on', 'series.cancel', 'config.executor', 'project.init', 'policy.accept', 'checks.try', 'checks.stop-trying', 'checks.save', 'project.remove', 'machine.change'] as const satisfies readonly RpcMethod[];
 export type PageAct = (typeof PAGE_ACTS)[number];
 export const PAGE_METHODS = [...PAGE_ONLY_METHODS, ...PAGE_READS, ...PAGE_ACTS] as const;
 export type PageMethod = (typeof PAGE_METHODS)[number];
@@ -217,6 +224,8 @@ export interface InitParams {
   makeRepository: boolean;
   // The command that starts the project's page; "none" for a project without one, null leaves it as it is.
   page: string | null;
+  // For 'request': what the requests are made with. Null leaves it as it was, which is plain git where nobody chose.
+  with: RequestProgram | null;
 }
 
 // Change what the requests of a project's orders are made with. A part that is null stays as it was; the credential
@@ -287,9 +296,7 @@ export type SeriesActParams = InProject & {
   requester: string | null;
 };
 
-export interface ListParams {
-  cwd: string;
-}
+export type ListParams = InProject;
 
 export interface StatusParams {
   cwd: string;
@@ -298,29 +305,30 @@ export interface StatusParams {
 
 // Accept the project's checks file as it is now. `digest` is the digest of the
 // file the person reviewed; a file that has changed since is refused.
-export interface ChecksAcceptParams {
-  cwd: string;
+export type ChecksAcceptParams = InProject & {
   digest: string;
   requester: string | null;
-}
+};
 
 // `digest` is that of the list the person said yes to; any other list is refused.
-export type ChecksTryParams = Pick<ChecksAcceptParams, 'cwd' | 'digest'>;
+export type ChecksTryParams = InProject & { digest: string };
 
-export interface ChecksTriedParams {
-  cwd: string;
-  tryId: string;
-}
+export type ChecksTriedParams = InProject & { tryId: string };
+
+// `repair`: by their names, the commands that did not pass and are to be checks all the same, for an order to put right.
+export type ChecksSaveParams = ChecksTriedParams & { repair: string[]; requester: string | null };
+
+// `orders`: how many the owner was told would go; another number refuses.
+export type RemoveParams = InProject & { orders: number; requester: string | null };
 
 // Accept a policy for the project: the policy file as it is now, or, for a
 // project without one, the basic policy that ships with Vigivela (`basic`).
 // `digest` is the digest of what the person reviewed; anything else is refused.
-export interface PolicyAcceptParams {
-  cwd: string;
+export type PolicyAcceptParams = InProject & {
   digest: string;
   basic: boolean;
   requester: string | null;
-}
+};
 
 // Show the canaries of a project, or replay them to the evaluator. `project`
 // names the project (its ID or its root path); without it, the project that
@@ -490,7 +498,7 @@ export function parseInitParams(raw: unknown): InitParams {
 const MAX_PAGE_CHARS = 500;
 
 // Where results are to go, as an init asks for it. A client that knows nothing of it leaves both out.
-function parseDeliver(obj: Record<string, unknown>): Pick<InitParams, 'deliver' | 'mainLine' | 'remote' | 'service' | 'makeRepository' | 'page'> {
+function parseDeliver(obj: Record<string, unknown>): Pick<InitParams, 'deliver' | 'mainLine' | 'remote' | 'service' | 'makeRepository' | 'page' | 'with'> {
   const deliver = obj.deliver ?? null;
   if (deliver !== null && deliver !== 'branch' && deliver !== 'directory' && deliver !== 'request') throw invalid('"deliver" must be "branch", "request", "directory" or null.');
   const mainLine = optionalStr(obj, 'mainLine');
@@ -504,12 +512,16 @@ function parseDeliver(obj: Record<string, unknown>): Pick<InitParams, 'deliver' 
   const service = obj.service ?? null;
   if (service !== null && service !== 'github' && service !== 'gitlab' && service !== 'other') throw invalid('"service" must be "github", "gitlab", "other" or null.');
   if ((remote !== null || service !== null) && deliver !== 'request') throw invalid('"remote" and "service" belong to "deliver": "request".');
+  const program = obj.with ?? null;
+  const known = REQUEST_PROGRAMS.find((name) => name === program) ?? null;
+  if (program !== null && known === null) throw invalid(`"with" must be ${REQUEST_PROGRAMS.join(', ')} or null.`);
+  if (known !== null && deliver !== 'request') throw invalid('"with" belongs to "deliver": "request".');
   const makeRepository = obj.makeRepository ?? false;
   if (typeof makeRepository !== 'boolean') throw invalid('"makeRepository" must be true or false.');
   if (makeRepository && deliver !== 'branch') throw invalid('"makeRepository" belongs to "deliver": "branch".');
   const page = optionalStr(obj, 'page');
   if (page !== null && (page.trim() === '' || page.length > MAX_PAGE_CHARS || /[\x00-\x1f\x7f]/.test(page))) throw invalid(`"page" must be a command on one line of at most ${MAX_PAGE_CHARS} characters, or "none".`);
-  return { deliver, mainLine, remote, service, makeRepository, page: page === null ? null : page.trim() };
+  return { deliver, mainLine, remote, service, makeRepository, page: page === null ? null : page.trim(), with: known };
 }
 
 function requesterOf(obj: Record<string, unknown>): string | null {
@@ -633,10 +645,7 @@ export function parseSubmitParams(raw: unknown): SubmitParams {
   };
 }
 
-export function parseListParams(raw: unknown): ListParams {
-  const obj = asObject(raw);
-  return { cwd: absPath(obj, 'cwd') };
-}
+export const parseListParams = (raw: unknown): ListParams => parseInProject(raw);
 
 export function parseStatusParams(raw: unknown): StatusParams {
   const obj = asObject(raw);
@@ -671,14 +680,44 @@ export function parseChecksTryParams(raw: unknown): ChecksTryParams {
   const obj = asObject(raw);
   const digest = canonicalDigest(str(obj, 'digest'));
   if (digest === null) throw invalid('"digest" must be the digest of the commands you were shown.');
-  return { cwd: absPath(obj, 'cwd'), digest };
+  return { ...inProject(obj), digest };
 }
 
 export function parseChecksTriedParams(raw: unknown): ChecksTriedParams {
   const obj = asObject(raw);
   const tryId = str(obj, 'tryId');
   if (!isClientIdShape(tryId)) throw invalid('"tryId" must be the ID that the start of the trying gave.');
-  return { cwd: absPath(obj, 'cwd'), tryId };
+  return { ...inProject(obj), tryId };
+}
+
+export function parseChecksSaveParams(raw: unknown): ChecksSaveParams {
+  const obj = asObject(raw);
+  return { ...parseChecksTriedParams(raw), repair: strList(obj, 'repair'), requester: requesterOf(obj) };
+}
+
+export function parseRemoveParams(raw: unknown): RemoveParams {
+  const obj = asObject(raw);
+  const { orders } = obj;
+  if (typeof orders !== 'number' || !Number.isInteger(orders) || orders < 0) throw invalid('"orders" must be the number of orders you were told would be deleted.');
+  return { ...inProject(obj), orders, requester: requesterOf(obj) };
+}
+
+// A folder of this machine by its path; null for the owner's home.
+export function parseFolder(raw: unknown): { path: string | null } {
+  const obj = asObject(raw);
+  return { path: (obj.path ?? null) === null ? null : absPath(obj, 'path') };
+}
+
+export function parseAddingLook(raw: unknown): { path: string; mainLine: string | null } {
+  const obj = asObject(raw);
+  const { mainLine } = parseInitParams({ mode: 'preview', cwd: absPath(obj, 'path'), mainLine: obj.mainLine ?? null });
+  return { path: absPath(obj, 'path'), mainLine };
+}
+
+// The page registers the very folder that was chosen there, and what a preview would say it asks for by `adding.look`.
+export function parsePageInit(raw: unknown): Record<string, unknown> {
+  const obj = asObject(raw);
+  return { ...obj, cwd: absPath(obj, 'cwd'), path: '.', mode: 'accept' };
 }
 
 const TEXT_REQUIRED: Record<DecisionMethod, boolean> = {
@@ -702,7 +741,7 @@ export function parsePolicyAcceptParams(raw: unknown): PolicyAcceptParams {
   if (requester !== null && (requester === '' || requester.length > 256)) {
     throw invalid('"requester" must be 1-256 characters.');
   }
-  return { cwd: absPath(obj, 'cwd'), digest, basic, requester };
+  return { ...inProject(obj), digest, basic, requester };
 }
 
 export function parseCanariesRemoveParams(raw: unknown): CanariesRemoveParams {
