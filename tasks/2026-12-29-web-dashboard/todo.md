@@ -19,7 +19,8 @@ Asked for by the user on 2026-12-29: "dashboard 可以排成 0.8.0", with an out
 - [x] The user agreed to titles and questions in their language (2026-12-29)
 - [x] The user's go for the first slice, and the page "This machine" with it (2026-12-29)
 - [x] Slice 1 built: the server, the way in, the setting, the list of projects and "This machine"; looked at in a browser in both languages, light, dark, at phone width, without a project, without a login, with the service gone, and not let in
-- [ ] Slice 1 checked by a fresh `dispatch-verifier`, its findings worked in
+- [x] Slice 1 checked by a fresh `dispatch-verifier` (2026-12-29): refused with seven faults, passed after they were worked in; two small ones after that too
+- [x] `bun run test` once on Linux for slice 1: 1,730 pass, 25 skipped, 0 fail, 322 s against 350.7 s. After it only a caught rejection, a sentence and the colours changed; the touched files ran again. The Mac's comes before the merge
 - [ ] The user approves the dispatch table of slices 2 to 7
 - [ ] The slices of `design.md`, each with its tests
 - [ ] By hand on the Mac, and with Bun 1.3.14
