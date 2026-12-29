@@ -16,7 +16,8 @@ Asked for by the user on 2026-12-29: "dashboard 可以排成 0.8.0", with an out
 - [x] A fresh agent checked the design against the user's words and the code (2026-12-29): twelve corrections, looked up and worked in (`check.md`)
 - [x] The sentences of the PRD and the specification, drafted (`docs-sentences.md`)
 - [x] The user agreed to them (2026-12-29): in the PRD; the specification's go in with their slices
-- [ ] The user decides on titles and questions in their language
+- [x] The user agreed to titles and questions in their language (2026-12-29)
+- [ ] The user's go for the first slice
 - [ ] The slices of `design.md`, each with its tests
 - [ ] By hand on the Mac, and with Bun 1.3.14
 - [ ] A fresh `dispatch-verifier`, then `bun run build`, `bun run typecheck` and `bun run test` once on Linux and once on the Mac
@@ -26,6 +27,6 @@ Dispatch: not split for the design. Whether the slices are is decided with the p
 ## Open items
 
 - The sketch is drawn from one moment of a real project. The contents of six of the seven kinds of waiting are examples, not records.
-- What the page shows on a machine without any project: the page that adds one. Not drawn by itself.
+- What the page shows on a machine without any project (the page that adds one), and on one that was never set up (`vigivela setup` at the top of the list). Neither is drawn by itself.
 - A series, and an order that depends on another, are named in the rows of the design and not drawn in the sketch.
 - What the motion costs on a real graphics card and on a machine without one (slice 7).
