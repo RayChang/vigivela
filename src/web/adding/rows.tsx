@@ -81,11 +81,11 @@ const placeOfWay = (way: Way & { kind: 'request' }, service: HostingService | nu
 
 export function Results(props: RowProps & { mainLine: string | null; onMainLine: (name: string | null) => void }): ReactNode {
   const { look, plan, picked, pick, own, onMainLine, mainLine } = props;
-  const [other, setOther] = useState(false);
-  const [typed, setTyped] = useState('');
   const offer = look.preview.offer;
   const status = offer?.repository;
   const { way } = plan;
+  // The one asked for shows at once, before the answer is there.
+  const line = mainLine ?? plan.mainLine;
   return (
     <Row icon="send" title={own.results} ask={own.resultsAsk}>
       {status?.status === 'unusable' && <p className="warn" lang="en">{own.unusable(status.reason)}</p>}
@@ -114,18 +114,18 @@ export function Results(props: RowProps & { mainLine: string | null; onMainLine:
           {(['github', 'gitlab', 'other'] as const).map((s) => <Choice key={s} name="service" on={plan.service === s} onPick={() => pick({ service: s, program: null })}>{own.services[s]}</Choice>)}
         </fieldset>
       )}
-      {plan.mainLine !== null && (
-        <fieldset className="choices">
-          <legend>{own.mainLine}</legend>
-          <Choice name="line" on={!other} onPick={() => setOther(false)}><code>{plan.mainLine}</code></Choice>
-          <Choice name="line" on={other} onPick={() => setOther(true)}>{own.mainLineOther}</Choice>
-        </fieldset>
-      )}
-      {other && plan.mainLine !== null && (
-        <form className="line" onSubmit={(e) => { e.preventDefault(); if (typed.trim() !== '') onMainLine(typed.trim()); setOther(false); setTyped(''); }}>
-          <input value={typed} onChange={(e) => setTyped(e.target.value)} aria-label={own.mainLineName} placeholder={mainLine ?? own.mainLineName} spellCheck={false} autoComplete="off" />
-          <button type="submit" className="act act-side">{own.use}</button>
-        </form>
+      {plan.branches.length > 0 && (
+        <label className="picker">
+          <b>{own.mainLine}</b>
+          <span>
+            <select value={line ?? ''} onChange={(e) => onMainLine(e.target.value)}>
+              {line === null && <option value="" disabled>{own.mainLineChoose}</option>}
+              {plan.branches.map((name) => <option key={name} value={name}>{name === offer?.otherBranch?.name ? own.whereYouAre(name) : name}</option>)}
+            </select>
+            <Icon name="next" size={15} />
+          </span>
+          <small>{own.mainLineHint}</small>
+        </label>
       )}
       {plan.mainLine !== null && offer?.otherBranch && <p className="dim">{own.onBranch(offer.otherBranch.name, offer.otherBranch.commits, plan.mainLine)}</p>}
     </Row>
@@ -140,6 +140,7 @@ function InstallLink({ found, own }: { found: ProgramFound; own: AddingWords }):
 function Remedy({ found, own, words }: { found: ProgramFound; own: AddingWords; words: Words }): ReactNode {
   if (found.state === 'missing') return <><p>{own.notInstalled(found.name)}</p><InstallLink found={found} own={own} /></>;
   if (found.state === 'login') return <><p>{own.notLoggedIn(found.name)}</p><Command text={found.login} words={words} /></>;
+  if (found.unreadable) return <><p>{own.unreadable}</p><Command text="vigivela service stop && vigivela dashboard" words={words} /></>;
   return <><p>{own.trouble(found.name)}</p><p className="said" lang="en">{found.detail}</p><Command text={found.login} words={words} /></>;
 }
 
@@ -158,7 +159,7 @@ export function Program({ plan, pick, own, words, onAgain, busy }: RowProps & { 
           </>
         ) : (
           <>
-            <p><b>{own.recommend[found.state](found.name)}</b></p>
+            <p><b>{found.unreadable ? own.shut(found.name) : own.recommend[found.state](found.name)}</b></p>
             <p className="dim">{own.adds[found.name]}{own.without}</p>
             <Remedy found={found} own={own} words={words} />
             {again}
@@ -188,8 +189,14 @@ export function PageCommand({ plan, pick, own }: RowProps): ReactNode {
   if (plan.page === null) return null;
   return (
     <Row icon="screen" title={own.page} ask={own.pageAsk}>
+      {plan.pages.length > 1 && (
+        <fieldset className="choices">
+          <legend className="sr">{own.pageAsk}</legend>
+          {plan.pages.map((command) => <Choice key={command} name="page" on={plan.page === command} onPick={() => pick({ page: command })}><code>{command}</code></Choice>)}
+        </fieldset>
+      )}
       <input className="command-line" value={plan.page} onChange={(e) => pick({ page: e.target.value })} aria-label={own.pageLabel} placeholder={own.pageLabel} spellCheck={false} autoComplete="off" />
-      <p className="dim">{own.pageHint}</p>
+      <p className="dim">{plan.pages.length === 0 ? own.pageNotFound : own.pageHint}</p>
     </Row>
   );
 }

@@ -9,7 +9,7 @@ import { whereOptions } from '../../src/cli/where.ts';
 import { guessedService } from '../../src/core/hosting.ts';
 import type { InitOffer } from '../../src/core/contracts.ts';
 import { leaveOut, makeRepository, NotMade, repositoryAt } from '../../src/engine/new-repository.ts';
-import { pageCommandOf } from '../../src/project/page.ts';
+import { pageCommandsOf } from '../../src/project/page.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
@@ -101,12 +101,30 @@ test('what is left out is told by the names of its parts', () => {
 });
 
 test('the command that starts a page is read from package.json and the file of the package manager', async () => {
-  const at = async (scripts: unknown, lock?: string): Promise<string | null> => pageCommandOf(await project({ 'package.json': JSON.stringify({ scripts }), ...(lock ? { [lock]: '' } : {}) }));
+  const at = async (scripts: unknown, lock?: string): Promise<string | null> => pageCommandsOf(await project({ 'package.json': JSON.stringify({ scripts }), ...(lock ? { [lock]: '' } : {}) })).proposed;
   assert.equal(await at({ start: 'x', dev: 'y' }, 'bun.lock'), 'bun run dev');
   assert.equal(await at({ start: 'x' }, 'pnpm-lock.yaml'), 'pnpm run start');
   assert.equal(await at({ preview: 'x' }), 'npm run preview');
   assert.equal(await at({ test: 'x', dev: 1 }), null);
-  assert.equal(pageCommandOf(await project({ 'package.json': '{' })), null);
+  assert.deepEqual(pageCommandsOf(await project({ 'package.json': '{' })), { proposed: null, found: [] });
+});
+
+test('the page of a project with several packages is found in them: the one that draws a page is proposed, and all are named', async () => {
+  const of = (scripts: object, more: object = {}): string => JSON.stringify({ scripts, ...more });
+  const apps = { 'apps/api/package.json': of({ dev: 'x' }), 'apps/web/package.json': of({ build: 'x', dev: 'y' }, { dependencies: { 'react-dom': '1' } }), 'packages/ui/package.json': of({ start: 'x' }), 'tools/own/package.json': of({ dev: 'x' }) };
+  const found = async (files: Record<string, string>) => pageCommandsOf(await project(files));
+
+  assert.deepEqual(await found({ ...apps, 'package.json': of({ test: 'x' }, { workspaces: ['apps/*', './packages/*/'] }), 'bun.lock': '' }), {
+    proposed: 'cd apps/web && bun run dev',
+    found: ['cd apps/web && bun run dev', 'cd apps/api && bun run dev', 'cd packages/ui && bun run start'],
+  });
+  assert.deepEqual((await found({ ...apps, 'package.json': of({}, { workspaces: { packages: ['apps/*', '!apps/web'] } }) })), { proposed: 'cd apps/api && npm run dev', found: ['cd apps/api && npm run dev'] });
+  assert.deepEqual((await found({ ...apps, 'package.json': of({}), 'pnpm-workspace.yaml': 'packages:\n  - "tools/**"\n', 'pnpm-lock.yaml': '' })).found, ['cd tools/own && pnpm run dev']);
+  // The project's own command goes first, as it may start them all.
+  assert.deepEqual(await found({ ...apps, 'package.json': of({ dev: 'x' }, { workspaces: ['apps/*'] }) }), { proposed: 'npm run dev', found: ['npm run dev', 'cd apps/web && npm run dev', 'cd apps/api && npm run dev'] });
+  // Two that could be it and nothing that tells them apart: none is proposed.
+  const two = { 'one/package.json': of({ dev: 'x' }), 'the other/package.json': of({ dev: 'x' }), 'the other/yarn.lock': '', 'node_modules/a/package.json': of({ dev: 'x' }), '.hidden/package.json': of({ dev: 'x' }) };
+  assert.deepEqual(await found(two), { proposed: null, found: ['cd one && npm run dev', "cd 'the other' && yarn run dev"] });
 });
 
 test('init proposes what was chosen before, else the first remote, else this machine', () => {

@@ -13,6 +13,7 @@ const unnamed = { name: 'own', host: 'git.company.example', path: 'owner/app', s
 
 function look(more: { offer?: Partial<NonNullable<AddingLook['preview']['offer']>>; connections?: MachineConnection[]; def?: AddingLook['machineDefault']; wall?: boolean; rules?: boolean } = {}): AddingLook {
   return {
+    branches: ['feature/basket', 'main'],
     preview: {
       root: '/made-up/app',
       registered: false,
@@ -49,6 +50,12 @@ test('what the owner changed is what is sent: a document left out, plain git, no
   assert.deepEqual([sent.add, sent.exclude, sent.with, sent.page], [['docs/x.md'], ['AGENTS.md'], 'git', 'none']);
   assert.equal(executorSent(seen, plan), null);
   assert.equal(policySent(seen, plan), null);
+});
+
+test('the branches to choose from are there wherever results have one of their own, also where the one found cannot be used', () => {
+  assert.deepEqual(planOf(look(), NOTHING_PICKED).branches, ['feature/basket', 'main']);
+  assert.deepEqual(planOf(look({ offer: { repository: { status: 'unusable', reason: 'The main line was not found.' }, remotes: [] } }), NOTHING_PICKED).branches, ['feature/basket', 'main']);
+  assert.deepEqual(planOf(look(), { ...NOTHING_PICKED, way: 'directory' }).branches, []);
 });
 
 test('straight into the folder there is no page, no main line and no working by itself', () => {

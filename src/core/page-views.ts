@@ -188,6 +188,8 @@ export interface FolderView {
 // `adding.look`: what `init` would propose for a folder, with what the page needs beside it.
 export interface AddingLook {
   preview: InitPreview;
+  // The branches of this machine that can be the main line, the last one worked on first. Empty without a repository.
+  branches: string[];
   // The agents of this machine with their logins, and the machine's default.
   connections: ConfigView['connections'];
   machineDefault: MachineDefaultExecutor | null;

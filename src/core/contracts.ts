@@ -153,6 +153,8 @@ export interface InitOffer {
   // The command that starts the project's page: the one on record ('' for a project without a page, null where nobody was asked), and the one found in the project.
   page: string | null;
   pageFound: string | null;
+  // Every such command found, in the project and in its packages, also where none of them is proposed. Absent from a service of an earlier version.
+  pagesFound?: string[];
   // Whether this machine has a program that can make requests: for each remote at GitHub or GitLab the one that fits;
   // without such a remote both, asked about nothing. Absent from a service of an earlier version.
   programs?: ProgramFound[];
@@ -167,6 +169,8 @@ export interface ProgramFound {
   state: 'ready' | 'login' | 'missing' | 'trouble';
   // What the program said, for `trouble`.
   detail: string | null;
+  // Of `trouble`: it knows an account there, and the service gets no login of it from where the system keeps it.
+  unreadable?: true;
   // The command that logs in, and the page that says how to install it.
   login: string;
   install: string;

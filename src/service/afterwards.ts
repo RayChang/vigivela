@@ -9,7 +9,7 @@ import { placeOf } from '../engine/ordertree.ts';
 import { nameOf } from '../engine/request-text.ts';
 import { textOf } from '../engine/requests.ts';
 import { joinedSeries } from '../engine/series.ts';
-import { pageCommandOf } from '../project/page.ts';
+import { pageCommandsOf } from '../project/page.ts';
 import { getRevision } from '../store/engine.ts';
 import type { OrderRow } from '../store/orders.ts';
 import { orderView, requireOrder, requireProject, type ServiceContext } from './handlers.ts';
@@ -36,7 +36,7 @@ export function handleOpen(ctx: ServiceContext, params: StatusParams): OpenView 
     goal: nameOf(workOrder, row.originalRequest),
     directory: place.directory,
     page: project.page,
-    suggested: project.page === null ? pageCommandOf(project.root) : null,
+    suggested: project.page === null ? pageCommandsOf(project.root).proposed : null,
     parts: text.parts.flatMap(({ about, heading, lines }) => (about === 'look' ? [] : [{ heading, lines }])),
     next: orderView(ctx, row).nextAction.description,
   };

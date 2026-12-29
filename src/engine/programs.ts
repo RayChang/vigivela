@@ -132,10 +132,11 @@ async function run(program: Program, args: string[], input = ''): Promise<{ stdo
 const LOOK_LIMIT_MS = 5_000;
 const NO_LOGIN = /not logged ?in|auth login|\b401\b|unauthorized|not (been )?authenticated|no token/i;
 
-export interface Looked {
-  state: ProgramFound['state'];
-  detail: string | null;
-}
+// `gh` names the place of a token that was refused; "default" is no place. It knows the account and got no token of it, as
+// where a Mac keeps the keychain shut.
+const NO_TOKEN_READ = /\btoken in default is invalid\b/i;
+
+export type Looked = Pick<ProgramFound, 'state' | 'detail' | 'unreadable'>;
 
 // Whether the program has a login, for `host` or for any. `gh` is asked for its state. `glab` asks the service for that even
 // where nothing is logged in, and may wait half a minute for it, so its settings are read for a token instead.
@@ -145,7 +146,11 @@ async function loginOf(name: ProgramName, root: string, host: string | null, lim
   const failed = (ended: Awaited<ReturnType<typeof ask>>): Looked => {
     const { error, stdout, stderr } = ended;
     if (error?.code === 'ENOENT') return { state: 'missing', detail: null };
-    if (error && !error.killed && NO_LOGIN.test(`${stderr}\n${stdout}`)) return { state: 'login', detail: null };
+    const said = `${stderr}\n${stdout}`;
+    if (error && !error.killed && NO_TOKEN_READ.test(said)) {
+      return { state: 'trouble', detail: `${name} knows an account there, and the service cannot read its login. A Mac shuts the keychain to what was started over SSH, and so to a service that was. In a terminal on this machine, while no order is at work: vigivela service stop, and then this again.`, unreadable: true };
+    }
+    if (error && !error.killed && NO_LOGIN.test(said)) return { state: 'login', detail: null };
     return { state: 'trouble', detail: failure(name, { ...ended, error: error as ExecFileException }, limitMs, null) };
   };
   if (name === 'gh') {

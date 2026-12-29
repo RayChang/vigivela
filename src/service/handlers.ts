@@ -90,7 +90,7 @@ import { filesOf, placeOf } from '../engine/ordertree.ts';
 import { makeRepository, NotMade, repositoryAt } from '../engine/new-repository.ts';
 import { lookAtRemote } from '../engine/remote.ts';
 import { besideMainLine, branchRef, commitOf, gitOrThrow, lookAtRepository } from '../engine/repository.ts';
-import { pageCommandOf } from '../project/page.ts';
+import { pageCommandsOf } from '../project/page.ts';
 import { lookForProgram, programFacts, programsFor, type OfferedRemote, type ProgramName } from '../engine/programs.ts';
 import { inSeriesInstead, requestChoice, requestNext, requestWait } from '../engine/requests.ts';
 import { passedWords } from '../engine/earlier.ts';
@@ -371,7 +371,8 @@ async function offerOf(ctx: ServiceContext, root: string, existing: ProjectRow |
     }
   }
   const on = repository.status === 'ok' ? await besideMainLine(root, repository.mainLine) : null;
-  return { repository, remotes, delivery, ...(on ? { otherBranch: on } : {}), page: existing?.page ?? null, pageFound: pageCommandOf(root), programs: await programsFor(root, reached) };
+  const pages = pageCommandsOf(root);
+  return { repository, remotes, delivery, ...(on ? { otherBranch: on } : {}), page: existing?.page ?? null, pageFound: pages.proposed, pagesFound: pages.found, programs: await programsFor(root, reached) };
 }
 
 // The results go to a remote: it is saved once the remote is known, and then tried without sending anything.

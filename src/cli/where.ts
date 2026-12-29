@@ -164,6 +164,8 @@ async function askWhere(first: InitOffer, lookWith: LookWith): Promise<Omit<Wher
 async function askPage(offer: InitOffer): Promise<string | null | undefined> {
   const proposed = offer.page ?? offer.pageFound ?? '';
   out('\nWhich command starts the page of this project, so that you can look at a result?');
+  const others = (offer.pagesFound ?? []).filter((command) => command !== proposed);
+  if (others.length > 0) out(`  Found${proposed === '' ? '' : ' beside the one proposed'}: ${others.join('; ')}`);
   const answer = await ask(proposed === '' ? '  Command (Enter: it has no page): ' : `  Command (Enter takes "${proposed}"; none: it has no page): `);
   if (answer === null) return undefined;
   const word = answer.trim();

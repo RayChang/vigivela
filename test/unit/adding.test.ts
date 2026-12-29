@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { programAdvice, programFor } from '../../src/cli/where.ts';
 import type { ChecksTried, InitOffer, ProgramFound, TriedCheck } from '../../src/core/contracts.ts';
 import { lookForProgram, programsFor, type OfferedRemote } from '../../src/engine/programs.ts';
+import { branchesHere } from '../../src/engine/repository.ts';
 import { beginRemoval } from '../../src/store/removals.ts';
 import { foldersIn, saveTried } from '../../src/service/adding.ts';
 import { requireProject, type ServiceContext } from '../../src/service/handlers.ts';
@@ -100,6 +101,19 @@ function standIn(dir: string, name: 'gh' | 'glab', login: 'in' | 'out' | 'broken
 
 const remote = (service: OfferedRemote['service'], host = 'github.com'): OfferedRemote => ({ name: 'origin', host, path: 'owner/app', web: `https://${host}`, service });
 
+test('the branches a main line is chosen from: the last one worked on first, without those of orders', async () => {
+  const top = await makeTempDir('vgv-branches-');
+  assert.deepEqual(await branchesHere(top), []);
+  repository(top, null);
+  const tree = gitAt(top, 'hash-object', '-t', 'tree', '-w', '/dev/null');
+  for (const [day, branch] of ['main', 'feature/basket', 'vigivela/ord_1', 'develop'].entries()) {
+    const by = `Owner <one@example.com> ${1_767_000_000 + [3, 1, 4, 2][day]! * 86_400} +0000`;
+    writeFileSync(join(top, 'commit'), `tree ${tree}\nauthor ${by}\ncommitter ${by}\n\n${branch}\n`);
+    gitAt(top, 'update-ref', `refs/heads/${branch}`, gitAt(top, 'hash-object', '-t', 'commit', '-w', 'commit'));
+  }
+  assert.deepEqual(await branchesHere(top), ['main', 'develop', 'feature/basket']);
+});
+
 test('the program that fits a remote: ready, not logged in, missing, or in trouble, and never more than the time given', async () => {
   const bin = await makeTempDir('vgv-bin-');
   process.env.PATH = `${bin}:/usr/bin:/bin`;
@@ -115,6 +129,14 @@ test('the program that fits a remote: ready, not logged in, missing, or in troub
   assert.deepEqual(await look(), { state: 'login', detail: null });
   standIn(bin, 'gh', 'in', "echo 'no access to this repository' >&2; exit 1");
   assert.deepEqual(await look(), { state: 'trouble', detail: 'gh: no access to this repository' });
+  // Said by gh 2.83.2 where it knows the account and gets no token of it, as from a Mac's keychain that is shut.
+  const shut = (place: string) => writeFileSync(join(bin, 'gh'), `#!/bin/sh\nprintf '%s\\n' github.com '  X Failed to log in to github.com account someone (${place})' '  - The token in ${place} is invalid.' '  - To re-authenticate, run: gh auth login -h github.com' >&2\nexit 1\n`);
+  shut('default');
+  const unread = await look();
+  assert.deepEqual([unread.state, unread.unreadable], ['trouble', true]);
+  assert.match(unread.detail ?? '', /vigivela service stop/);
+  shut('/made-up/hosts.yml');
+  assert.deepEqual(await look(), { state: 'login', detail: null });
   standIn(bin, 'gh', 'broken', '');
   assert.deepEqual(await look(), { state: 'trouble', detail: 'gh: error connecting: <address>' });
   writeFileSync(join(bin, 'gh'), '#!/bin/sh\nexec sleep 30\n');

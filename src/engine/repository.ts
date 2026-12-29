@@ -155,6 +155,13 @@ async function mainLineOf(root: string, asked: string | null): Promise<string | 
   return null;
 }
 
+// The branches of this machine that can be a main line, the one with the newest commit first; none without a repository.
+// The branches of orders are left out.
+export async function branchesHere(root: string): Promise<string[]> {
+  const { code, stdout } = await git(root, ['for-each-ref', '--sort=-committerdate', '--format=%(refname:lstrip=2)', 'refs/heads']);
+  return code === 0 ? stdout.split('\n').filter((name) => name !== '' && !name.startsWith('vigivela/')) : [];
+}
+
 // The branch the owner is on; '' on none.
 async function branchOn(root: string): Promise<string> {
   const on = await git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']);

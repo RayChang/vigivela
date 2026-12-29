@@ -46,6 +46,8 @@ export interface Plan {
   // Null where nothing can be chosen: what is on record stays.
   way: Way | null;
   mainLine: string | null;
+  // The branches to choose it from; none where results have no branch of their own.
+  branches: readonly string[];
   // The service of a request's remote, and whether it had to be asked for.
   service: HostingService | null;
   asksService: string | null;
@@ -55,6 +57,8 @@ export interface Plan {
   programsToKnow: ProgramFound[];
   // Null where results have no branch of their own: there is nothing to look at beside the folder.
   page: string | null;
+  // The commands found that could start it.
+  pages: readonly string[];
   documents: Document[];
   agents: Agent[];
   agent: Agent | null;
@@ -111,11 +115,14 @@ export function planOf(look: AddingLook, picked: Picked): Plan {
     ways,
     way,
     mainLine: offer.repository.status === 'ok' && way !== null && way.kind !== 'directory' ? offer.repository.mainLine : null,
+    // Also where nothing can be chosen yet: another branch may be what puts that right.
+    branches: way === null || way.kind === 'request' || way.kind === 'branch' ? look.branches : [],
     service,
     asksService: way?.kind === 'request' && way.remote.service === null ? (way.remote.host ?? way.remote.name) : null,
     program: found ? { found, used } : null,
     programsToKnow: offer.remotes.length === 0 ? (offer.programs?.filter((p) => p.remote === null) ?? []) : [],
     page: ownBranch ? (picked.page ?? offer.page ?? offer.pageFound ?? '') : null,
+    pages: ownBranch ? (offer.pagesFound ?? []) : [],
     documents: [
       ...sources.contextSources.map((s) => ({ path: s.path, skill: null })),
       ...sources.skills.map((s) => ({ path: s.path, skill: s.name })),
