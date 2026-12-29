@@ -1,6 +1,5 @@
-/* The names of the layers come first, and what stands in none wins over them all: ours over the classes of the glass
-   controls, and those over what every element starts with. */
-@layer theme,base,utilities;
+/* What stands in no layer wins over all of them: ours over the classes of the glass controls (utilities), and those over
+   what every element starts with (base). scripts/build.ts puts the layers in that order. */
 @import "../../dist/web/glass.css";
 @import "./project.css";
 @import "./order/order.css";

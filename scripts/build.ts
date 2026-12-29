@@ -13,7 +13,8 @@ mkdirSync(web, { recursive: true });
 // so every word of their files is offered to it: that needs neither its own reader nor its command, which are native code.
 const GLASS = ['src/web/vendor/liquid-glass', 'src/web'].flatMap((dir) => readdirSync(join(root, dir)).filter((file) => /glass.*\.tsx?$/.test(file)).map((file) => join(root, dir, file)));
 const names = new Set(GLASS.flatMap((file) => readFileSync(file, 'utf8').split(/[\s"'`]+/)));
-const { build } = await compile("@import 'tailwindcss/theme.css' layer(theme); @import 'tailwindcss/utilities.css' layer(utilities); @custom-variant dark (&:where(.dark, .dark *));", {
+// The names of the layers come first, here and not in style.css: Bun puts an imported file before the statements around it.
+const { build } = await compile("@layer theme, base, utilities; @import 'tailwindcss/theme.css' layer(theme); @import 'tailwindcss/utilities.css' layer(utilities); @custom-variant dark (&:where(.dark, .dark *));", {
   base: root,
   loadStylesheet: async (id, base) => {
     const path = createRequire(join(root, 'package.json')).resolve(id);
