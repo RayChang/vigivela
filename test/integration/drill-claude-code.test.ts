@@ -919,8 +919,8 @@ const TWO_MODELS = {
   'claude-haiku-5-5': { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3, cacheCreationInputTokens: 4, costUSD: 0.01 },
 };
 const MODELS_AS_STORED = [
-  { model: 'claude-opus-5-5', freshInputTokens: 12, outputTokens: 34, cacheReadTokens: 560, cacheWriteTokens: 78 },
-  { model: 'claude-haiku-5-5', freshInputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4 },
+  { model: 'claude-opus-5-5', freshInputTokens: 12, outputTokens: 34, cacheReadTokens: 560, cacheWriteTokens: 78, costUsd: 0.5 },
+  { model: 'claude-haiku-5-5', freshInputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4, costUsd: 0.01 },
 ];
 
 test('a result with two models, its turns, duration and subtype is recorded with the call; the same result without them leaves them null, and the tokens and the end are the same', async () => {
