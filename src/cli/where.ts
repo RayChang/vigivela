@@ -1,13 +1,14 @@
 // The questions of `vigivela init` about where finished orders go and how the project's page starts. Each has an answer
 // proposed, and Enter takes it. Nothing is saved here: the answers go to the service with the rest.
-import type { HostingService, InitOffer } from '../core/contracts.ts';
+import type { HostingService, InitOffer, ProgramFound } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
+import { guessedService } from '../core/hosting.ts';
 import type { InitParams } from '../core/protocol.ts';
 import { placeWord, requestWord } from '../core/words.ts';
 import { plain } from './format.ts';
 import { ask, yesNo } from './interactive.ts';
 
-export type WhereAnswers = Pick<InitParams, 'deliver' | 'mainLine' | 'remote' | 'service' | 'makeRepository' | 'page'>;
+export type WhereAnswers = Pick<InitParams, 'deliver' | 'mainLine' | 'remote' | 'service' | 'makeRepository' | 'page' | 'with'>;
 
 export interface WhereOption {
   text: string;
@@ -40,7 +41,31 @@ export function whereOptions(offer: InitOffer, mainLine: string): { options: Whe
   return { options, proposed: Math.max(chosen, 0) };
 }
 
-export const guessedService = (host: string): HostingService => (/gitlab/i.test(host) ? 'gitlab' : /github|\bghe\b/i.test(host) ? 'github' : 'other');
+// The program that would make the requests of the place chosen, where `init` looked for one and nothing was chosen for that remote before.
+export function programFor(offer: InitOffer, remote: string | null, service: HostingService | null): ProgramFound | null {
+  if (service !== 'github' && service !== 'gitlab') return null;
+  if (offer.delivery?.way === 'request' && offer.delivery.remote.name === remote) return null;
+  return offer.programs?.find((p) => p.remote === remote && p.name === (service === 'github' ? 'gh' : 'glab')) ?? null;
+}
+
+// What a program adds to git alone, said before the choice.
+const adds = (name: ProgramFound['name']): string =>
+  name === 'gh'
+    ? 'opens each pull request itself (with git alone you send it from a page that is filled in already), notices one that was closed there, and closes that of a cancelled order'
+    : 'notices a merge request that was closed there, and closes that of a cancelled order (git alone opens them by the push)';
+
+// What is said of a program that cannot be used now: what it would add, that git does without, and what puts it there.
+export function programAdvice(found: ProgramFound): string[] {
+  const { name } = found;
+  return [
+    `With ${name}, Vigivela ${adds(name)}. It works without: going on with git.`,
+    found.state === 'login'
+      ? `To use ${name}, log in (${found.login}), then: vigivela config delivery ${name}`
+      : found.state === 'missing'
+        ? `To install ${name}: ${found.install}, then: vigivela config delivery ${name}`
+        : `${name} is here and did not do what is needed: ${found.detail ?? 'it gave no reason'}`,
+  ];
+}
 
 // A number from a list; Enter takes the proposed one, where there is one. Null when the input ends.
 async function choose(options: readonly string[], proposed: number | null): Promise<number | null> {
@@ -96,7 +121,7 @@ async function askWhere(first: InitOffer, lookWith: LookWith): Promise<Omit<Wher
   const offer = await askMainLine(first, lookWith);
   if (offer === null) return null;
   const { repository } = offer;
-  const answers: Omit<WhereAnswers, 'page'> = { deliver: null, mainLine: null, remote: null, service: null, makeRepository: false };
+  const answers: Omit<WhereAnswers, 'page'> = { deliver: null, mainLine: null, remote: null, service: null, makeRepository: false, with: null };
   if (repository.status === 'unusable') {
     out(`\nOrders of this project cannot have a git branch of their own now: ${repository.reason}`);
     out(offer.delivery === null || offer.delivery.way === 'directory' ? 'So results go straight into this directory, and you are asked before each order. Run vigivela init again once that is put right.' : 'Where results go stays as you chose it; orders wait until that is put right.');
@@ -122,7 +147,18 @@ async function askWhere(first: InitOffer, lookWith: LookWith): Promise<Omit<Wher
     if (at === null) return null;
     service = SERVICES[at]?.[0] ?? 'other';
   }
-  return { ...answers, ...option.answers, service, mainLine: option.answers.deliver === 'directory' ? null : repository.mainLine };
+  const found = option.answers.deliver === 'request' ? programFor(offer, option.answers.remote, service) : null;
+  let program: WhereAnswers['with'] = null;
+  if (found?.state === 'ready') {
+    out(`\n${found.name} is installed and logged in here. With it, Vigivela ${adds(found.name)}.`);
+    const yes = await yesNo(`Make the requests with ${found.name}? Without it, git alone does. [Y/n] `, true);
+    if (yes === null) return null;
+    program = yes ? found.name : 'git';
+  } else if (found) {
+    out();
+    for (const line of programAdvice(found)) out(line);
+  }
+  return { ...answers, ...option.answers, service, mainLine: option.answers.deliver === 'directory' ? null : repository.mainLine, with: program };
 }
 
 async function askPage(offer: InitOffer): Promise<string | null | undefined> {

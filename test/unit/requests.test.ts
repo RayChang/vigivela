@@ -103,6 +103,10 @@ test('a choice keeps the program and the token for the same remote only, and is 
   gitAt(root, 'remote', 'set-url', 'origin', 'https://git.company.example/owner/app.git');
   await assert.rejects(requestChoice(root, 'main', { remote: null, service: null }, former), /cannot tell which service git\.company\.example is\. Say it: --service github/);
   assert.equal((await requestChoice(root, 'main', { remote: null, service: 'gitlab' }, former)).remote.service, 'gitlab');
+  // A program that is named takes the place of the one before, and has to be that of the service.
+  gitAt(root, 'remote', 'set-url', 'origin', 'https://github.com/owner/app.git');
+  assert.equal((await requestChoice(root, 'main', { remote: null, service: null, with: 'git' }, former)).with, 'git');
+  await assert.rejects(requestChoice(root, 'main', { remote: null, service: null, with: 'glab' }, former), /glab makes requests at GitLab, and origin is at GitHub/);
 });
 
 test('orders somebody asks about are looked at one after the other, and not again right after', async () => {

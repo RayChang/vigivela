@@ -1,8 +1,9 @@
-// The owner's own `gh` or `glab`, where they named one for the project (`vigivela config delivery gh`). It does what
-// plain git cannot: open a request at GitHub, renew its text, see that it was closed without a merge, and close it.
+// The owner's own `gh` or `glab`, where they named one for the project (`vigivela config delivery gh`, or `init`). It does
+// what plain git cannot: open a request at GitHub, renew its text, see that it was closed without a merge, and close it.
 // Vigivela never merges with it. The program brings its own login, or gets the project's token by its environment.
-import { execFile } from 'node:child_process';
-import type { ProjectRemote, RequestProgram } from '../core/contracts.ts';
+import { execFile, type ExecFileException } from 'node:child_process';
+import type { HostingService, ProgramFound, ProjectRemote, RequestProgram } from '../core/contracts.ts';
+import { masked } from '../executor/masking.ts';
 import { asMarkdown, opensRequest, type RequestText } from './request-text.ts';
 
 export type ProgramName = Exclude<RequestProgram, 'git'>;
@@ -13,7 +14,12 @@ export interface Program {
   remote: ProjectRemote;
   token: string | null;
   signal?: AbortSignal;
+  // How long one call of it may take.
+  limitMs?: number;
 }
+
+// The service each program makes requests at.
+export const MAKES_AT: Record<ProgramName, HostingService> = { gh: 'github', glab: 'gitlab' };
 
 // A request as the service has it. `commit` is what the main line got of it, where the service says so.
 export interface RequestThere {
@@ -34,7 +40,10 @@ type Fields = Record<string, unknown>;
 interface Dialect {
   // The repository as the program takes it.
   repo: (remote: ProjectRemote) => string;
-  env: (remote: ProjectRemote, token: string | null) => Record<string, string>;
+  env: (host: string | null, token: string | null) => Record<string, string>;
+  // Where its login is for, when nothing is said of a host, and the page that says how to install it.
+  home: string;
+  install: string;
   list: (branch: string) => string[];
   read: (item: Fields) => RequestThere | null;
   // The text of the request comes by the input.
@@ -46,7 +55,9 @@ interface Dialect {
 const DIALECTS: Record<ProgramName, Dialect> = {
   gh: {
     repo: (remote) => `${remote.host ?? ''}/${remote.path ?? ''}`,
-    env: ({ host }, token) => ({
+    home: 'github.com',
+    install: 'https://github.com/cli/cli#installation',
+    env: (host, token) => ({
       GH_PROMPT_DISABLED: '1',
       GH_NO_UPDATE_NOTIFIER: '1',
       ...(token === null ? {} : host === 'github.com' || host?.endsWith('.ghe.com') ? { GH_TOKEN: token } : { GH_ENTERPRISE_TOKEN: token }),
@@ -65,6 +76,8 @@ const DIALECTS: Record<ProgramName, Dialect> = {
   },
   glab: {
     repo: (remote) => `${remote.web ?? ''}/${remote.path ?? ''}`,
+    home: 'gitlab.com',
+    install: 'https://docs.gitlab.com/cli/',
     env: (_, token) => ({ NO_PROMPT: '1', GLAB_CHECK_UPDATE: 'false', ...(token === null ? {} : { GITLAB_TOKEN: token }) }),
     list: (branch) => ['mr', 'list', `--source-branch=${branch}`, '--all', '--output=json'],
     read: (item) => {
@@ -80,26 +93,107 @@ const DIALECTS: Record<ProgramName, Dialect> = {
   },
 };
 
-function run(program: Program, args: string[], input = ''): Promise<{ stdout: string } | ProgramProblem> {
-  const { name, root, remote, token, signal } = program;
-  const dialect = DIALECTS[name];
+// One call of the program. It is never asked a question: its input ends, and one that hangs is killed.
+function call(name: ProgramName, args: string[], options: { cwd: string; env: Record<string, string>; limitMs: number; signal: AbortSignal | undefined }, input = ''): Promise<{ error: ExecFileException | null; stdout: string; stderr: string }> {
+  const { cwd, env, limitMs, signal } = options;
   return new Promise((resolve) => {
     const child = execFile(
       name,
-      [...args, `--repo=${dialect.repo(remote)}`],
-      { cwd: root, env: { ...process.env, NO_COLOR: '1', ...dialect.env(remote, token) }, timeout: TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8', ...(signal ? { signal } : {}) },
-      (error, stdout, stderr) => {
-        if (!error) return resolve({ stdout });
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return resolve({ problem: `the program ${name} is not found where the service looks for programs (its PATH)` });
-        const said = `${stderr}\n${stdout}`.split('\n').map((line) => line.trim()).find((line) => line !== '');
-        const why = child.killed ? `it did not end within ${TIMEOUT_MS / 1000} s` : (said ?? `it ended with ${error.code ?? 'an error'}`);
-        resolve({ problem: `${name}: ${(token === null ? why : why.replaceAll(token, '***')).slice(0, 300)}` });
-      },
+      args,
+      { cwd, env: { ...process.env, NO_COLOR: '1', ...env }, timeout: limitMs, killSignal: 'SIGKILL', maxBuffer: 8 * 1024 * 1024, encoding: 'utf8', ...(signal ? { signal } : {}) },
+      (error, stdout, stderr) => resolve({ error, stdout, stderr }),
     );
     // A program that ends without reading its input is judged by how it ended.
     child.stdin?.on('error', () => {});
     child.stdin?.end(input);
   });
+}
+
+const NOT_FOUND = (name: ProgramName): string => `the program ${name} is not found where the service looks for programs (its PATH)`;
+
+// Why a call failed, in one line the program or we say, without a token in it.
+function failure(name: ProgramName, { error, stdout, stderr }: { error: ExecFileException; stdout: string; stderr: string }, limitMs: number, token: string | null): string {
+  if (error.code === 'ENOENT') return NOT_FOUND(name);
+  const said = `${stderr}\n${stdout}`.split('\n').map((line) => line.trim()).find((line) => line !== '');
+  const why = error.killed ? `it did not end within ${limitMs / 1000} s` : (said ?? `it ended with ${error.code ?? 'an error'}`);
+  return `${name}: ${masked(token === null ? why : why.replaceAll(token, '***')).slice(0, 300)}`;
+}
+
+async function run(program: Program, args: string[], input = ''): Promise<{ stdout: string } | ProgramProblem> {
+  const { name, root, remote, token, signal, limitMs = TIMEOUT_MS } = program;
+  const dialect = DIALECTS[name];
+  const ended = await call(name, [...args, `--repo=${dialect.repo(remote)}`], { cwd: root, env: dialect.env(remote.host, token), limitMs, signal }, input);
+  return ended.error ? { problem: failure(name, { ...ended, error: ended.error }, limitMs, token) } : { stdout: ended.stdout };
+}
+
+// --- Is one there to be used? ------------------------------------------------------
+
+// Looked for while the owner waits for a preview, so for a few seconds only.
+const LOOK_LIMIT_MS = 5_000;
+const NO_LOGIN = /not logged ?in|auth login|\b401\b|unauthorized|not (been )?authenticated|no token/i;
+
+export interface Looked {
+  state: ProgramFound['state'];
+  detail: string | null;
+}
+
+// Whether the program has a login, for `host` or for any. `gh` is asked for its state. `glab` asks the service for that even
+// where nothing is logged in, and may wait half a minute for it, so its settings are read for a token instead.
+async function loginOf(name: ProgramName, root: string, host: string | null, limitMs: number): Promise<Looked> {
+  const dialect = DIALECTS[name];
+  const ask = (args: string[]) => call(name, args, { cwd: root, env: dialect.env(host, null), limitMs, signal: undefined });
+  const failed = (ended: Awaited<ReturnType<typeof ask>>): Looked => {
+    const { error, stdout, stderr } = ended;
+    if (error?.code === 'ENOENT') return { state: 'missing', detail: null };
+    if (error && !error.killed && NO_LOGIN.test(`${stderr}\n${stdout}`)) return { state: 'login', detail: null };
+    return { state: 'trouble', detail: failure(name, { ...ended, error: error as ExecFileException }, limitMs, null) };
+  };
+  if (name === 'gh') {
+    const status = await ask(['auth', 'status', ...(host === null ? [] : [`--hostname=${host}`])]);
+    return status.error ? failed(status) : { state: 'ready', detail: null };
+  }
+  let hosts = [host ?? dialect.home];
+  if (host === null) {
+    const own = await ask(['config', 'get', 'host']);
+    if (own.error) return failed(own);
+    hosts = [...new Set([dialect.home, own.stdout.trim().replace(/^https?:\/\//, '') || dialect.home])];
+  }
+  for (const at of hosts) {
+    const token = await ask(['config', 'get', 'token', `--host=${at}`]);
+    if (token.error) return failed(token);
+    // The token itself is looked at no further, and kept nowhere.
+    if (token.stdout.trim() !== '') return { state: 'ready', detail: null };
+  }
+  return { state: 'login', detail: null };
+}
+
+// Whether the program is installed and logged in, and, with a remote, answers the one question the service asks later.
+export async function lookForProgram(name: ProgramName, root: string, remote: ProjectRemote | null, limitMs = LOOK_LIMIT_MS): Promise<Looked> {
+  const login = await loginOf(name, root, remote?.host ?? null, limitMs);
+  if (login.state !== 'ready' || remote === null) return login;
+  const asked = await findRequest({ name, root, remote, token: null, limitMs }, 'vigivela/trial');
+  if (asked === null || !('problem' in asked)) return login;
+  return NO_LOGIN.test(asked.problem) ? { state: 'login', detail: null } : { state: 'trouble', detail: asked.problem };
+}
+
+export const programFacts = (name: ProgramName, host: string | null): Pick<ProgramFound, 'login' | 'install'> => ({
+  login: `${name} auth login${host === null || host === DIALECTS[name].home ? '' : ` --hostname ${host}`}`,
+  install: DIALECTS[name].install,
+});
+
+// A remote as `init` offers it. `service` is null where the host's name does not say it: the owner may say either.
+export type OfferedRemote = Omit<ProjectRemote, 'service'> & { service: HostingService | null };
+
+// For each remote at GitHub or GitLab the program that fits; where there is none, both, asked about nothing.
+export function programsFor(root: string, remotes: readonly OfferedRemote[], limitMs?: number): Promise<ProgramFound[]> {
+  const both: ProgramName[] = ['gh', 'glab'];
+  const wanted = remotes.flatMap((remote) => {
+    const { service, web, path, host } = remote;
+    if (web === null || path === null || service === 'other' || host === 'bitbucket.org') return [];
+    return both.filter((name) => service === null || MAKES_AT[name] === service).map((name) => ({ name, remote: { ...remote, service: MAKES_AT[name] } as ProjectRemote | null }));
+  });
+  const all = wanted.length > 0 ? wanted : both.map((name) => ({ name, remote: null }));
+  return Promise.all(all.map(async ({ name, remote }) => ({ name, remote: remote?.name ?? null, ...(await lookForProgram(name, root, remote, limitMs)), ...programFacts(name, remote?.host ?? null) })));
 }
 
 // The request made of a branch: an open one, else a merged one, else one that was closed. Null where there is none.

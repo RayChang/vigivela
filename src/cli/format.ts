@@ -95,8 +95,12 @@ export function preview(p: InitPreview): string {
     lines.push('', 'Skipped:');
     for (const s of p.skipped) lines.push(`  ${s.path}: ${s.reason}`);
   }
+  const ready = p.offer?.programs?.filter((found) => found.state === 'ready' && found.remote !== null) ?? [];
+  if (ready.length > 0) lines.push('', ...ready.map((found) => `${found.name} is ready for ${found.remote}: vigivela init --accept-discovered --deliver request --remote ${found.remote} --with ${found.name}`));
   return lines.join('\n');
 }
+
+export const programReady = (name: string): string => `  ${name} is ready here, and was not named: requests are made with git. To use it: vigivela config delivery ${name} (or init --with ${name})`;
 
 export function initResult(r: InitResult): string {
   const head = r.created
@@ -115,6 +119,7 @@ export function initResult(r: InitResult): string {
   const made = r.repositoryMade;
   if (made) lines.push(`  git repository: ${made.made === 'repository' ? 'made here' : 'its first commit was made'}, on ${made.mainLine}, with ${made.files} file(s)${made.leftOut.length > 0 ? `; .gitignore leaves out ${made.leftOut.join(', ')}` : ''}`);
   lines.push(`  results: ${deliveryWords(r.delivery)}`);
+  if (r.delivery.way === 'request' && r.delivery.with !== 'git') lines.push(`  requests are made with: ${r.delivery.with}`);
   if (r.otherBranch !== undefined && r.delivery.way !== 'directory') lines.push(`  you are on ${r.otherBranch}: orders start from ${r.delivery.mainLine} and go into it. Another branch: --main-line <branch>`);
   if (r.page) lines.push(`  page: starts with ${r.page}`);
   if (r.delivery.way === 'request' && r.remoteTrial) lines.push(...trialLines(r.delivery, r.remoteTrial).map((line) => `  ${line}`));

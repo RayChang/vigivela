@@ -101,7 +101,7 @@ Usage:
           [--use-default-executor --billing <source>]
           [--deliver branch | request | directory] [--main-line <branch>]
           [--remote <name>] [--service github|gitlab|other]
-          [--make-repository] [--page "<command>"|none] [--json]
+          [--with git|gh|glab] [--make-repository] [--page "<command>"|none] [--json]
       Register the project root (the current directory, the registered project
       that contains it, or <path>) and confirm its context sources. Run without
       flags in a terminal to review them; scripts pass --preview or
@@ -135,6 +135,13 @@ Usage:
       (else --remote), used with the login your git uses; --service says which
       service it is where the address does not. It is tried at once, with
       nothing sent, and you are told when anybody can read what is there.
+      --with says what makes the requests: git alone (where nobody chose), or
+      gh or glab, the program of GitHub or GitLab, which has to be installed
+      and logged in. With git alone you send a pull request at GitHub from a
+      page that is filled in already, while GitLab opens a merge request by
+      the push; with either program a request closed there is noticed, and one
+      of a cancelled order is closed. In a terminal init proposes the program
+      that is ready, and says how to get one that is not.
       With directory, which is what a project starts with, results are written
       straight into the project. Orders under way stay as they are.
       --make-repository, with --deliver branch, makes a git repository where
@@ -462,6 +469,7 @@ async function cmdInit(args: string[]): Promise<number> {
         'main-line': { type: 'string' },
         remote: { type: 'string' },
         service: { type: 'string' },
+        with: { type: 'string' },
         'make-repository': { type: 'boolean' },
         page: { type: 'string' },
       },
@@ -476,12 +484,15 @@ async function cmdInit(args: string[]): Promise<number> {
   const mainLine = values['main-line'] ?? null;
   const remote = values.remote ?? null;
   const service = values.service ?? null;
+  const program = values.with ?? null;
   if (deliver !== null && deliver !== 'branch' && deliver !== 'request' && deliver !== 'directory') throw new VigivelaError('usage', '--deliver is "branch", "request" or "directory".');
   if (mainLine !== null && deliver !== 'branch' && deliver !== 'request') throw new VigivelaError('usage', '--main-line belongs to --deliver branch or request.');
   if ((remote !== null || service !== null) && deliver !== 'request') throw new VigivelaError('usage', '--remote and --service belong to --deliver request.');
   if (service !== null && service !== 'github' && service !== 'gitlab' && service !== 'other') throw new VigivelaError('usage', '--service is "github", "gitlab" or "other".');
+  if (program !== null && deliver !== 'request') throw new VigivelaError('usage', '--with belongs to --deliver request.');
+  if (program !== null && program !== 'git' && program !== 'gh' && program !== 'glab') throw new VigivelaError('usage', '--with is "git", "gh" or "glab".');
   if ((deliver !== null || page !== null) && values.preview) throw new VigivelaError('usage', '--deliver and --page cannot go with --preview: nothing is saved then.');
-  const where = { deliver, mainLine, remote, service, makeRepository, page } as WhereAnswers;
+  const where = { deliver, mainLine, remote, service, makeRepository, page, with: program } as WhereAnswers;
   if (values.preview && values['accept-discovered']) {
     throw new VigivelaError('usage', 'Use either --preview or --accept-discovered, not both.');
   }
@@ -504,7 +515,11 @@ async function cmdInit(args: string[]): Promise<number> {
   if (useDefault) await checkUseDefault(values.billing);
   if (values['accept-discovered']) {
     const result = await call<InitResult>('project.init', { ...base, mode: 'accept', ...where }, REMOTE_CALL_MS);
-    emit(json, result, () => format.initResult(result));
+    // Nothing is chosen here that was not named: a program that is ready is only told of.
+    const { delivery } = result;
+    const offered = !json && deliver === 'request' && program === null && delivery.way === 'request' && delivery.with === 'git' ? (await call<InitPreview>('project.init', { ...base, mode: 'preview' })).offer : undefined;
+    const ready = offered && delivery.way === 'request' ? offered.programs?.find((p) => p.state === 'ready' && p.remote === delivery.remote.name && p.name === (delivery.remote.service === 'github' ? 'gh' : 'glab') && (delivery.remote.service === 'github' || delivery.remote.service === 'gitlab')) : undefined;
+    emit(json, result, () => [format.initResult(result), ...(ready ? [format.programReady(ready.name)] : [])].join('\n'));
     await afterInit(result.root, useDefault ? 'flag' : 'quiet', json, false);
     return EXIT.ok;
   }

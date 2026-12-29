@@ -8,7 +8,7 @@
 import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import type { DeliveryChoice, HostingService, ProjectRemote, RemoteTrial } from '../core/contracts.ts';
+import type { DeliveryChoice, HostingService, ProjectRemote, RemoteTrial, RequestProgram } from '../core/contracts.ts';
 import type { Waits } from '../core/causes.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { placeWord, requestLabel, requestWord } from '../core/words.ts';
@@ -21,7 +21,7 @@ import type { OrderRow } from '../store/orders.ts';
 import { getProjectById } from '../store/projects.ts';
 import { recentFaults } from './numbers.ts';
 import { branchOf, type OrderTrees } from './ordertree.ts';
-import { closeRequest, findRequest, openRequest, type Program } from './programs.ts';
+import { closeRequest, findRequest, MAKES_AT, openRequest, type Program } from './programs.ts';
 import { PIPELINES } from './registered.ts';
 import { asksAPerson, branchThere, fetchBranch, fetchMain, lookAtRemote, mainThere, mergedInto, pushArguments, pushBranch, readByAnybody, tryPush, type MergeSeen, type Reach, type RemoteProblem } from './remote.ts';
 import { clashBetween, commitOf, contentOf, git, gitOrThrow, isAncestor } from './repository.ts';
@@ -57,8 +57,8 @@ export interface RequestNews {
 }
 
 // The remote the results of a project are to go to, from its repository and what the owner said of it. `former` is what
-// was chosen before: for the same remote the program and the token stay.
-export async function requestChoice(root: string, mainLine: string, asked: { remote: string | null; service: HostingService | null }, former: DeliveryChoice): Promise<RequestChoice> {
+// was chosen before: for the same remote the token stays, and the program unless `with` names another.
+export async function requestChoice(root: string, mainLine: string, asked: { remote: string | null; service: HostingService | null; with?: RequestProgram | null }, former: DeliveryChoice): Promise<RequestChoice> {
   const no = (reason: string): VigivelaError => new VigivelaError('invalid_request', `Nothing was saved: orders of this project cannot become requests at a remote. ${reason}`, { reason });
   const look = await lookAtRemote(root, mainLine, asked.remote);
   if (!look.ok) throw no(look.reason);
@@ -67,7 +67,12 @@ export async function requestChoice(root: string, mainLine: string, asked: { rem
   if (service === null) throw no(`Vigivela cannot tell which service ${host} is. Say it: --service github, --service gitlab, or --service other.`);
   const remote: ProjectRemote = { name, host, path, web, service };
   const same = former.way === 'request' && JSON.stringify(former.remote) === JSON.stringify(remote);
-  return { way: 'request', mainLine, remote, with: same ? former.with : 'git', credential: same ? former.credential : null };
+  const program = asked.with ?? (same ? former.with : 'git');
+  if (asked.with != null && asked.with !== 'git') {
+    if (MAKES_AT[asked.with] !== service) throw no(`${asked.with} makes requests at ${MAKES_AT[asked.with] === 'github' ? 'GitHub' : 'GitLab'}, and ${name} is at ${placeWord(remote)}. Leave --with out, or name the program of that service.`);
+    if (web === null || path === null) throw no(`${name} is a directory, and ${asked.with} makes requests at a service only.`);
+  }
+  return { way: 'request', mainLine, remote, with: program, credential: same ? former.credential : null };
 }
 
 export interface Trial extends RemoteTrial {

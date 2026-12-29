@@ -1,10 +1,11 @@
 // Where the results of a project's orders go to a remote: what the requests are made with (`vigivela config delivery`),
 // and sending a branch when the owner says so (`vigivela push`). How it is done is in src/engine/requests.ts.
-import { SCHEMA_VERSION, type ConfigView, type DeliveryChoice, type HostingService, type PushResult, type RequestProgram } from '../core/contracts.ts';
+import { SCHEMA_VERSION, type ConfigView, type DeliveryChoice, type PushResult } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { newId } from '../core/ids.ts';
 import { placeWord } from '../core/words.ts';
 import type { ConfigDeliveryParams, PushParams } from '../core/protocol.ts';
+import { MAKES_AT } from '../engine/programs.ts';
 import { addressIn, takesToken } from '../engine/remote.ts';
 import { transition } from '../engine/transitions.ts';
 import { CredentialError, parseCredentialReference } from '../executor/credentials.ts';
@@ -16,9 +17,6 @@ import { getOrder, type OrderRow } from '../store/orders.ts';
 import { configView, orderView, requireProject, statusOf, type ServiceContext } from './handlers.ts';
 
 type RequestChoice = Extract<DeliveryChoice, { way: 'request' }>;
-
-// The service each program makes requests at.
-const MAKES_AT: Record<Exclude<RequestProgram, 'git'>, HostingService> = { gh: 'github', glab: 'gitlab' };
 
 // What the requests of the project's orders are made with. A part that is null stays as it was. A token is tried before
 // it is named: one that is refused is not saved.

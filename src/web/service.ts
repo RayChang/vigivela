@@ -25,7 +25,7 @@ const post = (path: string, body: unknown, headers: Record<string, string> = {})
 export async function enter(): Promise<boolean> {
   const ticket = new URLSearchParams(location.hash.slice(1)).get('ticket');
   if (ticket === null) return true;
-  history.replaceState(null, '', location.pathname);
+  history.replaceState(null, '', location.pathname + location.search);
   const answer = await post('/api/enter', { ticket });
   if (!answer.ok) return false;
   localStorage.setItem(KEPT, ((await answer.json()) as { result: { key: string } }).result.key);

@@ -37,6 +37,7 @@ import {
   type PendingDecision,
   type PolicySet,
   type PolicyView,
+  type ProgramFound,
   type RepositoryMade,
   type ProjectList,
   type ProjectRecord,
@@ -89,6 +90,7 @@ import { makeRepository, NotMade, repositoryAt } from '../engine/new-repository.
 import { lookAtRemote } from '../engine/remote.ts';
 import { besideMainLine, branchRef, commitOf, gitOrThrow, lookAtRepository } from '../engine/repository.ts';
 import { pageCommandOf } from '../project/page.ts';
+import { lookForProgram, programFacts, programsFor, type OfferedRemote, type ProgramName } from '../engine/programs.ts';
 import { inSeriesInstead, requestChoice, requestNext, requestWait } from '../engine/requests.ts';
 import { passedWords } from '../engine/earlier.ts';
 import { joinedSeries, seriesWait } from '../engine/series.ts';
@@ -353,28 +355,54 @@ async function offerOf(ctx: ServiceContext, root: string, existing: ProjectRow |
   const chosen = asked === null && delivery && delivery.way !== 'directory' ? await repositoryAt(root, delivery.mainLine) : null;
   const repository = chosen?.status === 'ok' ? chosen : await repositoryAt(root, asked);
   const remotes: InitOffer['remotes'] = [];
+  const reached: OfferedRemote[] = [];
   if (repository.status === 'ok') {
     const first = await lookAtRemote(root, repository.mainLine);
     const names = first.ok ? [first.remote.name, ...(await gitOrThrow(root, ['remote'])).split('\n').filter((name) => name !== '' && name !== first.remote.name)] : first.remotes;
     for (const name of names.slice(0, MAX_REMOTES_OFFERED)) {
       const look = await lookAtRemote(root, repository.mainLine, name);
-      if (look.ok) remotes.push({ name, host: look.remote.host, path: look.remote.path, service: look.remote.service ?? (look.remote.host === null ? 'other' : null) });
+      if (!look.ok) continue;
+      const { host, path, web } = look.remote;
+      const service = look.remote.service ?? (host === null ? 'other' : null);
+      remotes.push({ name, host, path, service });
+      const former = delivery?.way === 'request' && delivery.remote.name === name && delivery.remote.host === host ? delivery.remote.service : null;
+      reached.push({ name, host, path, web, service: service ?? former });
     }
   }
   const on = repository.status === 'ok' ? await besideMainLine(root, repository.mainLine) : null;
-  return { repository, remotes, delivery, ...(on ? { otherBranch: on } : {}), page: existing?.page ?? null, pageFound: pageCommandOf(root) };
+  return { repository, remotes, delivery, ...(on ? { otherBranch: on } : {}), page: existing?.page ?? null, pageFound: pageCommandOf(root), programs: await programsFor(root, reached) };
 }
 
 // The results go to a remote: it is saved once the remote is known, and then tried without sending anything.
 async function registerForRequests(ctx: ServiceContext, params: InitParams, act: Act | null, root: string, toSave: SourceSet, mainLine: string, existing: ProjectRow | undefined): Promise<InitResult> {
   const choice = await requestChoice(root, mainLine, params, existing ? deliveryOf(ctx.db, existing.projectId) : { way: 'directory' });
-  const { kind, program: _, ...trial } = await ctx.engine.requests.trial(root, choice);
+  // A program that is named now is tried before anything is saved; one that was chosen before stays as it is.
+  const named = params.with === 'git' ? null : params.with;
+  // With a token of the project's own, the trial below asks the program with it.
+  if (named !== null && choice.credential === null) {
+    const found = await lookForProgram(named, root, choice.remote);
+    if (found.state !== 'ready') throw cannotUse(named, choice.remote.host, found.state, found.detail);
+  }
+  const { kind, program, ...trial } = await ctx.engine.requests.trial(root, choice);
+  if (named !== null && program !== null) throw cannotUse(named, choice.remote.host, 'trouble', program);
   if (kind === 'refused' && trial.problem?.startsWith('there is no branch')) {
     throw new VigivelaError('invalid_request', `Nothing was saved: ${trial.problem}. Push it there first, or name the main line there: --main-line <branch>.`, { reason: trial.problem });
   }
   const result = registerProject(ctx, params, act, root, toSave, choice);
   ctx.engine.requests.reopen(result.projectId);
   return { ...result, remoteTrial: trial };
+}
+
+// Why `init` cannot have the requests made with the program its owner named, and what puts that right.
+function cannotUse(name: ProgramName, host: string | null, state: ProgramFound['state'], detail: string | null): VigivelaError {
+  const { login, install } = programFacts(name, host);
+  const why =
+    state === 'missing'
+      ? `${name} is not installed where the service looks for programs. Install it (${install})`
+      : state === 'login'
+        ? `${name} is not logged in at ${host ?? 'that host'}. Run: ${login}`
+        : `${(detail ?? `${name} did not answer`).replace(/[.\s]*$/, '')}. Put that right`;
+  return new VigivelaError('invalid_request', `Nothing was saved: ${why}, and run init again; or leave ${name} out: git needs nothing else.`, { with: name, state });
 }
 
 function registerProject(ctx: ServiceContext, params: InitParams, act: Act | null, root: string, toSave: SourceSet, asked: DeliveryChoice | null, made: RepositoryMade | null = null): InitResult {

@@ -6,12 +6,14 @@ import { afterEach, test } from 'bun:test';
 import type { ChecksView, ConfigView, ErrorRecord, InitPreview, InitResult, PolicyView } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
 import { BILLING, SUBSCRIPTION, useFakeClaude } from '../helpers/claude.ts';
+import { bareRepository, gitAt, httpGit, withoutStoredLogins } from '../helpers/remote.ts';
 import {
   cleanup,
   countRows,
   hasScript,
   makeProject,
   makeSandbox,
+  openTerminal,
   queryDb,
   runCli,
   runInTerminal,
@@ -375,4 +377,60 @@ test('--use-default-executor with --billing takes the machine\'s default as the 
   // With --json the record is the same as ever.
   const json = await runCli(sb, project, ['init', '--accept-discovered', '--use-default-executor', '--billing', BILLING, '--json']);
   assert.equal(json.json<InitResult>().projectId, (await runCli(sb, project, ['init', '--preview', '--json'])).json<InitPreview>().projectId);
+});
+
+test.skipIf(!hasScript)('the requests are made with the program that is ready: proposed in a terminal, named in a script, and refused before anything is saved where it does not work', async () => {
+  const sb = await makeSandbox();
+  const project = await makeProject(sb, 'project');
+  const bin = join(sb.base, 'bin');
+  await mkdir(bin);
+  // A `gh` that is logged in once the file says so, and a `glab` that never is: no real one is asked.
+  const loggedIn = join(bin, 'logged-in');
+  for (const name of ['gh', 'glab']) {
+    await writeFile(join(bin, name), `#!/bin/sh\nif [ "$1" = auth ]; then [ ${name} = gh ] && [ -f '${loggedIn}' ] && exit 0; echo 'You are not logged into any hosts' >&2; exit 1; fi\n[ "$1" = config ] && exit 0\necho '[]'\n`);
+    await chmod(join(bin, name), 0o755);
+  }
+  sb.env.PATH = `${bin}:${sb.env.PATH}`;
+  bareRepository(join(sb.base, 'srv/owner/app.git'));
+  const server = httpGit(join(sb.base, 'srv'), null);
+  try {
+    gitAt(project, 'init', '-q', '-b', 'main');
+    gitAt(project, 'config', 'user.name', 'Owner');
+    gitAt(project, 'config', 'user.email', 'one@example.com');
+    withoutStoredLogins(project);
+    await writeFile(join(project, 'app.txt'), 'one\n');
+    gitAt(project, 'add', '-A');
+    gitAt(project, 'commit', '-q', '-m', 'first');
+    gitAt(project, 'remote', 'add', 'origin', join(sb.base, 'srv/owner/app.git'));
+    gitAt(project, 'push', '-q', 'origin', 'main');
+    gitAt(project, 'remote', 'set-url', 'origin', `${server.web}/owner/app.git`);
+    await startService(sb);
+    const request = ['init', '--accept-discovered', '--deliver', 'request', '--service', 'github'];
+    const refused = await runCli(sb, project, [...request, '--with', 'gh', '--json']);
+    assert.equal(refused.code, EXIT.usage, refused.stdout);
+    assert.match(refused.json<ErrorRecord>().error.message, /Nothing was saved: gh is not logged in .* Run: gh auth login --hostname 127\.0\.0\.1/);
+    assert.match((await runCli(sb, project, [...request, '--with', 'glab', '--json'])).json<ErrorRecord>().error.message, /glab makes requests at GitLab/);
+    assert.equal(countRows(sb, 'projects'), 0);
+
+    await writeFile(loggedIn, '');
+    const preview = (await runCli(sb, project, ['init', '--preview'])).stdout;
+    assert.match(preview, /gh is ready for origin: .*--with gh/);
+    const plain = await runCli(sb, project, request);
+    assert.equal(plain.code, 0, plain.stderr);
+    assert.match(plain.stdout, /gh is ready here, and was not named/);
+    const named = (await runCli(sb, project, [...request, '--with', 'gh', '--json'])).json<InitResult>();
+    assert.equal(named.delivery.way === 'request' && named.delivery.with, 'gh');
+
+    // Another remote is another choice: asked again, with the program proposed. Sources kept, the remote, GitHub, gh, no page.
+    gitAt(project, 'remote', 'rename', 'origin', 'upstream');
+    const terminal = openTerminal(sb, project, ['init']);
+    for (const [question, answer] of [[/source to add/, ''], [/Use these sources/, 'y'], [/Enter takes 1/, '1'], [/Which service is[\s\S]*Number/, '1'], [/Make the requests with gh\?/, ''], [/Command/, '']] as const) {
+      await terminal.waitFor(question);
+      terminal.send(`${answer}\n`);
+    }
+    await terminal.waitFor(/requests are made with: gh/);
+    await terminal.end(2_000);
+  } finally {
+    server.stop();
+  }
 });
