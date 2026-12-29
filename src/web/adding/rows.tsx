@@ -88,7 +88,7 @@ export function Results(props: RowProps & { mainLine: string | null; onMainLine:
   const line = mainLine ?? plan.mainLine;
   return (
     <Row icon="send" title={own.results} ask={own.resultsAsk}>
-      {status?.status === 'unusable' && <p className="warn" lang="en">{own.unusable(status.reason)}</p>}
+      {status?.status === 'unusable' && <p className="warn" lang="en">{own.unusable(status.reason.replace(/ Name it with --main-line .*$/, ''))}</p>}
       <fieldset className="choices">
         <legend className="sr">{own.resultsAsk}</legend>
         {plan.ways.map((w) => {
@@ -140,7 +140,7 @@ function InstallLink({ found, own }: { found: ProgramFound; own: AddingWords }):
 function Remedy({ found, own, words }: { found: ProgramFound; own: AddingWords; words: Words }): ReactNode {
   if (found.state === 'missing') return <><p>{own.notInstalled(found.name)}</p><InstallLink found={found} own={own} /></>;
   if (found.state === 'login') return <><p>{own.notLoggedIn(found.name)}</p><Command text={found.login} words={words} /></>;
-  if (found.unreadable) return <><p>{own.unreadable}</p><Command text="vigivela service stop && vigivela dashboard" words={words} /></>;
+  if (found.unreadable) return <><p>{own.unreadable}</p><Command text="vigivela service stop && vigivela dashboard" words={words} /><p>{own.stillShut}</p><Command text={found.login} words={words} /></>;
   return <><p>{own.trouble(found.name)}</p><p className="said" lang="en">{found.detail}</p><Command text={found.login} words={words} /></>;
 }
 

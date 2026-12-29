@@ -73,7 +73,8 @@ const en = {
   notInstalled: (name: string) => `${name} is not installed on this machine.`,
   trouble: (name: string) => `${name} is here and did not do what is needed:`,
   shut: (name: string) => `${name} is logged in, and the service cannot read the login`,
-  unreadable: 'The system’s keychain is shut to the service, as on a Mac where the service was started over SSH. Start it again from a terminal on the machine itself, while no order is at work. This page then opens anew:',
+  stillShut: 'If it stays so, log in again:',
+  unreadable: 'Most likely the system’s keychain is shut to the service, as on a Mac where the service was started over SSH. Start it again from a terminal on the machine itself, while no order is at work. This page then opens anew:',
   adds: {
     gh: 'With it, each pull request is opened for you (with git alone you send it from a page that is filled in already), one closed there is noticed, and that of a cancelled order is closed.',
     glab: 'With it, a merge request closed there is noticed, and that of a cancelled order is closed. Git alone opens them by the push.',
@@ -227,7 +228,8 @@ const zh: typeof en = {
   notInstalled: (name) => `這台機器沒有安裝 ${name}。`,
   trouble: (name) => `${name} 在這台機器上，但沒有做到需要的事：`,
   shut: (name) => `${name} 有登入帳號，但 Vigivela 的服務讀不到登入資料`,
-  unreadable: '系統的鑰匙圈對服務是鎖著的，例如 Mac 上的服務是從遠端（SSH）啟動時。請在沒有訂單進行時，到這台機器自己的終端機重新啟動服務，這個頁面會重新打開：',
+  stillShut: '重新啟動後還是一樣的話，請重新登入：',
+  unreadable: '很可能是系統的鑰匙圈對服務鎖著，例如 Mac 上的服務是從遠端（SSH）啟動時。請在沒有訂單進行時，到這台機器自己的終端機重新啟動服務，這個頁面會重新打開：',
   adds: {
     gh: '有了它，合併請求會自動幫你開好（只用 Git 時，要從填好內容的網頁自己送出）、在那裡被關掉會知道，取消訂單時也會一併關掉。',
     glab: '有了它，合併請求在那裡被關掉會知道，取消訂單時也會一併關掉。只用 Git 時，推送就會開好合併請求。',

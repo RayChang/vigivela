@@ -14,7 +14,7 @@ const MANAGERS: [string, string][] = [
 ];
 // Programs that serve a page. A package that only answers requests or is only compiled has a `dev` as well, so what it
 // starts tells them apart, as far as a proposal needs.
-const SERVES = /(?:^|[\s/"'])(?:vite(?!\s+(?:build|optimize))|next|nuxi?t?|astro|react-router|remix|svelte-kit|vinxi|gatsby|parcel|rsbuild|react-scripts|vue-cli-service|webpack-dev-server|webpack\s+serve|rspack\s+serve|ng\s+serve|eleventy|storybook)(?=$|[\s"':])/;
+const SERVES = /(?:^|[\s/"'])(?:vite|next|nuxi?t?|astro|react-router|remix|svelte-kit|vinxi|gatsby|parcel|rsbuild|react-scripts|vue-cli-service|webpack-dev-server|webpack\s+serve|rspack\s+serve|ng\s+serve|eleventy)(?=$|[\s"':])(?!\s+(?:build|optimize|prepare|generate|lint|typegen)\b)/;
 
 // How far the folders are looked through; what is built or fetched is passed over.
 const DEEP = { named: 4, unnamed: 2 };

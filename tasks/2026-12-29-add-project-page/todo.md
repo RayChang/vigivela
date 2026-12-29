@@ -8,7 +8,8 @@ Told by the user on 2026-12-29, an hour after 0.8.0, while adding a project on a
 - [x] 4. The command that starts the project's page is looked for in the packages of the project too (`workspaces`, `pnpm-workspace.yaml`, else the folders directly in it). One is proposed where only one serves a page, as far as its script tells; all are there to choose from
 - [x] Looked at in a browser: dark and light, a low window, 390 px wide, a chosen branch, no main line, no command found
 - [x] A fresh `dispatch-verifier`: FAIL at `784a325`. Put right: a page proposed for a package that is only compiled; folder names that a shell or a terminal takes for something else; patterns are held against the path of the `package.json`, as npm and pnpm do; a chosen branch that has no answer or cannot be used shuts "Add"; branch names the service does not take are not listed; words that said more than was looked at
-- [ ] The second verification, then `bun run build`, `bun run typecheck` and `bun run test` once on Linux and once on the Mac
+- [x] A second fresh `dispatch-verifier`: PASS at `29bea3b`, with remarks. Three put right afterwards: programs that only build or prepare are proposed for none of the names, Storybook is no page of the project, and the words about the keychain say "most likely" and give the way to log in again
+- [ ] `bun run build`, `bun run typecheck` and `bun run test` once on Linux and once on the Mac
 - [ ] The release, on the user's word
 
 Acceptance: `bun run typecheck`; `bun test test/unit/adding.test.ts test/unit/web-adding.test.ts test/unit/new-repository.test.ts`; `bun test --timeout 60000 test/integration/dashboard.test.ts test/integration/init.test.ts`
@@ -16,5 +17,6 @@ Acceptance: `bun run typecheck`; `bun test test/unit/adding.test.ts test/unit/we
 ## Open items
 
 - What serves a page is read from the script (`SERVES` in `src/project/page.ts`). A program that is not on that list is not proposed, only listed. A package that is a symbolic link is not looked at.
+- The list of branches, the shut "Add" and the look of "Cancel" were looked at in a browser and have no test on a drawn page; what decides them has unit tests.
 - Only `init` and the page that adds a project say that a login cannot be read. An order whose request is made with `gh`, or pushed with a password from the keychain, still stops with what the program says, which reads as "not logged in". The service could say at its start, or in `doctor`, that it was started over SSH on a Mac.
 - `glab` keeps its token in its settings by default. Where it was told to use the keychain, it is still taken for not logged in.
