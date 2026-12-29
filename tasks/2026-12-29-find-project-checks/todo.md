@@ -48,7 +48,7 @@ The follow-ups are in `tasks/open-items.md`, section 5, "From the design of 0.7.
 
 ## Results
 
-Built on `feature/find-project-checks` from `4090948`, in one chain; `origin/develop` was still there when it ended. Nothing is pushed.
+Built on `feature/find-project-checks` from `4090948`, in one chain; `origin/develop` was still there when it ended.
 
 A fresh verifier found two kinds of commands that would have become a gate that proves nothing (a failure that is swallowed, a snapshot test that updates itself) and four small ones. All were repaired in `9899830`, red first, and it passed them on a second look; two of the small gaps it named then are closed in `dfb2a12`, which it has not seen. After the repair the finder gives the same commands as before on the projects of this machine.
 
@@ -63,3 +63,5 @@ By hand: `trials/results.md`, last section.
 Not checked: GitLab CI, `just`, Go and Rust on a real project; a real repair order and a changed script before a real model (both need the plan, and the user's word); how long reviews take in a project with slow checks, now that every order carries them all.
 
 Left for the user to decide: whether the Mac's wall shows Apple's command line tools by itself (`tasks/open-items.md`, section 5).
+
+Released 2026-12-29, at the user's word.
