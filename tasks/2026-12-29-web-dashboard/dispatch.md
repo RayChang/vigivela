@@ -1,6 +1,6 @@
 # Dispatch of slices 2 to 7
 
-Status: proposed, not approved. No worker that edits files starts before the user approves this table.
+Status: **approved by the user on 2026-12-29** ("開始做 dashboard 的第 2 到第 7 部分，並善用 dispatch 派工"). Merging, pushing and releasing are asked for separately.
 
 Slice 1 was one chain (server, key, page) and touches who is let in, so the main session built it.
 
