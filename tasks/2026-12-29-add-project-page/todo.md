@@ -11,7 +11,7 @@ Told by the user on 2026-12-29, an hour after 0.8.0, while adding a project on a
 - [x] A second fresh `dispatch-verifier`: PASS at `29bea3b`, with remarks. Three put right afterwards: programs that only build or prepare are proposed for none of the names, Storybook is no page of the project, and the words about the keychain say "most likely" and give the way to log in again
 - [x] `bun run build`, `bun run typecheck` and `bun run test` on Linux, at `38e385d`: green
 - [ ] The same on the Mac: no test fails, the time budget is red (Results)
-- [ ] The release, on the user's word
+- [x] The release, on the user's word ("go", 2026-12-30), given with the red time budget of the Mac and its comparison before them: develop, main, tag v0.8.1, both machines
 
 Acceptance: `bun run typecheck`; `bun test test/unit/adding.test.ts test/unit/web-adding.test.ts test/unit/new-repository.test.ts`; `bun test --timeout 60000 test/integration/dashboard.test.ts test/integration/init.test.ts`
 
