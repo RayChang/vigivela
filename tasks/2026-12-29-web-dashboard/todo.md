@@ -25,7 +25,7 @@ Asked for by the user on 2026-12-29: "dashboard 可以排成 0.8.0", with an out
 - [x] 2a: projects by ID, the reads of an order's page, `changes.since`; the way of an order through its stages compared with the twelve orders of a real database, read only
 - [x] 2b: the glass controls and Tailwind in the build, behind `src/web/glass.tsx`
 - [x] Batch A (2c a project's page, 2d an order's page): refused by a fresh verifier with six faults, the worst that the card of the second reader left out what waits for the owner; worked in, and looked at again by the verifier of slice 3
-- [ ] 3: who may write, every cause of waiting, choices, the owner's language; a fresh verifier
+- [x] 3: who may write, every cause of waiting, choices, the owner's language; refused by a fresh verifier with nine faults, all worked in and looked at in the browser; the verifier of batch B looks at them again
 - [ ] Batch B (4 figures, 5 adding, 6 removing), a fresh verifier
 - [ ] 7: motion, phone, the documents and the skill
 - [ ] By hand on the Mac, and with Bun 1.3.14

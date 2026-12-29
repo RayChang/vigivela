@@ -19,4 +19,8 @@ Agreed by the user on 2026-12-29 ("前三項照建議定案", then "訂單標題
 8. **Commands.** New rows: `vigivela dashboard`, `vigivela projects`, `vigivela project remove`, `vigivela config dashboard`, `vigivela config language`.
 9. **The request.** "`gh` and `glab` are used only where the owner names them." becomes "`gh` or `glab` is proposed where it is installed and logged in and fits the remote, and used only where the owner agreed to it or named it." The user's words of 2026-12-29.
 
+Not yet agreed, to be asked at the end:
+
+10. **Commands, `vigivela open`.** "Have a look at a result that waits to be taken in" becomes "Have a look at a result that waits to be judged or to be taken in". The page tells an owner who has to judge a result to try it first, and the command refused at that moment; it opens it since slice 3's check.
+
 `AGENTS.md` stays as it is: "Preserve existing IDs, authorizations, evidence and reports" is about migrations, and the migration deletes nothing.
