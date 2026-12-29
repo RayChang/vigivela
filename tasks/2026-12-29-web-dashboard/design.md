@@ -1,6 +1,6 @@
 # A web dashboard
 
-Status: **draft.** The user agreed to the direction on 2026-12-29 and was not content with the look of the first sketch; the second one (a clickable private page whose link is not kept here) follows the reference they gave. It waits for their word on that look and on the departures below. Nothing of the product is built. Version 0.8.0, as the user decided on 2026-12-29 ("dashboard 可以排成 0.8.0"). Branch `feature/web-dashboard`, from `develop` at `6b52726` (0.7.0).
+Status: **the look is agreed, the text is a draft.** On 2026-12-29 the user saw four states of a clickable private page (its link is not kept here), had it changed after each, and ended with "可以 你改得比我想像中的還好". Asked three times and not answered: what exactly a removal deletes and keeps, deciding on the page itself, titles and questions in the owner's language, and a pin that keeps a project's card large. The first three stay as proposed here until the user says otherwise; the pin is not in the design. The departures below change sentences of `docs/`, and those still need the user's agreement. Nothing of the product is built. Version 0.8.0, as the user decided on 2026-12-29 ("dashboard 可以排成 0.8.0"). Branch `feature/web-dashboard`, from `develop` at `6b52726` (0.7.0).
 
 **Tried** means seen in a run on 2026-12-29 (`trials/results.md`), **read** means seen in the code or the documents only.
 
@@ -18,6 +18,7 @@ Status: **draft.** The user agreed to the direction on 2026-12-29 and was not co
 10. A React single-page app; the UI library may be Liquid Glass (https://liquidglass.onemorethink.dev/docs/ai).
 11. After the first sketch: "方向是對，但介面我還不滿意", with a reference: https://dribbble.com/shots/27587173-Vectra-AI-Dashboard-Workflow (a light workflow editor: a side bar, a dotted canvas, cards joined by rounded lines, a panel at the side, panels below).
 12. After the second sketch: "我覺得改得很棒", and: not every page needs the canvas; only an order's page shows one; a project's page has none at its top; the page that needs most work is the list of projects.
+13. On adding a project: no proposed folders to pick from, but a chooser as a file field has. Then: "可以 你改得比我想像中的還好".
 
 ## Where this departs from what is written
 
@@ -56,7 +57,7 @@ What is lost against the socket: the kernel names the process behind a socket re
 
 The page calls the service's existing requests by their names, with the project's directory and the order's state version, so both get the same checks and the same refusals. A stale click shows the current state. The journal and the events name the interface: `page`, beside `cli` and `plugin`.
 
-New requests, each with its CLI command: `projects.list` (`vigivela projects`), `project.remove` (`vigivela project remove`), `usage.show` (what the charts need; `vigivela numbers` gains the same figures). Only for the page: `directories.list`, the folders under the owner's home.
+New requests, each with its CLI command: `projects.list` (`vigivela projects`), `project.remove` (`vigivela project remove`), `usage.show` (what the charts need; `vigivela numbers` gains the same figures). Only for the page: `directories.list`, the names of the folders in one folder that the owner's account can read; it starts at the owner's home and can go above it.
 
 The page asks every two seconds while it is visible whether anything changed, and reads again only then. No connection stays open, and a restarted service needs nothing.
 

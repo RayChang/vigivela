@@ -10,8 +10,8 @@ Asked for by the user on 2026-12-29: "dashboard 可以排成 0.8.0", with an out
 - [x] A second sketch after the reference: side bar, canvas with cards and lines, light and dark, all seven kinds of waiting; the design's sections 4, 5, 7 and 9 follow it
 - [x] The user looked at the second sketch (2026-12-29): much better; the canvas only on an order's page, the list of projects needs most work
 - [x] A third sketch: a list of projects, a project's page and adding without a canvas; the design's sections 4, 5, 7 and 9 follow it
-- [ ] The user looks at the third sketch and says what to change
-- [ ] The user agrees to the departures: what a removal deletes, a third interface, the cost figure, the dependencies; and to titles and questions in the owner's language
+- [x] The user looked at the third sketch (2026-12-29): a folder chooser instead of proposed folders; made, and accepted
+- [ ] The user agrees to the departures: what a removal deletes and keeps, a third interface, the cost figure, the dependencies. Asked three times with titles in the owner's language and deciding on the page; not answered, so the design keeps what it proposes and the question goes with the sentences of `docs/`
 - [ ] A fresh agent checks the design against the user's words and the code; corrected by what it finds
 - [ ] The sentences of the PRD and the specification, agreed by the user
 - [ ] The slices of `design.md`, each with its tests
