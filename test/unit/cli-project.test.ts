@@ -20,7 +20,7 @@ test('a project is meant by its ID or its directory, through a link and after th
   // A directory inside it is not it: nothing is removed by a guess.
   mkdirSync(join(base, 'fox', 'src'));
   assert.equal(meant('fox/src'), undefined);
-  assert.equal(meant('FOX'), undefined);
+  assert.equal(meant('fo'), undefined);
 });
 
 test('what is said before a removal counts what goes, and names what stays', () => {

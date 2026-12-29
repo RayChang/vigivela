@@ -445,4 +445,6 @@ test('a result that may hold a secret joins its series on the owner\'s word; an 
   const given = await act(d, 'cancel', seriesId, 'No longer wanted');
   assert.match(given.note ?? '', /^Its pull request at GitHub is closed: https:\/\/service\.example\/owner\/app\/pull\/1\./);
   assert.deepEqual([gh.requests()[0]?.state, given.series.orders.map((o) => o.outcome)], ['CLOSED', ['cancelled', 'cancelled', 'cancelled']]);
+  // Where the project is removed, the request that all three share is not told of as open.
+  assert.match((await runCli(d.sb, d.project, ['project', 'remove'])).stdout, /Not touched: the project's directory, its code, the branches of its orders\./);
 }, 30_000);

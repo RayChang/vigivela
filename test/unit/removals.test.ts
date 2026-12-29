@@ -8,7 +8,7 @@ import { OrderTrees } from '../../src/engine/ordertree.ts';
 import { requireProject, type ServiceContext } from '../../src/service/handlers.ts';
 import { handleRemoval } from '../../src/service/removing.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
-import { insertOrderRequest, insertOrderTree, recordDelivered, updateOrderRequest } from '../../src/store/deliveries.ts';
+import { insertOrderRequest, insertOrderTree, recordClosedThere, recordDelivered, updateOrderRequest } from '../../src/store/deliveries.ts';
 import { insertOrder, listOrders } from '../../src/store/orders.ts';
 import { insertProject } from '../../src/store/projects.ts';
 import { beginRemoval, clearTheFile, deleteRowsOf, eraseRemoval, listRemovals } from '../../src/store/removals.ts';
@@ -104,13 +104,14 @@ test('an order that waits to be taken in is counted with its ignored files, and 
   const view = handleRemoval({ db } as ServiceContext, { projectId });
   expect([view.onlyHere, view.branches]).toEqual([{ orders: 1, directory: join(dir, 'orders') }, 1]);
 
-  // A request counts from when it is known to be open there until it is merged, closed or gone; two orders of a series share one.
+  // A request counts from when it is known to be open there until it is merged, closed or gone.
   insertOrderRequest(db, orderId, { name: 'origin', host: 'example.com', path: 'owner/app', web: null, service: 'github' });
-  const requests = (change: Parameters<typeof updateOrderRequest>[2]): number => {
+  const requests = (change: Parameters<typeof updateOrderRequest>[2], closed = false): number => {
     updateOrderRequest(db, orderId, change);
+    recordClosedThere(db, orderId, closed);
     return handleRemoval({ db } as ServiceContext, { projectId }).requests;
   };
-  expect([requests({ sent: 'c1', address: 'https://example.com/new', opens: 'form' }), requests({ address: 'https://example.com/1', opens: 'request' }), requests({ closed: true }), requests({ closed: false, gone: true })]).toEqual([0, 1, 0, 0]);
+  expect([requests({ sent: 'c1', address: 'https://example.com/new', opens: 'form' }), requests({ address: 'https://example.com/1', opens: 'request' }), requests({}, true), requests({ gone: true })]).toEqual([0, 1, 0, 0]);
 
   beginRemoval(db, projectId, { orders: 1, actor: 'person:me', caller: null }, now);
   expect(place).toThrow(/Nothing was changed: this project has just been removed/);

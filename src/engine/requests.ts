@@ -15,7 +15,7 @@ import { placeWord, requestLabel, requestWord } from '../core/words.ts';
 import { CredentialError, type CredentialReader } from '../executor/credentials.ts';
 import { machinePlace, parseKeyFile, projectPlace, readKeyText, type KeyPlace } from '../project/secrets.ts';
 import type { Database } from '../store/database.ts';
-import { deliveryOf, orderRequestOf, orderTreeOf, recordDelivered, updateOrderRequest, type OrderRequestRow, type OrderTreeRow } from '../store/deliveries.ts';
+import { deliveryOf, orderRequestOf, orderTreeOf, recordClosedThere, recordDelivered, updateOrderRequest, type OrderRequestRow, type OrderTreeRow } from '../store/deliveries.ts';
 import { getRevision } from '../store/engine.ts';
 import type { OrderRow } from '../store/orders.ts';
 import { getProjectById } from '../store/projects.ts';
@@ -384,7 +384,6 @@ export class Requests {
       there: tip,
       added: await this.addedBySomebody(order, tip, await commitOf(this.rootOf(order.projectId), mainThere(remote, mainLine))),
       ...(address ?? {}),
-      ...(made?.address ? { closed: false } : {}),
       notOpened: made?.problem ?? null,
       problem: null,
       problemDetail: null,
@@ -403,7 +402,9 @@ export class Requests {
     const made = 'problem' in program ? program : await openRequest(program, branch, mainLine, text);
     const problem = 'problem' in made ? made.problem : made.oldText;
     if (problem !== null) this.o.log(`order ${order.orderId}: its request at ${row.remote.name} was not ${'problem' in made ? 'made' : 'renewed'}: ${problem}`);
-    return 'problem' in made ? { address: null, problem: made.problem } : { address: { address: made.address, opens: 'request' }, problem: null };
+    if ('problem' in made) return { address: null, problem: made.problem };
+    recordClosedThere(this.db, order.orderId, false);
+    return { address: { address: made.address, opens: 'request' }, problem: null };
   }
 
   // Close the request of an order that was cancelled, with the program the owner named. Its address, or null where nothing was closed.
@@ -416,7 +417,7 @@ export class Requests {
       const signal = AbortSignal.any([this.stopping.signal, AbortSignal.timeout(CLOSE_TIMEOUT_MS)]);
       const done = 'problem' in program ? program : await closeRequest({ ...program, signal }, this.treeOf(order.orderId).goesTo);
       if ('closed' in done) {
-        updateOrderRequest(this.db, order.orderId, { closed: true });
+        recordClosedThere(this.db, order.orderId, true);
         return done.closed;
       }
       this.o.log(`order ${order.orderId}: its request at ${row.remote.name} was not closed: ${done.problem}`);
@@ -528,12 +529,15 @@ export class Requests {
       if (told !== null && 'problem' in told) this.o.log(`order ${orderId}: its request at ${row.remote.name} could not be looked at: ${told.problem}`);
       else if (told?.state === 'merged') return { commit: told.commit ?? at ?? there, how: 'told', there, added: there === row.there || at === null ? row.added : await this.addedBySomebody(order, there, at) };
       else if (told?.state === 'closed') {
-        updateOrderRequest(this.db, orderId, { closed: true });
+        recordClosedThere(this.db, orderId, true);
         return 'closed';
-      } else if (told !== null) updateOrderRequest(this.db, orderId, { address: told.address, opens: 'request', notOpened: null, closed: false });
+      } else if (told !== null) {
+        updateOrderRequest(this.db, orderId, { address: told.address, opens: 'request', notOpened: null });
+        recordClosedThere(this.db, orderId, false);
+      }
       else if (row.opens !== 'request' && !gone) {
         const made = await this.opened(order, row, this.textOf(order));
-        updateOrderRequest(this.db, orderId, { ...(made?.address ? { ...made.address, closed: false } : {}), notOpened: made?.problem ?? null });
+        updateOrderRequest(this.db, orderId, { ...(made?.address ?? {}), notOpened: made?.problem ?? null });
       }
     }
     if (at === null) return null;

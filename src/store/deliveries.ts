@@ -216,11 +216,19 @@ export function orderRequestOf(db: Database, orderId: string): OrderRequestRow |
   return { ...read, orderId, remote: JSON.parse(String(row.remote)), clash: JSON.parse(String(row.clash)), gone: row.gone === 1, closed: row.closed === 1 } as OrderRequestRow;
 }
 
-export function updateOrderRequest(db: Database, orderId: string, change: Partial<Omit<OrderRequestRow, 'orderId' | 'remote'>>): void {
+export function updateOrderRequest(db: Database, orderId: string, change: Partial<Omit<OrderRequestRow, 'orderId' | 'remote' | 'closed'>>): void {
   const entries = Object.entries(change) as [keyof typeof REQUEST_COLUMNS, unknown][];
   if (entries.length === 0) return;
   const value = (v: unknown): string | number | null => (Array.isArray(v) ? JSON.stringify(v) : typeof v === 'boolean' ? Number(v) : (v as string | number | null));
   db.query(`UPDATE order_requests SET ${entries.map(([name]) => `${REQUEST_COLUMNS[name]} = ?`).join(', ')} WHERE order_id = ?`).run(...entries.map(([, v]) => value(v)), orderId);
+}
+
+// Whether the request there was closed without being merged; the orders of a series share one.
+export function recordClosedThere(db: Database, orderId: string, closed: boolean): void {
+  db.query(
+    `UPDATE order_requests SET closed = ?1
+      WHERE order_id = ?2 OR order_id IN (SELECT t.order_id FROM order_trees t JOIN order_trees own ON own.goes_to = t.goes_to WHERE own.order_id = ?2)`,
+  ).run(Number(closed), orderId);
 }
 
 export function requestView(row: OrderRequestRow): OrderRequest {

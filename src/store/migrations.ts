@@ -1581,11 +1581,13 @@ export const MIGRATIONS: readonly Migration[] = [
     // is left (files, JSON: what is still to be deleted outside the database, once the rows are gone). The guards against
     // deleting let go of what belongs to such a project, and of nothing else. hidden_keys: the roots of removed projects whose
     // folder of keys was not empty, so that no agent is shown it. order_requests.closed: its request was closed there without
-    // being merged; the cancelled orders of before are taken to have had theirs closed, as the service did that then too.
+    // being merged; those of the cancelled orders of before are taken to be, where a program was named that closes them.
     version: 39,
     sql: `
       ALTER TABLE order_requests ADD COLUMN closed INTEGER NOT NULL DEFAULT 0 CHECK (closed IN (0, 1));
-      UPDATE order_requests SET closed = 1 WHERE order_id IN (SELECT order_id FROM orders WHERE outcome = 'cancelled');
+      UPDATE order_requests SET closed = 1 WHERE order_id IN (
+        SELECT o.order_id FROM orders o JOIN project_deliveries d ON d.project_id = o.project_id
+         WHERE o.outcome = 'cancelled' AND json_extract(d.settings, '$.with') IN ('gh', 'glab'));
 
       CREATE TABLE removals (
         project_id TEXT PRIMARY KEY,
