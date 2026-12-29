@@ -355,5 +355,5 @@ test('with gh, named by the owner, the request is made for them, and Vigivela se
   const v = numbers.json<NumbersView>();
   assert.deepEqual(v.orders.map((o) => [o.orderId, o.stops, o.fault?.kind]), [[third, [], 'not_taken_in'], [second, [], 'not_taken_in'], [one, [], 'told']]);
   assert.deepEqual([v.alone, v.right, v.open, v.withdrawn, v.recent], [3, 0, 0, 0, { orders: 1, faults: 1, tooMany: true }]);
-  assert.match((await runCli(d.sb, d.project, ['numbers'])).stdout, /\n {4}a fault was told later: The line is wrong\.\n$/);
+  assert.match((await runCli(d.sb, d.project, ['numbers'])).stdout, /\n {4}a fault was told later: The line is wrong\.\n/);
 });

@@ -22,13 +22,15 @@ export function axisSaid(tokens: number, language: Language): string {
 export function percentSaid(part: number, whole: number): string {
   if (whole <= 0 || part <= 0) return '0%';
   const percent = Math.round((100 * part) / whole);
-  return percent === 0 ? '<1%' : `${percent}%`;
+  return percent === 0 ? '<1%' : percent === 100 && part < whole ? '>99%' : `${percent}%`;
 }
 
-// Of the orders that closed, how many succeeded; null where none has closed.
+// Of the orders that closed, how many succeeded; null where none has closed. 100 is said only of all, and 0 only of none.
 export function completion(orders: Pick<UsageView['orders'], 'succeeded' | 'failed' | 'cancelled'>): { closed: number; percent: number | null } {
   const closed = orders.succeeded + orders.failed + orders.cancelled;
-  return { closed, percent: closed === 0 ? null : Math.round((100 * orders.succeeded) / closed) };
+  const { succeeded } = orders;
+  const percent = succeeded === 0 ? 0 : succeeded === closed ? 100 : Math.min(99, Math.max(1, Math.round((100 * succeeded) / closed)));
+  return { closed, percent: closed === 0 ? null : percent };
 }
 
 export const dayName = (day: string): string => `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`;

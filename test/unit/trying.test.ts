@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import type { ChecksTried, FoundCheck } from '../../src/core/contracts.ts';
 import type { ProjectId } from '../../src/core/ids.ts';
 import type { CommandResult } from '../../src/engine/command.ts';
-import { CheckTrying, leftTrying, noteTrying, type TryDeps, type TryPlace } from '../../src/engine/trying.ts';
+import { CheckTrying, leftTrying, noteTrying, type TryAsk, type TryDeps, type TryPlace } from '../../src/engine/trying.ts';
 import { cleanup, makeTempDir, waitFor } from '../helpers/harness.ts';
 
 afterEach(cleanup);
@@ -16,7 +16,7 @@ const ended = (exitCode: number, more: Partial<Extract<CommandResult, { kind: 'e
 const machine = { path: '/usr/bin:/bin', shown: [], bySetup: true, home: '/home/nobody', hidden: [] };
 
 // Answers by the name of the command, once for each time it runs; what ran is in `ran`.
-async function started(answers: Record<string, (writes: boolean, signal: AbortSignal) => CommandResult | null | Promise<CommandResult | null>>, commands: FoundCheck[], more: Partial<TryDeps> = {}) {
+async function started(answers: Record<string, (writes: boolean, signal: AbortSignal) => CommandResult | null | Promise<CommandResult | null>>, commands: FoundCheck[], more: Partial<TryDeps> = {}, save?: TryAsk['save']) {
   const dir = await makeTempDir('vgv-try-');
   const ran: string[] = [];
   const log: string[] = [];
@@ -34,7 +34,7 @@ async function started(answers: Record<string, (writes: boolean, signal: AbortSi
       },
       drop: () => Promise.resolve((dropped += 1)),
     });
-  const { tryId } = trying.begin({ projectId: project, commands, machine }, { place, now: () => 'now', log: (m) => void log.push(m), ...more });
+  const { tryId } = trying.begin({ projectId: project, commands, machine, save }, { place, now: () => 'now', log: (m) => void log.push(m), ...more });
   const over = (): Promise<ChecksTried> => waitFor('the trying to end', () => Promise.resolve([trying.show(project, tryId)].find((s) => s.endedAt !== null)));
   return { trying, tryId, ran, log, over, dropped: () => dropped };
 }
@@ -73,6 +73,29 @@ test('one that is stopped, or that nobody asks after any more, ends with its pla
   const left = await started({ test: hangs }, [command('test', 'test')], { unaskedMs: 40 });
   await waitFor('it to end by itself', () => Promise.resolve(left.dropped() === 1 || undefined));
   assert.equal(left.trying.show(project, left.tryId).problem, 'It was stopped.');
+});
+
+test('what the owner wants saved is saved with nobody asking, and not where it was stopped', async () => {
+  const saved: string[][] = [];
+  const save = (tried: ChecksTried): string[] => {
+    const names = tried.results.filter((r) => r.passed).map((r) => r.name);
+    saved.push(names);
+    return names;
+  };
+  const slow = (): Promise<CommandResult> => new Promise((resolve) => setTimeout(() => resolve(ended(0)), 80));
+  const t = await started({ lint: slow, test: () => ended(1) }, [command('lint', 'lint'), command('test', 'test')], { unaskedMs: 20 }, save);
+  await waitFor('it to be saved', () => Promise.resolve(saved.length === 1 || undefined));
+  const state = await t.over();
+  assert.deepEqual([state.problem, state.saved, saved], [null, ['lint'], [['lint']]]);
+
+  const hangs = (_: boolean, signal: AbortSignal): Promise<null> => new Promise((resolve) => signal.addEventListener('abort', () => resolve(null), { once: true }));
+  const stopped = await started({ lint: () => ended(0), test: hangs }, [command('lint', 'lint'), command('test', 'test')], {}, save);
+  assert.equal((await stopped.trying.stop(project, stopped.tryId)).saved, undefined);
+  const refused = await started({ lint: () => ended(0) }, [command('lint', 'lint')], {}, () => {
+    throw new Error('Nothing was saved: the file was changed.');
+  });
+  assert.equal((await refused.over()).problem, 'Nothing was saved: the file was changed.');
+  assert.equal(saved.length, 1);
 });
 
 test('a place that cannot be made is said, and what a killed service left is found again', async () => {

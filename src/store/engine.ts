@@ -693,21 +693,9 @@ function storedModels(json: string | null): ModelUsage[] | null {
   }
 }
 
-// The tokens on record for each order of a project, as far as they were measured.
-export function tokensByOrder(db: Database, projectId: string): Map<string, number> {
-  return new Map(
-    db
-      .query<{ id: string; tokens: number }, [string]>(
-        `SELECT u.order_id AS id, COALESCE(sum(COALESCE(u.total_tokens, u.input_tokens + u.output_tokens)), 0) AS tokens
-           FROM usage_records u JOIN orders o ON o.order_id = u.order_id WHERE o.project_id = ? GROUP BY u.order_id`,
-      )
-      .all(projectId)
-      .map((r) => [r.id, r.tokens]),
-  );
-}
-
 // One call of a project's orders, with when it was recorded. A call is once in its order: the table's key is both.
 export interface ProjectCall {
+  orderId: string;
   phase: UsageEntry['phase'];
   inputTokens: number | null;
   outputTokens: number | null;
@@ -718,23 +706,27 @@ export interface ProjectCall {
 
 export function listProjectUsage(db: Database, projectId: string): ProjectCall[] {
   return db
-    .query<{ phase: string; input_tokens: number | null; output_tokens: number | null; total_tokens: number | null; models: string | null; recorded_at: string }, [string]>(
-      `SELECT u.phase, u.input_tokens, u.output_tokens, u.total_tokens, u.models, u.recorded_at
+    .query<{ order_id: string; phase: string; input_tokens: number | null; output_tokens: number | null; total_tokens: number | null; models: string | null; recorded_at: string }, [string]>(
+      `SELECT u.order_id, u.phase, u.input_tokens, u.output_tokens, u.total_tokens, u.models, u.recorded_at
          FROM usage_records u JOIN orders o ON o.order_id = u.order_id WHERE o.project_id = ? ORDER BY u.rowid`,
     )
     .all(projectId)
-    .map((r) => ({ phase: r.phase as UsageEntry['phase'], inputTokens: r.input_tokens, outputTokens: r.output_tokens, totalTokens: r.total_tokens, models: storedModels(r.models), recordedAt: r.recorded_at }));
+    .map((r) => ({ orderId: r.order_id, phase: r.phase as UsageEntry['phase'], inputTokens: r.input_tokens, outputTokens: r.output_tokens, totalTokens: r.total_tokens, models: storedModels(r.models), recordedAt: r.recorded_at }));
 }
 
-// The orders of a project whose result was reviewed, and those of them that neither a review nor a person ever sent
-// back. A first review that is still under way has said nothing yet.
+// The orders of a project whose first review came to something, and those of them whose first review failed nothing and
+// that nobody ever sent back. A review under way, or a person's judgement that is still awaited, has said nothing yet.
 export function countReviewed(db: Database, projectId: string): { orders: number; atOnce: number } {
   const found = db
     .query<{ orders: number; atOnce: number | null }, [string]>(
-      `SELECT count(*) AS orders, sum(NOT back) AS atOnce FROM (
-         SELECT o.state, EXISTS(SELECT 1 FROM order_events e WHERE e.order_id = o.order_id AND e.kind = 'correction') AS back
-           FROM orders o WHERE o.project_id = ? AND EXISTS(SELECT 1 FROM reviews r WHERE r.order_id = o.order_id))
-        WHERE back OR state <> 'review'`,
+      `WITH first AS (SELECT r.order_id, r.review_id, min(r.rowid) FROM reviews r JOIN orders o ON o.order_id = r.order_id WHERE o.project_id = ? GROUP BY r.order_id),
+            seen AS (
+              SELECT o.state, o.outcome,
+                     EXISTS(SELECT 1 FROM criterion_results c WHERE c.review_id = first.review_id AND c.result IN ('fail', 'unverified'))
+                       OR EXISTS(SELECT 1 FROM order_events e WHERE e.order_id = o.order_id AND e.kind = 'correction') AS back,
+                     EXISTS(SELECT 1 FROM criterion_results c WHERE c.review_id = first.review_id AND c.result = 'pending') AS open
+                FROM first JOIN orders o ON o.order_id = first.order_id)
+       SELECT count(*) AS orders, sum(NOT back) AS atOnce FROM seen WHERE back OR (state <> 'review' AND NOT (open AND outcome IS NULL))`,
     )
     .get(projectId);
   return { orders: found?.orders ?? 0, atOnce: found?.atOnce ?? 0 };

@@ -41,7 +41,6 @@ export const RPC_METHODS = [
   'checks.tried',
   'checks.stop-trying',
   // Write the checks that passed a trying to the project's checks file, and accept it: `ChecksView`.
-  'checks.save',
   'policy.show',
   'policy.accept',
   'canaries.show',
@@ -112,7 +111,7 @@ export type PageOnlyMethod = (typeof PAGE_ONLY_METHODS)[number];
 // the service is not there. Of the machine's settings it changes the language alone.
 const PAGE_READS = ['doctor.show', 'machine.show', 'config.show', 'checks.show', 'checks.find', 'checks.tried', 'numbers.show', 'usage.show', 'project.removal'] as const satisfies readonly RpcMethod[];
 // Decisions of the owner's: only where a wall is in force (src/service/server.ts).
-export const PAGE_ACTS = ['order.reply', 'order.approve', 'order.return', 'order.cancel', 'order.retry', 'order.fail', 'order.take', 'order.push', 'series.go-on', 'series.cancel', 'config.executor', 'project.init', 'policy.accept', 'checks.try', 'checks.stop-trying', 'checks.save', 'project.remove', 'machine.change'] as const satisfies readonly RpcMethod[];
+export const PAGE_ACTS = ['order.reply', 'order.approve', 'order.return', 'order.cancel', 'order.retry', 'order.fail', 'order.take', 'order.push', 'series.go-on', 'series.cancel', 'config.executor', 'project.init', 'policy.accept', 'checks.try', 'checks.stop-trying', 'project.remove', 'machine.change'] as const satisfies readonly RpcMethod[];
 export type PageAct = (typeof PAGE_ACTS)[number];
 export const PAGE_METHODS = [...PAGE_ONLY_METHODS, ...PAGE_READS, ...PAGE_ACTS] as const;
 export type PageMethod = (typeof PAGE_METHODS)[number];
@@ -311,12 +310,11 @@ export type ChecksAcceptParams = InProject & {
 };
 
 // `digest` is that of the list the person said yes to; any other list is refused.
-export type ChecksTryParams = InProject & { digest: string };
+// `save`: the owner agreed that those that pass are the project's checks from then on, so the service makes them that when
+// the trying ends, whether anybody still asks or not.
+export type ChecksTryParams = InProject & { digest: string; save: boolean };
 
 export type ChecksTriedParams = InProject & { tryId: string };
-
-// `repair`: by their names, the commands that did not pass and are to be checks all the same, for an order to put right.
-export type ChecksSaveParams = ChecksTriedParams & { repair: string[]; requester: string | null };
 
 // `orders`: how many the owner was told would go; another number refuses.
 export type RemoveParams = InProject & { orders: number; requester: string | null };
@@ -680,7 +678,7 @@ export function parseChecksTryParams(raw: unknown): ChecksTryParams {
   const obj = asObject(raw);
   const digest = canonicalDigest(str(obj, 'digest'));
   if (digest === null) throw invalid('"digest" must be the digest of the commands you were shown.');
-  return { ...inProject(obj), digest };
+  return { ...inProject(obj), digest, save: obj.save === true };
 }
 
 export function parseChecksTriedParams(raw: unknown): ChecksTriedParams {
@@ -688,11 +686,6 @@ export function parseChecksTriedParams(raw: unknown): ChecksTriedParams {
   const tryId = str(obj, 'tryId');
   if (!isClientIdShape(tryId)) throw invalid('"tryId" must be the ID that the start of the trying gave.');
   return { ...inProject(obj), tryId };
-}
-
-export function parseChecksSaveParams(raw: unknown): ChecksSaveParams {
-  const obj = asObject(raw);
-  return { ...parseChecksTriedParams(raw), repair: strList(obj, 'repair'), requester: requesterOf(obj) };
 }
 
 export function parseRemoveParams(raw: unknown): RemoveParams {

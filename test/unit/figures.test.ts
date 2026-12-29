@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { usageLines } from '../../src/cli/usage-format.ts';
 import { SCHEMA_VERSION, type ModelUsage, type UsagePhase, type UsageView } from '../../src/core/contracts.ts';
 import { newOrderId, newProjectId } from '../../src/core/ids.ts';
-import { sharesOf, tally } from '../../src/service/figures.ts';
+import { sharesOf, tally, tokensByOrder } from '../../src/service/figures.ts';
 import { openDatabase } from '../../src/store/database.ts';
 import { countReviewed, insertEvent, listProjectUsage, recordUsage, titlesByOrder, type ProjectCall } from '../../src/store/engine.ts';
 import { insertOrder } from '../../src/store/orders.ts';
@@ -16,7 +16,7 @@ import { cleanup, makeTempDir } from '../helpers/harness.ts';
 afterEach(cleanup);
 
 const model = (name: string, more: Partial<ModelUsage> = {}): ModelUsage => ({ model: name, freshInputTokens: 10, outputTokens: 20, cacheReadTokens: 60, cacheWriteTokens: 10, ...more });
-const call = (phase: UsagePhase, models: ModelUsage[] | null, totalTokens: number | null, recordedAt = '2026-12-10T12:00:00'): ProjectCall => ({ phase, models, totalTokens, inputTokens: null, outputTokens: null, recordedAt });
+const call = (phase: UsagePhase, models: ModelUsage[] | null, totalTokens: number | null, recordedAt = '2026-12-10T12:00:00'): Omit<ProjectCall, 'orderId'> => ({ phase, models, totalTokens, inputTokens: null, outputTokens: null, recordedAt });
 const sum = (list: readonly { tokens: number }[]): number => list.reduce((n, x) => n + x.tokens, 0);
 
 test('the days, the steps and the models with the unnamed rest each add up to the tokens', () => {
@@ -46,6 +46,9 @@ test('where a count of a model is missing, the total of the call stands', () => 
   assert.deepEqual(sharesOf({ models: [short], totalTokens: 500, inputTokens: null, outputTokens: null }), [{ model: 'a', tokens: 500 }]);
   assert.deepEqual(sharesOf({ models: [short, model('b')], totalTokens: 500, inputTokens: null, outputTokens: null }), [{ model: 'a', tokens: 80 }, { model: 'b', tokens: 100 }, { model: null, tokens: 320 }]);
   assert.equal(tally([call('execution', [short], 500)]).price, null);
+  // Without one, what is known counts, and the call is told as not measured in full.
+  const part = tally([call('execution', [short], null), call('execution', [model('b')], null)]);
+  assert.deepEqual([part.tokens, part.unmeasuredCalls], [180, 1]);
 });
 
 test('nothing recorded is nothing, with every step listed and no price', () => {
@@ -62,12 +65,13 @@ test('from the database: the calls of this project alone, its titles, and the or
   db.exec('PRAGMA foreign_keys = OFF');
   insertProject(db, project, '/w/one', now);
   insertProject(db, other, '/w/two', now);
-  const order = (projectId: typeof project, state: 'queued' | 'review', kinds: string[], reviewed: boolean): string => {
+  const order = (projectId: typeof project, state: 'queued' | 'review', kinds: string[], reviewed: boolean, results: string[] = ['pass']): string => {
     const orderId = newOrderId();
     insertOrder(db, { orderId, projectId, revision: 1, stateVersion: 1, state, sourceKind: 'direct', sourceInterface: 'cli', requester: 'me', originalRequest: 'Make the list sortable', createdAt: now, updatedAt: now });
     for (const kind of kinds) insertEvent(db, { orderId, revision: 1, stateVersion: 1, fromState: 'review', toState: 'queued', kind, actor: 'reviewer:vigivela', reason: null, payload: null, createdAt: now });
     if (reviewed) {
       db.query("INSERT INTO reviews (review_id, order_id, revision, attempt_id, sequence, artifacts, created_at) VALUES (?, ?, 1, ?, 1, '[]', ?)").run(`rev_${orderId}`, orderId, `att_${orderId}`, now);
+      for (const [i, result] of results.entries()) db.query("INSERT INTO criterion_results (review_id, criterion_id, result, reviewer, decided_at) VALUES (?, ?, ?, 'r', ?)").run(`rev_${orderId}`, `c${i}`, result, now);
     }
     recordUsage(db, orderId, null, { callId: 'c1', phase: 'execution', source: 's', inputTokens: 1, outputTokens: 2, totalTokens: 3, models: null, turns: null, durationMs: null, end: null }, now);
     return orderId;
@@ -76,22 +80,27 @@ test('from the database: the calls of this project alone, its titles, and the or
   order(project, 'queued', ['correction', 'correction'], true);
   order(project, 'review', [], true);
   order(project, 'queued', [], false);
+  // It failed at first and was ended there, or given more to use: no correction, and not accepted at once either.
+  order(project, 'queued', ['limit_reached'], true, ['pass', 'fail']);
+  // A person's judgement is still awaited.
+  order(project, 'queued', [], true, ['pass', 'pending']);
   order(other, 'queued', [], true);
-  assert.deepEqual(countReviewed(db, project), { orders: 2, atOnce: 1 });
+  assert.deepEqual(countReviewed(db, project), { orders: 3, atOnce: 1 });
   assert.deepEqual(countReviewed(db, newProjectId()), { orders: 0, atOnce: 0 });
-  assert.equal(listProjectUsage(db, project).length, 4);
+  assert.equal(listProjectUsage(db, project).length, 6);
+  assert.equal(tokensByOrder(db, project).get(first), 3);
   assert.deepEqual(titlesByOrder(db, project).get(first), { asked: 'Make the list sortable', workOrder: undefined });
   db.close();
 });
 
 test('the lines under `vigivela numbers` say the conversion, each model and what has no price', () => {
   const view: UsageView = {
-    schemaVersion: SCHEMA_VERSION, projectId: newProjectId(), orders: { total: 3, open: 1, succeeded: 2, failed: 0, cancelled: 0 }, reviewed: { orders: 2, atOnce: 1 },
+    schemaVersion: SCHEMA_VERSION, projectId: newProjectId(), orders: { total: 3, open: 1, succeeded: 2, failed: 0, cancelled: 0 }, reviewed: { orders: 3, atOnce: 1 },
     ...tally([call('execution', [model('claude-opus-5-5', { costUsd: 1.5 })], 100), call('execution', [model('mystery-9')], 100), call('intake', null, 40)]),
   };
   const said = usageLines(view).join('\n');
   assert.match(said, /All 3 order\(s\) of the project used 240 tokens in 3 calls\./);
-  assert.match(said, /cost: +US\$1\.50 at list prices of 2026-12-29; a conversion, not a bill, and not of everything/);
+  assert.match(said, /cost: +US\$1\.50, converted at list prices \(of 2026-12-29, or as the coding agent told it\); not a bill, and not of everything/);
   assert.match(said, /claude-opus-5-5: 100 tokens .*US\$1\.50/);
   assert.match(said, /mystery-9: 100 tokens .*no price/);
   assert.match(said, /no model named: 40 tokens in 1 call, without a price/);

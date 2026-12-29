@@ -10,7 +10,7 @@ import { AGENTS, type Language, type Words } from '../words.ts';
 import { ADDING_WORDS, type AddingWords } from '../words/adding.ts';
 import { After, type Part } from './after.tsx';
 import { Chooser } from './chooser.tsx';
-import { executorSent, folderName, initCommand, initSent, NOTHING_PICKED, planOf, policySent, type Picked, type Plan } from './plan.ts';
+import { executorCommand, executorSent, folderName, initCommand, initSent, NOTHING_PICKED, planOf, policySent, type Picked, type Plan } from './plan.ts';
 import { Alone, Checks, Documents, PageCommand, Program, Results, Row, Who } from './rows.tsx';
 
 interface Looked extends Asked<AddingLook> {
@@ -119,7 +119,7 @@ export function Adding({ words, language }: { projects: ProjectOverview[]; words
           </>
         )}
       </div>
-      <Side look={look} plan={plan} picked={picked} added={added} root={root} own={own} words={words} onAdded={setAdded} />
+      <Side look={look} looking={asked?.data == null && trouble === null} plan={plan} picked={picked} added={added} root={root} own={own} words={words} onAdded={setAdded} />
       <Chooser open={choosing} from={root === null ? null : root} own={own} onClose={() => setChoosing(false)} onChoose={choose} />
     </div>
   );
@@ -135,6 +135,7 @@ function summary(plan: Plan, root: string, own: AddingWords): [string, string][]
     [own.sum.docs, on.length === 0 ? own.none : on.join(', ')],
     [own.sum.results, plan.program && plan.program.used !== 'git' ? own.requestWith(results, plan.program.used) : results],
   ];
+  if ((way?.kind === 'request' || way?.kind === 'branch') && plan.mainLine) rows.push([own.sum.mainLine, plan.mainLine]);
   if (plan.page !== null) rows.push([own.sum.page, plan.page.trim() || own.none]);
   rows.push([own.sum.who, plan.agent ? (AGENTS[plan.agent.connection.executor] ?? plan.agent.connection.executor) : own.none]);
   if (plan.alone !== null) rows.push([own.sum.alone, plan.alone ? own.aloneShort.yes : own.aloneShort.no]);
@@ -142,12 +143,14 @@ function summary(plan: Plan, root: string, own: AddingWords): [string, string][]
   return rows;
 }
 
-function Side({ look, plan, picked, added, root, own, words, onAdded }: { look: AddingLook | null; plan: Plan | null; picked: Picked; added: Added | null; root: string | null; own: AddingWords; words: Words; onAdded: (added: Added) => void }): ReactNode {
+function Side({ look, looking, plan, picked, added, root, own, words, onAdded }: { look: AddingLook | null; looking: boolean; plan: Plan | null; picked: Picked; added: Added | null; root: string | null; own: AddingWords; words: Words; onAdded: (added: Added) => void }): ReactNode {
   const mayAct = useStanding()?.mayAct !== false;
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<{ root: string; said: string } | null>(null);
   const name = root === null ? '' : folderName(root);
   const ready = look !== null && plan !== null && !look.preview.registered;
+  // Another main line was named, and what is shown is still of the one before.
+  const behind = ready && looking;
 
   const submit = async (): Promise<void> => {
     if (!ready) return;
@@ -158,9 +161,9 @@ function Side({ look, plan, picked, added, root, own, words, onAdded }: { look: 
       const { projectId } = result;
       const parts: Part[] = [];
       const executor = executorSent(look, plan);
-      if (executor) parts.push({ key: 'agent', send: () => act('config.executor', { projectId, ...executor }), refused: null });
+      if (executor) parts.push({ key: 'agent', send: () => act('config.executor', { projectId, ...executor }), command: executorCommand(result.root, executor), refused: null });
       const policy = policySent(look, plan);
-      if (policy) parts.push({ key: 'alone', send: () => act('policy.accept', { projectId, ...policy }), refused: null });
+      if (policy) parts.push({ key: 'alone', send: () => act('policy.accept', { projectId, ...policy }), command: initCommand(result.root), refused: null });
       for (const part of parts) await part.send().catch((error) => (part.refused = (error as Error).message));
       onAdded({ result, parts, checks: plan.checks });
     } catch (error) {
@@ -185,7 +188,7 @@ function Side({ look, plan, picked, added, root, own, words, onAdded }: { look: 
           <p className="dim">{ready ? own.unchanged : own.thenProposed}</p>
           {ready && <dl>{summary(plan, look.preview.root, own).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
           {mayAct ? (
-            <button type="button" className="act act-main" disabled={!ready || busy} onClick={() => void submit()}>{busy ? <><Spin />{own.adding}</> : own.submit}</button>
+            <button type="button" className="act act-main" disabled={!ready || behind || busy} onClick={() => void submit()}>{busy ? <><Spin />{own.adding}</> : behind ? <><Spin />{own.reading}</> : own.submit}</button>
           ) : (
             <>
               <p>{own.onlyShows}</p>

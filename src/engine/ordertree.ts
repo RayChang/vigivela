@@ -22,7 +22,7 @@ import { getProjectById } from '../store/projects.ts';
 import { placeInSeries } from '../store/series.ts';
 import { addOrderTree, addTreeAside, branchRef, changeIn, commitLeft, commitPaths, contentOf, copyIgnored, dropEmptyBranch, fileIn, filesChanged, git, joinInto, lookAtRepository, mainLineCommit, notInOrder, ownCommit, projectIn, putOnto, renewPackages, removeOrderTree, rolledUp, setTree, takeIn, type ChangedFiles, type CommitResult, type Inspect, type JoinResult, type PutOnto, type TakeResult } from './repository.ts';
 import { mainThere, seenThere } from './remote.ts';
-import { emptied } from './workcopy.ts';
+import { dropLink, emptied } from './workcopy.ts';
 
 export const branchOf = (orderId: string): string => `vigivela/${orderId}`;
 
@@ -324,7 +324,7 @@ export class OrderTrees {
   async drop(root: string, gitDir: string | null, orderId: string): Promise<boolean> {
     const { directory, tree } = this.placesOf(orderId);
     try {
-      if (gitDir !== null && existsSync(root) && existsSync(gitDir)) await this.inTurn(gitDir, () => removeOrderTree(root, tree));
+      if (!dropLink(directory) && !dropLink(tree) && gitDir !== null && existsSync(root) && existsSync(gitDir)) await this.inTurn(gitDir, () => removeOrderTree(root, tree));
     } finally {
       await emptied(directory);
     }

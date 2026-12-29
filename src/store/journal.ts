@@ -22,7 +22,6 @@ export const ACT_KINDS = [
   'checks.accept',
   'checks.try',
   'checks.stop-trying',
-  'checks.save',
   'policy.accept',
   'canaries.run',
   'canaries.remove',

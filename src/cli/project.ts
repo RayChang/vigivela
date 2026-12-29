@@ -27,7 +27,7 @@ export function projectMeant(projects: readonly ProjectSummary[], asked: string,
 
 // What goes and what stays, before anything is asked.
 export function removalWords(view: RemovalView): string[] {
-  const { orders, unfinished, onlyHere, keys, requests } = view;
+  const { orders, unfinished, onlyHere, keys, branches, requests } = view;
   const lines = [`Project:  ${view.root}${view.missing ? ' (this directory is not there any more)' : ''}`, ''];
   if (orders === 0) lines.push('It has no orders. Vigivela forgets the project, with the checks and the rules you accepted for it.');
   else {
@@ -35,7 +35,7 @@ export function removalWords(view: RemovalView): string[] {
     if (unfinished > 0) lines.push('What is not finished is stopped where it is. What it wrote so far goes too, unless it is on a branch.');
     if (onlyHere) lines.push(`${many(onlyHere.orders, 'result')} hold${onlyHere.orders === 1 ? 's' : ''} files that git ignores. They are on no branch, only in ${onlyHere.directory}, and go too: copy what you need first.`);
   }
-  lines.push(`Not touched: the project's directory, its code${orders === 0 ? '' : ', the branches of its orders'}${requests === 0 ? '' : `, and ${many(requests, 'request')} that ${requests === 1 ? 'is' : 'are'} open at the remote`}.`);
+  lines.push(`Not touched: the project's directory, its code${branches === 0 ? '' : ', the branches of its orders'}${requests === 0 ? '' : `, and ${many(requests, 'request')} that ${requests === 1 ? 'is' : 'are'} open at the remote`}.`);
   if (keys !== null) lines.push(`Its keys stay in ${keys}, and no agent is shown them.`);
   return lines;
 }

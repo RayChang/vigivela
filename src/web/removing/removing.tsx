@@ -115,7 +115,7 @@ function Asked({ project, name, words, language, onClose }: { project: ProjectSu
               <h3><Icon name="shield" size={15} />{own.stays}</h3>
               <ul>
                 <li>{own.folder(view.missing)}</li>
-                {!none && delivery.way !== 'directory' && <li>{own.branches}</li>}
+                {view.branches > 0 && <li>{own.branches}</li>}
                 {view.requests > 0 && <li>{own.requests(view.requests, own.what[delivery.service === 'github' || delivery.service === 'gitlab' ? delivery.service : 'other'])}</li>}
                 {view.keys !== null && <li>{own.keys}</li>}
               </ul>

@@ -111,7 +111,7 @@ function Open({ from, own, onClose, onChoose }: { from: string | null; own: Addi
               <button type="button" tabIndex={-1} aria-label={own.openIt(folder.name)} disabled={folder.closed} onClick={() => go(folder.path)}><Icon name="next" size={15} /></button>
             </li>
           ))}
-          {list && list.folders.length === 0 && <li className="none" role="presentation">{own.empty}</li>}
+          {list && list.folders.length === 0 && <li className="none" role="presentation">{list.self.closed ? own.closedHere : own.empty}</li>}
         </ul>
         {list?.more && <p className="dim">{own.more}</p>}
         <form onSubmit={(event) => { event.preventDefault(); if (typed.trim() !== '') go(typed.trim()); }}>

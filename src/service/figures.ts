@@ -5,8 +5,9 @@ import type { InProject } from '../core/protocol.ts';
 import { PRICES_AS_OF, priceOf } from '../core/prices.ts';
 import { nameOf } from '../engine/request-text.ts';
 import { measuredTokens } from '../engine/usage.ts';
-import { countReviewed, listProjectUsage, titlesByOrder, tokensByOrder, type ProjectCall } from '../store/engine.ts';
+import { countReviewed, listProjectUsage, titlesByOrder, type ProjectCall } from '../store/engine.ts';
 import { listOrders, type OrderRow } from '../store/orders.ts';
+import type { Database } from '../store/database.ts';
 import type { ProjectRow } from '../store/projects.ts';
 import { requireProject, standsOf, type ServiceContext } from './handlers.ts';
 
@@ -21,12 +22,14 @@ const STEP_OF: Record<UsagePhase, UsageStep> = {
 const COUNTS = ['freshInputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'] as const;
 
 // Of an entry it reads the three token counts alone.
-const measuredOf = (call: Omit<ProjectCall, 'phase' | 'recordedAt'>): number | null => measuredTokens(call as UsageEntry);
+type Counted = Pick<ProjectCall, 'inputTokens' | 'outputTokens' | 'totalTokens' | 'models'>;
+
+const measuredOf = (call: Counted): number | null => measuredTokens(call as UsageEntry);
 
 // What one call's tokens are, and which model they are told under. The models' own counts where all were reported: they
 // hold every model that ran, which the call's total need not. Where a count is missing they would fall short, so the
 // total stands: under the one model named, or what no model accounts for under none.
-export function sharesOf(call: Omit<ProjectCall, 'phase' | 'recordedAt'>): { model: string | null; tokens: number }[] {
+export function sharesOf(call: Counted): { model: string | null; tokens: number }[] {
   const measured = measuredOf(call);
   if (!call.models?.length) return measured === null ? [] : [{ model: null, tokens: measured }];
   const known = new Map<string, number>();
@@ -36,6 +39,16 @@ export function sharesOf(call: Omit<ProjectCall, 'phase' | 'recordedAt'>): { mod
   if (shares.length === 1) return [{ model: shares[0]!.model, tokens: measured ?? shares[0]!.tokens }];
   const rest = (measured ?? 0) - shares.reduce((sum, share) => sum + share.tokens, 0);
   return rest > 0 ? [...shares, { model: null, tokens: rest }] : shares;
+}
+
+// Whether every token of the call is known: from its total, or from the models' own counts.
+const isMeasured = (call: Counted): boolean => measuredOf(call) !== null || (!!call.models?.length && call.models.every((use) => COUNTS.every((key) => use[key] !== null)));
+
+// The tokens on record for each order of a project, by the same shares as every other figure.
+export function tokensByOrder(db: Database, projectId: string): Map<string, number> {
+  const tokens = new Map<string, number>();
+  for (const call of listProjectUsage(db, projectId)) tokens.set(call.orderId, sharesOf(call).reduce((sum, share) => sum + share.tokens, tokens.get(call.orderId) ?? 0));
+  return tokens;
 }
 
 // The day where the service runs.
@@ -51,7 +64,7 @@ export type Tallied = Pick<UsageView, 'tokens' | 'calls' | 'unmeasuredCalls' | '
 
 // Every figure of tokens comes from the same shares, so that the days, the steps and the models with the unnamed rest
 // each add up to `tokens`.
-export function tally(calls: readonly ProjectCall[]): Tallied {
+export function tally(calls: readonly Omit<ProjectCall, 'orderId'>[]): Tallied {
   const days = new Map<string, Map<string | null, number>>();
   const steps = new Map(USAGE_STEPS.map((step) => [step, { step, calls: 0, tokens: 0 }]));
   const models = new Map<string, UsageView['models'][number] & { unpriced: boolean }>();
@@ -66,7 +79,7 @@ export function tally(calls: readonly ProjectCall[]): Tallied {
     const step = steps.get(STEP_OF[call.phase])!;
     step.calls += 1;
     if (!call.models?.length) unnamed.calls += 1;
-    if (measuredOf(call) === null && shares.every((share) => share.tokens === 0)) unmeasured += 1;
+    if (!isMeasured(call)) unmeasured += 1;
     const named = new Set<string>();
     for (const use of call.models ?? []) {
       let total = models.get(use.model);

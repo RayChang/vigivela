@@ -31,7 +31,6 @@ import {
   parseLoginReplaceParams,
   parseLoginCancelParams,
   parseLoginReservationParams,
-  parseChecksSaveParams,
   parseInProject,
   parsePageInit,
   parseRemoveParams,
@@ -129,7 +128,6 @@ import {
   type WallInputs,
   type WallKeeper,
 } from './handlers.ts';
-import { handleChecksSave } from './adding.ts';
 import { handleNumbers, handleOpen } from './afterwards.ts';
 import { Dashboard, dashboardPort } from './dashboard.ts';
 import { PAGE_FILES } from './page-files.ts';
@@ -323,13 +321,11 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
     case 'checks.find':
       return handleChecksFind(ctx, parseListParams(body));
     case 'checks.try':
-      return handleChecksTry(ctx, parseChecksTryParams(body), act);
+      return handleChecksTry(ctx, parseChecksTryParams(body), act, keeper);
     case 'checks.tried':
       return handleChecksTried(ctx, parseChecksTriedParams(body));
     case 'checks.stop-trying':
       return handleChecksStopTrying(ctx, parseChecksTriedParams(body), act);
-    case 'checks.save':
-      return handleChecksSave(ctx, parseChecksSaveParams(body), act);
     case 'policy.show':
       return handlePolicyShow(ctx, parseListParams(body));
     case 'policy.accept':

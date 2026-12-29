@@ -3,12 +3,11 @@
 import { accessSync, constants, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import type { ChecksView, HostingService, InitPreview } from '../core/contracts.ts';
+import type { ChecksTried, HostingService, InitPreview } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { guessedService } from '../core/hosting.ts';
 import type { ProjectId } from '../core/ids.ts';
 import type { AddingLook, FolderList, FolderView } from '../core/page-views.ts';
-import type { ChecksSaveParams } from '../core/protocol.ts';
 import { digestOf } from '../core/workspace.ts';
 import { parseRemoteUrl, serviceOf, sshHost } from '../engine/remote.ts';
 import { git } from '../engine/repository.ts';
@@ -16,8 +15,8 @@ import { CHECKS_FILE } from '../project/checks-file.ts';
 import { withTried } from '../project/found-checks.ts';
 import { basicPoliciesFor, readPolicyFile } from '../project/policy-file.ts';
 import type { Act } from '../store/journal.ts';
-import { listProjects } from '../store/projects.ts';
-import { checksView, handleChecksAccept, handleInit, handleMachineShow, requireProject, type ServiceContext } from './handlers.ts';
+import { listProjects, type ProjectRow } from '../store/projects.ts';
+import { checksView, handleChecksAccept, handleInit, handleMachineShow, type ServiceContext } from './handlers.ts';
 
 // --- The folders ------------------------------------------------------------------
 
@@ -185,25 +184,15 @@ export async function lookAtFolder(ctx: ServiceContext, asked: { path: string; m
 
 // The same rules as `accept` in src/cli/checks-find.ts keeps: the file is made from the accepted one and what was tried,
 // written beside it and moved over it, and accepted by the digest of what was made.
-export async function handleChecksSave(ctx: ServiceContext, params: ChecksSaveParams, act: Act | null = null): Promise<ChecksView> {
-  const project = requireProject(ctx.db, params);
-  if (act) act.projectId = project.projectId;
-  const tried = ctx.engine.triedChecks(project.projectId, params.tryId);
-  const nothing = (why: string): VigivelaError => new VigivelaError('invalid_request', `Nothing was saved: ${why}`);
-  if (tried.endedAt === null) throw nothing('the commands are still being tried.');
-  if (tried.problem !== null) throw nothing(`the trying did not come to its end. ${tried.problem}`);
-  const unknown = params.repair.find((name) => !tried.results.some((result) => result.name === name && !result.passed));
-  if (unknown !== undefined) throw nothing(`${unknown} is not one of the commands that did not pass.`);
-  const names = tried.results.filter((result) => result.passed || params.repair.includes(result.name)).map((result) => result.name);
-  if (names.length === 0) throw nothing('none of the commands passed.');
-
+export function saveTried(ctx: Pick<ServiceContext, 'db' | 'now'>, project: ProjectRow, tried: Pick<ChecksTried, 'tryId' | 'results'>, act: Act | null): string[] {
+  const names = tried.results.filter((result) => result.passed).map((result) => result.name);
   const path = join(project.root, CHECKS_FILE);
   const view = checksView(ctx.db, project);
   const text = view.accepted === null ? null : textOf(path);
   if (!view.upToDate || (view.accepted !== null && (text === null || digestOf(text) !== view.accepted.digest))) {
     throw new VigivelaError('checks_changed', `Nothing was saved: ${CHECKS_FILE} was changed while the commands ran. Look at it (vigivela checks), and look for checks again afterwards.`, { path: CHECKS_FILE });
   }
-  const made = withTried(text, tried.results, params.repair);
+  const made = withTried(text, tried.results, []);
   const beside = `${path}.${process.pid}.new`;
   try {
     mkdirSync(dirname(path), { recursive: true });
@@ -216,7 +205,8 @@ export async function handleChecksSave(ctx: ServiceContext, params: ChecksSavePa
   if (act) {
     // The one entry of this act, which the acceptance writes, says the names too.
     const record = act.record.bind(act);
-    act.record = (db, payload, where) => record(db, { ...(payload as object), tryId: params.tryId, names }, where);
+    act.record = (db, payload, where) => record(db, { ...(payload as object), tryId: tried.tryId, names }, where);
   }
-  return handleChecksAccept(ctx, { projectId: project.projectId, digest: digestOf(made), requester: params.requester }, act);
+  handleChecksAccept(ctx, { projectId: project.projectId, digest: digestOf(made), requester: act?.requester ?? null }, act);
+  return names;
 }

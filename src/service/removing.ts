@@ -18,7 +18,8 @@ import { beginRemoval, clearTheFile, deleteRowsOf, endRemoval, eraseRemoval, hid
 import { requireProject, type ServiceContext } from './handlers.ts';
 
 // How long a result that is on its way to its remote, or into the main line, is waited for.
-const ENDING_LIMIT_MS = 120_000;
+// The page's connection may be silent for 120 s (dashboard.ts), and is to hear the refusal.
+const ENDING_LIMIT_MS = 90_000;
 
 // The folder of a project's keys, where it holds anything or cannot be looked into.
 function keysOf(root: string): string | null {
@@ -34,7 +35,9 @@ export function handleRemoval(ctx: ServiceContext, params: InProject): RemovalVi
   const project = requireProject(ctx.db, params);
   const orders = listOrders(ctx.db, project.projectId);
   const open = orders.filter((order) => order.state !== 'closed');
-  const kept = orders.flatMap((order) => orderTreeOf(ctx.db, order.orderId)?.keptIn ?? []).filter((dir) => existsSync(dir));
+  const trees = orders.flatMap((order) => orderTreeOf(ctx.db, order.orderId) ?? []);
+  // Put aside when the worktree went, or in the worktree that still stands.
+  const kept = trees.flatMap((tree) => tree.keptIn ?? (tree.removedAt === null && tree.ignored.length > 0 ? tree.tree : [])).filter((dir) => existsSync(dir));
   return {
     schemaVersion: SCHEMA_VERSION,
     projectId: project.projectId,
@@ -45,9 +48,10 @@ export function handleRemoval(ctx: ServiceContext, params: InProject): RemovalVi
     // Each lies in a directory of its order's own, and those lie side by side.
     onlyHere: kept[0] === undefined ? null : { orders: kept.length, directory: dirname(dirname(kept[0])) },
     keys: keysOf(project.root),
-    requests: open.filter((order) => {
+    branches: trees.filter((tree) => tree.branchKept !== false).length,
+    requests: orders.filter((order) => {
       const request = orderRequestOf(ctx.db, order.orderId);
-      return request !== undefined && request.sent !== null && request.seen === null;
+      return request !== undefined && request.sent !== null && request.seen === null && !request.gone;
     }).length,
   };
 }
@@ -56,18 +60,15 @@ export async function handleRemove(ctx: ServiceContext, params: RemoveParams, ac
   const { db, engine } = ctx;
   const { projectId, root } = requireProject(db, params);
   if (act) act.projectId = projectId;
-  const orderIds = (): string[] => listOrders(db, projectId).map((order) => order.orderId);
-  let orders = orderIds();
+  // No order joins them once the mark is set (`insertOrder`).
+  const orders: string[] = listOrders(db, projectId).map((order) => order.orderId);
   if (orders.length !== params.orders) {
     throw new VigivelaError('stale_state', `Nothing was removed: the project has ${orders.length} order(s) now, and you agreed to ${params.orders}. Look again at what would be deleted.`, { orders: orders.length });
   }
   const by = { actor: act?.actor() ?? `person:${params.requester ?? 'unknown'}`, caller: act?.caller ?? null };
   transaction(db, () => beginRemoval(db, projectId, { orders: orders.length, ...by }, ctx.now()));
   try {
-    // An order that was being placed when the mark was set is there now.
-    for (let known = -1; known < orders.length; orders = orderIds()) {
-      known = orders.length;
-      if (await engine.leave(projectId, orders, ENDING_LIMIT_MS)) continue;
+    if (!(await engine.leave(projectId, orders, ENDING_LIMIT_MS))) {
       throw new VigivelaError('claim_conflict', 'Nothing was removed: a result of this project is on its way to its remote or into its main line, and that has not ended yet. Try again in a few minutes.');
     }
     const files = transaction(db, () => {
@@ -104,7 +105,12 @@ async function finish(db: Database, engine: Engine, projectId: ProjectId, files:
     left.push(db.filename);
   }
   left.push(...(await engine.dropFilesOf(files)));
-  if (left.length === 0) eraseRemoval(db, projectId);
+  try {
+    if (left.length === 0) eraseRemoval(db, projectId);
+  } catch (error) {
+    // The project is gone all the same; the next start finds nothing left to do and erases it.
+    engine.log(`removing a project: its mark stands until the next start: ${(error as Error).message}`);
+  }
   return left;
 }
 

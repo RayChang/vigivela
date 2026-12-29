@@ -170,5 +170,9 @@ export function stepsTo(path: string): { name: string; path: string }[] {
 }
 
 // A path as a terminal takes it, and the command that adds its folder.
-export const quoted = (path: string): string => (/^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`);
+export const quoted = (path: string): string => (/^[\w./:-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`);
+// The choice of `executorSent` in a terminal; what else the machine's default sets is asked for or left out there.
+export const executorCommand = (path: string, { executor, billing, credential }: Record<string, unknown>): string =>
+  `cd ${quoted(path)} && vigivela config executor ${executor}${typeof billing === 'string' ? ` --billing ${quoted(billing)}` : ''}${typeof credential === 'string' ? ` --credential ${quoted(credential)}` : ''}`;
+
 export const initCommand = (path: string): string => `vigivela init ${quoted(path)}`;

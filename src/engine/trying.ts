@@ -1,7 +1,7 @@
 // Trying the commands that were found to look like a project's checks (project/find-checks.ts), once the owner said yes to
 // the list: one after another, behind the same wall as a check, in a tree made as an order's is. A command sees the files
-// read-only first and then, if it did not pass, a copy it may write to. Nothing is saved: what came of it is kept here
-// until the next trying, and the owner's own command line writes and accepts what passed.
+// read-only first and then, if it did not pass, a copy it may write to. What came of it is kept here until the next
+// trying. The owner's own command line writes and accepts what passed; for the page `save` does.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SCHEMA_VERSION, type ChecksTried, type FoundCheck, type StalePackages, type TriedCheck } from '../core/contracts.ts';
@@ -19,6 +19,8 @@ export interface TryAsk {
   projectId: ProjectId;
   commands: readonly FoundCheck[];
   machine: Machine;
+  // Makes those that passed the project's checks, and gives their names. The trying goes on with nobody asking then.
+  save?: (tried: ChecksTried) => string[];
 }
 
 export interface TryDeps {
@@ -64,9 +66,13 @@ export class CheckTrying {
     this.jobs.set(ask.projectId, job);
     const unasked = deps.unaskedMs ?? UNASKED_MS;
     const watch = setInterval(() => {
-      if (Date.now() - job.askedAt > unasked) job.controller.abort();
+      if (!ask.save && Date.now() - job.askedAt > unasked) job.controller.abort();
     }, unasked / 4);
     job.done = this.work(job, ask, deps)
+      .then(() => {
+        if (!ask.save || job.controller.signal.aborted) return;
+        job.state.saved = job.state.results.some((r) => r.passed) ? ask.save(structuredClone(job.state)) : [];
+      })
       .catch((error: unknown) => {
         job.state.problem = (error as Error).message;
         deps.log(`trying checks ${job.state.tryId}: ${(error as Error).stack ?? String(error)}`);

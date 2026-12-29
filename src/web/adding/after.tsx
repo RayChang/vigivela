@@ -1,21 +1,22 @@
 // What follows on the same page once the project is added: what of it was not done, and its checks.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { ChecksFound, ChecksTried, ChecksView, InitResult } from '../../core/contracts.ts';
+import type { ChecksFound, ChecksTried, InitResult } from '../../core/contracts.ts';
 import { Command, Icon, Spin } from '../parts.tsx';
-import { act, ask, useStanding } from '../service.ts';
+import { act, ask, Lost, Refused, useStanding } from '../service.ts';
 import type { Words } from '../words.ts';
 import type { AddingWords } from '../words/adding.ts';
-import { initCommand, quoted } from './plan.ts';
 import { checkRows } from './trying.ts';
 
 export interface Part {
   key: 'agent' | 'alone';
   send: () => Promise<unknown>;
+  // The same in a terminal.
+  command: string;
   // Why it was refused; null once it is done.
   refused: string | null;
 }
 
-function NotDone({ part, root, own, words, onDone }: { part: Part; root: string; own: AddingWords; words: Words; onDone: (refused: string | null) => void }): ReactNode {
+function NotDone({ part, own, words, onDone }: { part: Part; own: AddingWords; words: Words; onDone: (refused: string | null) => void }): ReactNode {
   const [busy, setBusy] = useState(false);
   const again = async (): Promise<void> => {
     setBusy(true);
@@ -28,7 +29,7 @@ function NotDone({ part, root, own, words, onDone }: { part: Part; root: string;
       <p className="refused" role="alert" lang="en">{part.refused}</p>
       <button type="button" className="act act-side" disabled={busy} onClick={() => void again()}>{own.retry}</button>
       <p className="dim">{own.inTerminal}</p>
-      <Command text={part.key === 'agent' ? `cd ${quoted(root)} && vigivela config executor` : initCommand(root)} words={words} />
+      <Command text={part.command} words={words} />
     </li>
   );
 }
@@ -41,7 +42,7 @@ export function After({ added, parts, checks, own, words, onPart }: { added: Ini
       {failed.length > 0 && (
         <section className="add-block bad">
           <h2>{own.notDone}</h2>
-          <ul>{failed.map((part) => <NotDone key={part.key} part={part} root={added.root} own={own} words={words} onDone={(refused) => onPart(part.key, refused)} />)}</ul>
+          <ul>{failed.map((part) => <NotDone key={part.key} part={part} own={own} words={words} onDone={(refused) => onPart(part.key, refused)} />)}</ul>
         </section>
       )}
       {(trial?.problem || trial?.public) && (
@@ -55,14 +56,13 @@ export function After({ added, parts, checks, own, words, onPart }: { added: Ini
   );
 }
 
-type Finding = { found: ChecksFound } | { has: true } | { unaccepted: string } | null;
+type Finding = { found: ChecksFound } | { has: true } | { unaccepted: string } | { failed: string } | null;
 
 function FindChecks({ projectId, own, words }: { projectId: string; own: AddingWords; words: Words }): ReactNode {
   const mayAct = useStanding()?.mayAct !== false;
   const [finding, setFinding] = useState<Finding>(null);
   const [turn, setTurn] = useState(0);
   const [tried, setTried] = useState<ChecksTried | null>(null);
-  const [saved, setSaved] = useState<string[] | null>(null);
   const [skipped, setSkipped] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
@@ -79,7 +79,7 @@ function FindChecks({ projectId, own, words }: { projectId: string; own: AddingW
     setRefused(null);
     void ask<ChecksFound>('checks.find', { projectId }).then(
       (found) => !left && setFinding(found.found.length === 0 && found.registered.length > 0 ? { has: true } : { found }),
-      (error) => !left && setFinding({ unaccepted: (error as Error).message }),
+      (error) => !left && setFinding(error instanceof Refused && error.code === 'checks_changed' ? { unaccepted: error.message } : { failed: (error as Error).message }),
     );
     return () => {
       left = true;
@@ -91,20 +91,21 @@ function FindChecks({ projectId, own, words }: { projectId: string; own: AddingW
     if (!found) return;
     setBusy(true);
     setRefused(null);
-    setSaved(null);
     try {
-      let state = await act<ChecksTried>('checks.try', { projectId, digest: found.digest });
+      // The service saves those that pass when the trying ends, whether this page is still open or not.
+      let state = await act<ChecksTried>('checks.try', { projectId, digest: found.digest, save: true });
       setTried(state);
       while (state.endedAt === null && !over.current) {
         await new Promise((resolve) => setTimeout(resolve, 500));
-        state = await ask<ChecksTried>('checks.tried', { projectId, tryId: state.tryId });
+        // A service that does not answer for a moment goes on with it.
+        state = await ask<ChecksTried>('checks.tried', { projectId, tryId: state.tryId }).catch((error) => {
+          if (error instanceof Lost) return state;
+          throw error;
+        });
         setTried(state);
       }
-      if (state.problem === null && state.results.some((r) => r.passed) && !over.current) {
-        await act<ChecksView>('checks.save', { projectId, tryId: state.tryId, repair: [] });
-        setSaved(state.results.filter((r) => r.passed).map((r) => r.name));
-      }
     } catch (error) {
+      setTried(null);
       setRefused((error as Error).message);
     }
     setBusy(false);
@@ -112,12 +113,14 @@ function FindChecks({ projectId, own, words }: { projectId: string; own: AddingW
   const stop = (): void => void (tried && act('checks.stop-trying', { projectId, tryId: tried.tryId }).catch((error) => setRefused((error as Error).message)));
 
   const running = tried !== null && tried.endedAt === null;
+  const saved = tried?.saved?.length ? tried.saved : null;
   return (
     <section className="add-block checks-found">
       <h2>{own.checks}</h2>
       {finding === null && <p className="dim"><Spin /> {own.finding}</p>}
       {finding && 'has' in finding && <p>{own.haveChecks}</p>}
       {finding && 'unaccepted' in finding && <><p className="refused" role="alert" lang="en">{finding.unaccepted}</p><p className="dim">{own.unaccepted}</p><Command text="vigivela checks show" words={words} /></>}
+      {finding && 'failed' in finding && <p className="refused" role="alert" lang="en">{finding.failed}</p>}
       {found && found.found.length === 0 && <p>{own.foundNone}</p>}
       {found && found.found.length > 0 && !skipped && (
         <>
@@ -139,10 +142,10 @@ function FindChecks({ projectId, own, words }: { projectId: string; own: AddingW
           </ul>
           {!tried && <p className="dim">{own.runHow}</p>}
           {running && tried?.now === null && <p className="dim"><Spin /> {own.preparing}</p>}
+          {running && <p className="dim">{own.goesOn}</p>}
           {tried?.problem && <p className="refused" role="alert"><span lang="en">{tried.problem}</span> {own.stopped}</p>}
           {!running && saved && <p className="well" role="status"><Icon name="ok" size={15} />{own.saved(saved.join(', '))}</p>}
           {!running && !busy && tried && tried.problem === null && !tried.results.some((r) => r.passed) && <p role="status">{own.nonePassed}</p>}
-          {!running && busy && tried && <p className="dim"><Spin /> {own.saving}</p>}
         </>
       )}
       {refused !== null && <p className="refused" role="alert" lang="en">{refused}</p>}
@@ -152,7 +155,7 @@ function FindChecks({ projectId, own, words }: { projectId: string; own: AddingW
           {found && found.found.length > 0 && !saved && !skipped && !running && <button type="button" className="act act-main" disabled={busy} onClick={() => void run()}>{own.run}</button>}
           {found && found.found.length > 0 && !tried && !skipped && <button type="button" className="act act-side" onClick={() => setSkipped(true)}>{own.skip}</button>}
           {running && <button type="button" className="act act-side" onClick={stop}>{own.stop}</button>}
-          {(finding && 'unaccepted' in finding) || (tried && !running && !saved) ? <button type="button" className="act act-side" onClick={() => { setTried(null); setTurn((n) => n + 1); }}>{own.findAgain}</button> : null}
+          {(finding && ('unaccepted' in finding || 'failed' in finding)) || (tried && !running && !saved) ? <button type="button" className="act act-side" onClick={() => { setTried(null); setTurn((n) => n + 1); }}>{own.findAgain}</button> : null}
         </div>
       )}
     </section>

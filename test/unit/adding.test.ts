@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { programAdvice, programFor } from '../../src/cli/where.ts';
 import type { ChecksTried, InitOffer, ProgramFound, TriedCheck } from '../../src/core/contracts.ts';
 import { lookForProgram, programsFor, type OfferedRemote } from '../../src/engine/programs.ts';
-import { foldersIn, handleChecksSave } from '../../src/service/adding.ts';
-import type { ServiceContext } from '../../src/service/handlers.ts';
+import { foldersIn, saveTried } from '../../src/service/adding.ts';
+import { requireProject, type ServiceContext } from '../../src/service/handlers.ts';
 import { openDatabase, type Database } from '../../src/store/database.ts';
 import { latestCheckSet } from '../../src/store/checks.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
@@ -164,27 +164,17 @@ test('`init` asks for a program where nothing was chosen for that remote, and sa
 
 const tried = (name: string, passed: boolean): TriedCheck => ({ name, kind: 'test', run: ['bun', 'run', name], from: ['package.json'], turn: 1, passed, writes: false, seconds: 1, failed: passed ? null : { why: 'project', say: 'it ended with 1', tail: [] } });
 
-test('the checks that passed a trying are written to the file and accepted, only when the trying ended and the file is the accepted one', async () => {
+test('the checks that passed a trying are written to the file and accepted, only while the file is the accepted one', async () => {
   const root = await makeTempDir('vgv-save-');
   const { db, ctx } = await database();
-  const projectId = seedProject(db, root, 'claude-code', 'subscription:max');
-  let state: ChecksTried = { schemaVersion: 1, projectId: projectId as ChecksTried['projectId'], tryId: 'try_1', startedAt: 't', endedAt: null, now: 'a', results: [tried('a', true), tried('b', false)], problem: null };
-  Object.assign(ctx.engine, { triedChecks: () => state });
-  const save = (repair: string[] = []) => handleChecksSave(ctx, { projectId, tryId: 'try_1', repair, requester: 'ray' });
+  const projectId = seedProject(db, root, 'claude-code', 'subscription:max') as ChecksTried['projectId'];
+  const project = requireProject(db, { projectId });
   const file = join(root, '.vigivela/checks.json');
 
-  await assert.rejects(save(), /still being tried/);
-  state = { ...state, endedAt: 't', now: null, problem: 'It was stopped.' };
-  await assert.rejects(save(), /did not come to its end/);
-  state = { ...state, problem: null };
-  await assert.rejects(save(['c']), /c is not one of the commands/);
-  assert.equal(existsSync(file), false);
-
-  const view = await save();
-  assert.equal(view.upToDate, true);
-  assert.deepEqual(latestCheckSet(db, projectId as ChecksTried['projectId'])?.checks.map((c) => c.name), ['a']);
+  assert.deepEqual(saveTried(ctx, project, { tryId: 'try_1', results: [tried('a', true), tried('b', false)] }, null), ['a']);
+  assert.deepEqual(latestCheckSet(db, projectId)?.checks.map((c) => c.name), ['a']);
 
   writeFileSync(file, readFileSync(file, 'utf8').replace('"a"', '"z"'));
-  await assert.rejects(save(['b']), /was changed while the commands ran/);
+  assert.throws(() => saveTried(ctx, project, { tryId: 'try_2', results: [tried('b', true)] }, null), /was changed while the commands ran/);
   db.close();
 });

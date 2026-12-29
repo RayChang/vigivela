@@ -9,11 +9,12 @@
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { existsSync, rmSync } from 'node:fs';
+import { basename } from 'node:path';
 import type { DashboardTicket, DashboardView, DoctorView, ErrorRecord, MachineSettingsView, ProjectList } from '../../src/core/contracts.ts';
 import type { Changes, OrderPage, ProjectPage, ProjectsPage } from '../../src/core/page-views.ts';
 import { BROWSER, openTab, type Tab } from '../helpers/browser.ts';
 import { cleanup, makeTempDir, queryDb, runCli, startService, waitFor, type Sandbox } from '../helpers/harness.ts';
-import { decideOk, pendingKind, proposal, script, serviceRpc, setup, submit, until } from '../helpers/orders.ts';
+import { decideOk, pendingKind, proposal, script, serviceRpc, setup, submit, until, writeFiles } from '../helpers/orders.ts';
 
 let tab: Tab | null = null;
 afterEach(async () => {
@@ -127,7 +128,7 @@ test('a browser that was let in reads what the CLI reads, until the port is anot
   assert.deepEqual(queryDb(d.sb, 'SELECT dashboard_port, changed_by IS NOT NULL AS told FROM machine_settings ORDER BY rowid'), [port, next, 0].map((dashboard_port) => ({ dashboard_port, told: 1 })));
 });
 
-test.skipIf(BROWSER === undefined)(`in a browser the owner answers what an order waits for, agrees to it, sees it go on by itself, and removes the project${BROWSER === undefined ? ' (no browser on this machine; name one with VIGIVELA_TEST_BROWSER)' : ''}`, async () => {
+test.skipIf(BROWSER === undefined)(`in a browser the owner answers what an order waits for, agrees to it, sees it go on by itself, removes the project, and adds it again with its checks${BROWSER === undefined ? ' (no browser on this machine; name one with VIGIVELA_TEST_BROWSER)' : ''}`, async () => {
   const d = await setup(
     script([
       {
@@ -184,4 +185,23 @@ test.skipIf(BROWSER === undefined)(`in a browser the owner answers what an order
   assert.deepEqual(at.errors, []);
   assert.match((await runCli(d.sb, d.project, ['journal'])).stdout, /\(asked through the page of the service\) {2}project\.remove .*done/);
   assert.ok(existsSync(`${d.project}/result.txt`));
+
+  // Added again: the folder by its path, the rest as proposed; git knows no name here, so that
+  // results go into the folder. The owner says yes to the command
+  // that was found and leaves the page while it runs; the service accepts it when it has passed.
+  await writeFiles(d.project, { '.github/workflows/ci.yml': 'on: [push]\njobs:\n  all:\n    steps:\n      - run: sh check.sh\n', 'check.sh': 'sleep 1; test -f result.txt\n' });
+  await click('.empty a', '新增專案');
+  await click('button', '選擇資料夾');
+  await waitFor('the field for a path', async () => (await at.read<boolean>("Boolean(document.querySelector('[role=dialog] form input'))")) || undefined);
+  await at.read(`(() => { const field = document.querySelector('[role=dialog] form input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, ${JSON.stringify(d.project)}); field.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await click('[role=dialog] form button', '前往');
+  await click('[role=dialog] button', `選擇「${basename(d.project)}」`);
+  await click('.adding-side button:enabled', '加入專案');
+  await click('.checks-found button', '試跑');
+  await there('.checks-found', '可以離開這一頁');
+  await click('.adding-side a', '前往這個專案');
+  const accepted = await waitFor('the check to be accepted', async () => queryDb<{ checks: string }>(d.sb, 'SELECT checks FROM project_check_sets')[0]);
+  assert.match(accepted.checks, /check\.sh/);
+  assert.match((await runCli(d.sb, d.project, ['journal'])).stdout, /\(asked through the page of the service\) {2}checks\.accept .*done/);
+  assert.deepEqual(at.errors, []);
 });

@@ -441,11 +441,12 @@ function registerProject(ctx: ServiceContext, params: InitParams, act: Act | nul
   return result;
 }
 
-export function requireProject(db: Database, where: InProject): ProjectRow {
+// `begun`: for what was under way when a removal began, which the removal waits for: it is written down all the same.
+export function requireProject(db: Database, where: InProject, begun = false): ProjectRow {
   if (where.projectId !== undefined) {
     const named = getProjectById(db, where.projectId);
     if (!named) throw new VigivelaError('project_not_registered', 'There is no such project here: it was removed, or never registered.', { projectId: where.projectId });
-    return staying(db, named);
+    return begun ? named : staying(db, named);
   }
   const dir = canonicalDir(where.cwd);
   const project = findEnclosingProject(db, dir);
@@ -456,7 +457,7 @@ export function requireProject(db: Database, where: InProject): ProjectRow {
       { cwd: dir },
     );
   }
-  return staying(db, project);
+  return begun ? project : staying(db, project);
 }
 
 // Nothing is asked of a project, or decided in it, once its removal has begun.
@@ -498,7 +499,7 @@ export function handleChecksShow(ctx: ServiceContext, params: ListParams): Check
 // copy: a later change to the file has no effect until it is accepted too.
 // `vigivela init` never does this: registering a project grants no permission
 // to run project content.
-export function handleChecksAccept(ctx: ServiceContext, params: ChecksAcceptParams, act: Act | null = null): ChecksView {
+export function handleChecksAccept(ctx: Pick<ServiceContext, 'db' | 'now'>, params: ChecksAcceptParams, act: Act | null = null): ChecksView {
   const { db } = ctx;
   const project = requireProject(db, params);
   if (act) act.projectId = project.projectId;
@@ -1629,7 +1630,7 @@ function canaryProject(db: Database, params: CanariesParams): ProjectRow {
   if (params.project === null) return requireProject(db, params);
   const named = params.project.startsWith('/') ? findProjectByRoot(db, canonicalDir(params.project)) : getProjectById(db, params.project);
   if (!named) throw new VigivelaError('project_not_registered', `No vigivela project is registered as ${params.project}.`, { project: params.project });
-  return named;
+  return staying(db, named);
 }
 
 function canariesView(ctx: ServiceContext, project: ProjectRow): CanariesView {

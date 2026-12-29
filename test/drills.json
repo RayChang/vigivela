@@ -14,7 +14,7 @@
       "raisedLimits": []
     },
     "test/integration/dashboard.test.ts": {
-      "covers": "A browser let in by `vigivela dashboard` gets every file of the page out of the program and reads the projects and the state of the machine as the CLI does; another port or none, set by a command, ends what was open, and a taken port changes nothing. In a real browser the owner answers a waiting order and agrees to it, and it goes on; without a wall the page decides nothing.",
+      "covers": "A browser let in by `vigivela dashboard` gets every file of the page out of the program and reads the projects and the state of the machine as the CLI does; another port or none, set by a command, ends what was open, and a taken port changes nothing. In a real browser the owner answers a waiting order and agrees to it, and it goes on; removes the project; and adds it again with a check that is accepted after the page was left. Without a wall the page decides nothing.",
       "whyNotUnit": "It needs the compiled program with the page's files in it, the control token over the socket, a restart that reads the stored port, orders in the database, and a wall in force for the decisions.",
       "services": 3,
       "raisedLimits": []
@@ -404,9 +404,9 @@
       "raisedLimits": []
     },
     "test/integration/init.test.ts": {
-      "covers": "`vigivela init` saves the discovered sources only when confirmed, makes the key file's place and its .gitignore line once, and offers or keeps the machine's default executor with its refusals.",
+      "covers": "`vigivela init` saves the discovered sources only when confirmed, makes the key file's place and its .gitignore line once, and offers or keeps the machine's default executor with its refusals; it tells of `gh` or `glab` where one is ready and refuses one that is not.",
       "whyNotUnit": "It needs the built init with a service, real project files and a git directory on disk, and the CLI's exit codes.",
-      "services": 20,
+      "services": 22,
       "raisedLimits": []
     },
     "test/integration/live-claude-code-dry.test.ts": {
@@ -484,6 +484,12 @@
     "test/contract/tryout.test.ts": {
       "covers": "An agent or the owner calling tryout.run gets the same set of fields for an answer and for a failure, and machine.show shows the saved default as tried.",
       "whyNotUnit": "The contract is the field set the built service answers over its socket, a public shape callers depend on.",
+      "services": 2,
+      "raisedLimits": []
+    },
+    "test/integration/drill-remove.test.ts": {
+      "covers": "`vigivela project remove`: the owner types the project's name, what runs for it has ended, and nothing of it is left in the database, its log or the state directory; its folder, its branches and its hidden keys stay, and a service that ended in between carries the removal out at its next start.",
+      "whyNotUnit": "It needs a real terminal, a check's process that has to end, worktrees that git lists, and a service that is stopped and started again.",
       "services": 2,
       "raisedLimits": []
     }

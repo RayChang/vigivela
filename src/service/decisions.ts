@@ -555,7 +555,7 @@ function handleReturn(ctx: ServiceContext, params: DecisionParams, via: Interfac
   const pending = row?.stateVersion === params.at ? row.pendingDecision : null;
   if (!row || !request || request.there === null || pending?.kind !== 'take_in' || !pending.commands.includes('return') || findRequest(ctx.db, project.projectId, params.requestId)) return decide(ctx, 'order.return', params, via, act, null);
   return ctx.engine.requests.bringIn(row).then((why) => {
-    if (why === null) return decide(ctx, 'order.return', params, via, act, null);
+    if (why === null) return decide(ctx, 'order.return', params, via, act, null, true);
     if (act) Object.assign(act, { projectId: project.projectId, orderId: row.orderId });
     throw new VigivelaError('not_taken_in', `Order ${row.orderId} was not returned, and nothing was changed: what somebody added to ${pending.branch} at ${placeWord(request.remote)} could not be brought in first: ${why}. Join the two yourself in ${filesOf(ctx.db, row)}, commit, and return it again; or cancel it.`, {
       orderId: row.orderId,
@@ -616,10 +616,10 @@ async function handleTake(ctx: ServiceContext, params: DecisionParams, via: Inte
   });
 }
 
-function decide(ctx: ServiceContext, method: DecisionMethod, params: DecisionParams, via: Interface, act: Act | null, taken: Taken | null): DecisionResult {
+function decide(ctx: ServiceContext, method: DecisionMethod, params: DecisionParams, via: Interface, act: Act | null, taken: Taken | null, begun = taken !== null): DecisionResult {
   const { db } = ctx;
   if (act) act.orderId = params.orderId;
-  const project = requireProject(db, params);
+  const project = requireProject(db, params, begun);
   if (act) act.projectId = project.projectId;
   const paramsDigest = digest([method, params.orderId, params.at, params.text, ...(params.merged ? ['merged'] : []), ...(params.attempts === null ? [] : [params.attempts])]);
   const payload = { requestId: params.requestId, at: params.at, text: params.text !== null, ...(params.merged ? { merged: true } : {}), ...(params.attempts === null ? {} : { attempts: params.attempts }) };

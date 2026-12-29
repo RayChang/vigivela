@@ -13,7 +13,7 @@
 // commands on the same thread: copying and comparing pause as they go
 // (core/pauses.ts), and a removal goes on beside other work.
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, closeSync, constants, copyFileSync, fchmodSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, constants, copyFileSync, fchmodSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { copyFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pauses, type Pause } from '../core/pauses.ts';
@@ -268,6 +268,13 @@ export function removeWorkCopy(copy: WorkCopy): Promise<boolean> {
     dir = copy.dir;
   }
   return emptied(dir);
+}
+
+// Where a place of the service is a link, only the link is removed, never what it leads to. Whether it was one.
+export function dropLink(path: string): boolean {
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) return false;
+  unlinkSync(path);
+  return true;
 }
 
 // Remove a directory with everything in it, also what nobody may enter.

@@ -197,7 +197,7 @@ import { additionsOf, admissionVerdict, agreedSentence, changeVerdict, extension
 import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS } from './arbiter.ts';
 import { carryOver, objectionText, withAgreement } from './negotiation.ts';
 import { changedIn, holdsScripts, runsByName, scriptsPoint, SCRIPTS_POINT } from './changed-scripts.ts';
-import { CheckTrying, leftTrying, noteTrying, type TryPlace } from './trying.ts';
+import { CheckTrying, leftTrying, noteTrying, type TryAsk, type TryPlace } from './trying.ts';
 import type { Machine } from './why-failed.ts';
 import { evaluatorCriteria, failedBeside, findingsInProject, judgedReviews, judgeFailureSentence, judgeRequest, judgmentConclusion, leftToPerson, RUN_CAP, RUN_EMPTY, RUN_NOT_ALLOWED, RUNS_PER_CALL, runSeconds, type CallRun, type JudgmentConclusion } from './judging.ts';
 import { SHIPPED_DIGEST } from './shipped-cases.ts';
@@ -216,7 +216,7 @@ import { hiddenAt, hiddenPathsOf, hiddenPlaces, workerCriterion, workerReview } 
 import { failedReview, withoutOutput } from './sent-back.ts';
 import { keepFiles, keepNewestCases, readCaseFile, referredVariant, removeCaseFiles, runOutcome, STEERING_NOTE, STEERING_NOTE_PATH, variantResult } from './canaries.ts';
 import { changedLines, dropBefore, keepBefore, keptOrders, readBefore } from './before.ts';
-import { carryExecutable, createWorkCopy, diffWorkCopy, digestOfOpen, readManifest, recordCopyEdit, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy, type WorkCopyDiff } from './workcopy.ts';
+import { carryExecutable, createWorkCopy, diffWorkCopy, digestOfOpen, dropLink, readManifest, recordCopyEdit, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy, type WorkCopyDiff } from './workcopy.ts';
 import { filesOf, OrderTrees, standingFiles, type OrdersStart } from './ordertree.ts';
 import { closeOrder, JOINED, resultWords, type CloseInput } from './report.ts';
 import { Requests, requestWait, type RequestNews } from './requests.ts';
@@ -1680,14 +1680,19 @@ export class Engine {
     return true;
   }
 
+  // For what began before the mark of a removal was set, and would start something only now.
+  private refuseLeaving(projectId: ProjectId): void {
+    if (this.leaving.has(projectId)) throw new VigivelaError('project_not_registered', 'Nothing was started: this project is being removed at this moment.', { projectId });
+  }
+
   // The removal was given up: what was held back goes on, as it does after a start.
   stay(projectId: ProjectId, orderIds: readonly string[]): void {
     for (const id of [projectId, ...orderIds]) this.leaving.delete(id);
     for (const id of orderIds) this.kick(id);
   }
 
-  // Remove what the state directory holds of a project whose rows are gone. Every place is worked out from an ID, so that
-  // nothing outside that directory is ever named. The answer is what could not be removed.
+  // Remove what the state directory holds of a project whose rows are gone. Every place is worked out from an ID, and one
+  // that is a link is removed as the link it is, so that nothing outside that directory is ever reached. The answer is what could not be removed.
   async dropFilesOf(files: RemovalFiles): Promise<string[]> {
     const left: string[] = [];
     const attempt = async (what: string, work: () => Promise<unknown> | unknown): Promise<void> => {
@@ -1708,7 +1713,7 @@ export class Engine {
     }
     for (const id of named(files.copies)) {
       const copy = workCopyAt(this.workBase, id);
-      if (existsSync(copy.dir)) await attempt(copy.dir, () => this.dropWorkCopy(copy));
+      if (!dropLink(copy.dir) && existsSync(copy.dir)) await attempt(copy.dir, () => this.dropWorkCopy(copy));
     }
     for (const id of named(files.cases)) await attempt(join(this.canaryBase, id), () => removeCaseFiles(this.canaryBase, id));
     return left;
@@ -6318,12 +6323,13 @@ export class Engine {
 
   // Try the commands the owner said yes to (trying.ts), each in what an order placed now would be given: the files of
   // `start` with what git ignores beside them, or a copy of the project where its orders write into it (null).
-  tryChecks(projectId: ProjectId, commands: readonly FoundCheck[], start: OrdersStart | null, wall: Pick<Machine, 'shown' | 'bySetup'>, onStart?: (tryId: string) => void): ChecksTried {
+  tryChecks(projectId: ProjectId, commands: readonly FoundCheck[], start: OrdersStart | null, wall: Pick<Machine, 'shown' | 'bySetup'>, onStart?: (tryId: string) => void, save?: TryAsk['save']): ChecksTried {
+    this.refuseLeaving(projectId);
     if (!this.wallInForce()) throw new VigivelaError('invalid_request', `Nothing was tried: a command of the project runs behind a wall only, and none is in force${this.wall.containment.detail ? ` (${this.wall.containment.detail})` : ''}. To set one up: vigivela setup.`);
     const { root } = this.requireProject(projectId);
     const limitMs = testTimes(process.env).try_limit_ms;
     return this.checkTrying.begin(
-      { projectId, commands, machine: { ...wall, path: process.env.PATH ?? '', home: process.env.HOME ?? homedir(), hidden: this.serviceDirs } },
+      { projectId, commands, machine: { ...wall, path: process.env.PATH ?? '', home: process.env.HOME ?? homedir(), hidden: this.serviceDirs }, save },
       { place: (tryId, signal) => this.placeToTry(projectId, root, start, tryId, signal), now: this.now, log: this.log, ...(limitMs === undefined ? {} : { limitMs }) },
       onStart,
     );
@@ -6580,6 +6586,7 @@ export class Engine {
   // is written to role_calls, check_runs, reviews or any order.
   // `onStart` is called with the run's ID in the transaction that opens the run (the person's act is written there).
   async runCanaries(projectId: ProjectId, onStart?: (runId: string) => void): Promise<CanaryRun> {
+    this.refuseLeaving(projectId);
     const rules = this.rules(projectId);
     const executor = this.executorFor(projectId);
     if (!rules) throw new VigivelaError('invalid_request', 'The canaries need an accepted policy: none is accepted (vigivela policy).');

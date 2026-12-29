@@ -664,6 +664,8 @@ export interface ChecksTried {
   results: TriedCheck[];
   // Why it broke off; null where it did not.
   problem: string | null;
+  // Only where they were to be saved: the names of those that passed and are the project's checks now.
+  saved?: string[];
 }
 
 // `vigivela checks find --json`: nothing of it was run.
@@ -2100,7 +2102,7 @@ export interface UsageView {
   orders: { total: number; open: number; succeeded: number; failed: number; cancelled: number };
   // Orders whose result was reviewed, and those of them that were never sent back.
   reviewed: { orders: number; atOnce: number };
-  // Every token that was measured, and how many calls were not.
+  // Every token on record, and of how many calls some or all were not measured.
   tokens: number;
   calls: number;
   unmeasuredCalls: number;
@@ -2132,7 +2134,8 @@ export interface RemovalView {
   onlyHere: { orders: number; directory: string } | null;
   // The folder of the project's keys, where it holds any: it stays, and stays hidden from every agent.
   keys: string | null;
-  // The requests at a remote that are open: they stay as they are.
+  // The branches of its orders and the requests that are open at a remote: they stay as they are.
+  branches: number;
   requests: number;
 }
 

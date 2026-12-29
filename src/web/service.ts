@@ -6,9 +6,13 @@ import type { PageAct, PageMethod } from '../core/protocol.ts';
 
 const KEPT = 'vigivela-key';
 // This browser has no key, or one of a service that is gone.
-class NotLetIn extends Error {}
+class NotLetIn extends Error {
+  override message = 'This browser is not let in any more.';
+}
 // Nothing answers at the address of the page.
-export class Lost extends Error {}
+export class Lost extends Error {
+  override message = 'The service does not answer.';
+}
 // The service said no, or failed. `code` is its own name for why.
 export class Refused extends Error {
   readonly code: string;

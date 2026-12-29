@@ -1,9 +1,16 @@
 // Removing a project deletes every row of it and none of another's. The tables are asked from the database, so that one
 // that is added later and not thought of in src/store/removals.ts makes this fail.
 import { afterEach, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { newOrderId, newProjectId } from '../../src/core/ids.ts';
+import { OrderTrees } from '../../src/engine/ordertree.ts';
+import { requireProject, type ServiceContext } from '../../src/service/handlers.ts';
+import { handleRemoval } from '../../src/service/removing.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
+import { insertOrderTree, recordDelivered } from '../../src/store/deliveries.ts';
+import { insertOrder, listOrders } from '../../src/store/orders.ts';
+import { insertProject } from '../../src/store/projects.ts';
 import { beginRemoval, clearTheFile, deleteRowsOf, eraseRemoval, listRemovals } from '../../src/store/removals.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
@@ -76,4 +83,46 @@ test('every row of the project goes, wherever it is, and none of another project
   // What is left is guarded as before.
   expect(() => db.run("DELETE FROM journal WHERE project_id = 'walnut-project'")).toThrow('never deleted');
   db.close();
+});
+
+test('an order that waits to be taken in is counted with its ignored files, and none joins once the removal has begun', async () => {
+  const dir = await makeTempDir('vgv-removals-');
+  const db = openDatabase(join(dir, 'test.db'));
+  const now = '2026-12-10T00:00:00.000Z';
+  const projectId = newProjectId();
+  insertProject(db, projectId, dir, now);
+  const place = (): string => {
+    const orderId = newOrderId();
+    insertOrder(db, { orderId, projectId, revision: 1, stateVersion: 1, state: 'waiting_for_person', sourceKind: 'direct', sourceInterface: 'cli', requester: 'me', originalRequest: 'Sort the list', createdAt: now, updatedAt: now });
+    return orderId;
+  };
+  const orderId = place();
+  const tree = join(dir, 'orders', orderId, 'tree');
+  mkdirSync(tree, { recursive: true });
+  insertOrderTree(db, { orderId, top: dir, prefix: '', gitDir: join(dir, '.git'), mainLine: 'main', base: 'c0', branch: `vigivela/${orderId}`, tree });
+  recordDelivered(db, orderId, 'c1', ['local.cfg']);
+  const view = handleRemoval({ db } as ServiceContext, { projectId });
+  expect([view.onlyHere, view.branches]).toEqual([{ orders: 1, directory: join(dir, 'orders') }, 1]);
+
+  beginRemoval(db, projectId, { orders: 1, actor: 'person:me', caller: null }, now);
+  expect(place).toThrow(/Nothing was placed: this project is being removed/);
+  expect(listOrders(db, projectId).length).toBe(1);
+  // What was under way before is still written down.
+  expect(() => requireProject(db, { projectId })).toThrow(/being removed/);
+  expect(requireProject(db, { projectId }, true).projectId).toBe(projectId);
+  db.close();
+});
+
+test('where the place of an order is a link, the link goes and what it leads to stays', async () => {
+  const dir = await makeTempDir('vgv-removals-');
+  const outside = join(dir, 'outside');
+  mkdirSync(join(outside, 'tree'), { recursive: true });
+  mkdirSync(join(dir, 'orders', 'ord_2'), { recursive: true });
+  mkdirSync(join(dir, '.git'));
+  writeFileSync(join(outside, 'tree', 'mine.txt'), 'mine');
+  symlinkSync(outside, join(dir, 'orders', 'ord_1'));
+  symlinkSync(join(outside, 'tree'), join(dir, 'orders', 'ord_2', 'tree'));
+  const trees = new OrderTrees({ db: openDatabase(join(dir, 'test.db')), base: join(dir, 'orders'), hidden: () => [], now: () => '' });
+  for (const id of ['ord_1', 'ord_2']) expect(await trees.drop(dir, join(dir, '.git'), id)).toBe(true);
+  expect([existsSync(join(outside, 'tree', 'mine.txt')), existsSync(join(dir, 'orders', 'ord_1')), existsSync(join(dir, 'orders', 'ord_2'))]).toEqual([true, false, false]);
 });

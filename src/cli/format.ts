@@ -28,6 +28,7 @@ import type {
   InterventionSummary,
   JournalEntry,
   JournalView,
+  ProgramFound,
   LeftOutChange,
   OrderCallsView,
   OrderAgreedBefore,
@@ -96,7 +97,9 @@ export function preview(p: InitPreview): string {
     for (const s of p.skipped) lines.push(`  ${s.path}: ${s.reason}`);
   }
   const ready = p.offer?.programs?.filter((found) => found.state === 'ready' && found.remote !== null) ?? [];
-  if (ready.length > 0) lines.push('', ...ready.map((found) => `${found.name} is ready for ${found.remote}: vigivela init --accept-discovered --deliver request --remote ${found.remote} --with ${found.name}`));
+  // The service is named where the address of the remote does not say which it is.
+  const unsaid = (found: ProgramFound): string => (p.offer?.remotes.find((r) => r.name === found.remote)?.service == null ? ` --service ${found.name === 'gh' ? 'github' : 'gitlab'}` : '');
+  if (ready.length > 0) lines.push('', ...ready.map((found) => `${found.name} is ready for ${found.remote}: vigivela init --accept-discovered --deliver request --remote ${found.remote}${unsaid(found)} --with ${found.name}`));
   return lines.join('\n');
 }
 

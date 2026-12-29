@@ -35,6 +35,9 @@ const Legend = ({ counts, words }: { counts: Record<Stands, number>; words: Word
   <ul className="legend fig-legend">{STANDS.filter((s) => counts[s] > 0).map((s) => <li key={s}><i className={s} />{words.stands[s]}<b>{counts[s]}</b></li>)}</ul>
 );
 
+// Whether some of the tokens are in no cost.
+const leavesOut = ({ price, unnamed, unmeasuredCalls }: Pick<UsageView, 'price' | 'unnamed' | 'unmeasuredCalls'>): boolean => (price?.unpriced.length ?? 0) > 0 || unnamed.tokens > 0 || unmeasuredCalls > 0;
+
 const Stat = ({ label, value }: { label: string; value: string }): ReactNode => <div><dt>{label}</dt><dd>{value}</dd></div>;
 
 // At the right of a project's wide card in the list.
@@ -43,9 +46,11 @@ export function CardFigures({ project, words, language }: { project: ProjectOver
   const { bars, usage, orders } = project;
   const top = Math.max(1, ...bars.map((bar) => bar.tokens));
   const rate = completion(orders).percent;
+  const used = bars.some((bar) => bar.tokens > 0);
+  const price = usage?.price ?? null;
   return (
     <div className="fig-card">
-      <ul className="fig-orders" aria-label={own.chart}>
+      {used && <ul className="fig-orders" aria-label={own.chart}>
         {bars.map((bar, i) => {
           const said = own.orderBar(shownIn(bar.called, bar.calledIn, language).shown, words.stands[bar.stands], tokensSaid(bar.tokens, language));
           return (
@@ -57,14 +62,15 @@ export function CardFigures({ project, words, language }: { project: ProjectOver
             </li>
           );
         })}
-      </ul>
-      <p className="fig-note">{orders.total > bars.length ? own.lastBars(bars.length) : own.bars}</p>
+      </ul>}
+      <p className="fig-note">{!used ? own.nothing : orders.total > bars.length ? own.lastBars(bars.length) : own.bars}</p>
       <Legend counts={orders} words={words} />
       <dl className="fig-stats">
         <Stat label={own.completion} value={rate === null ? '—' : `${rate}%`} />
         <Stat label={own.tokens} value={usage === null ? '—' : tokensSaid(usage.tokens, language)} />
-        <Stat label={own.cost} value={usage === null || usage.price === null ? own.unknown : dollarsSaid(usage.price)} />
+        <Stat label={own.cost} value={price === null ? own.unknown : dollarsSaid(price)} />
       </dl>
+      {price !== null && usage !== null && <p className="fig-note">{own.notBill}{leavesOut(usage) && own.gap + own.partOnly}</p>}
     </div>
   );
 }
@@ -164,7 +170,7 @@ function Cost({ view, language }: { view: UsageView; language: Language }): Reac
       ) : (
         <>
           <p className="fig-big">{dollarsSaid(price)}</p>
-          <p className="fig-note">{own.atList}{(price.unpriced.length > 0 || view.unnamed.tokens > 0) && own.gap + own.partOnly}</p>
+          <p className="fig-note">{own.atList}{leavesOut(view) && own.gap + own.partOnly}</p>
         </>
       )}
     </Panel>

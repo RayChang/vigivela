@@ -1,6 +1,6 @@
 // `vigivela checks find`: the commands of a project that look like its checks, and the trying of them once its owner said
-// yes to the list. Finding only reads. Trying is a person's act, runs behind the wall and saves nothing: what passed is
-// written to the checks file by the owner's own command line and accepted as every checks file is.
+// yes to the list. Finding only reads. Trying is a person's act and runs behind the wall. What passed is written to the
+// checks file and accepted as every checks file is: by the owner's own command line, or here where the page asked for it.
 import { SCHEMA_VERSION, type ChecksFound, type ChecksTried, type ReportView } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import type { ChecksTriedParams, ChecksTryParams, ListParams, StatusParams } from '../core/protocol.ts';
@@ -15,8 +15,9 @@ import { stillToOffer, waitsForRepair } from '../project/found-checks.ts';
 import type { Database } from '../store/database.ts';
 import { latestCheckSet } from '../store/checks.ts';
 import { deliveryOf } from '../store/deliveries.ts';
-import type { Act } from '../store/journal.ts';
+import type { Act, JournalKeeper } from '../store/journal.ts';
 import type { ProjectRow } from '../store/projects.ts';
+import { saveTried } from './adding.ts';
 import { checksView, handleReport, requireProject, type ServiceContext } from './handlers.ts';
 
 type Reads = Pick<ServiceContext, 'db' | 'engine'>;
@@ -94,7 +95,7 @@ export async function handleChecksFind(ctx: ServiceContext, params: ListParams):
   return (await look(ctx, project, false)).view;
 }
 
-export async function handleChecksTry(ctx: ServiceContext, params: ChecksTryParams, act: Act | null = null): Promise<ChecksTried> {
+export async function handleChecksTry(ctx: ServiceContext, params: ChecksTryParams, act: Act | null = null, keeper: JournalKeeper | null = null): Promise<ChecksTried> {
   const project = requireProject(ctx.db, params);
   if (act) act.projectId = project.projectId;
   refuseUnaccepted(ctx.db, project);
@@ -104,8 +105,24 @@ export async function handleChecksTry(ctx: ServiceContext, params: ChecksTryPara
   }
   if (view.found.length === 0) throw new VigivelaError('invalid_request', 'Nothing was run: there is nothing to try.');
   const { source, directories } = ctx.wall.builtFrom();
-  return ctx.engine.tryChecks(project.projectId, view.found, start, { shown: directories, bySetup: source !== 'environment' }, (tryId) =>
-    act?.record(ctx.db, { tryId, commit: view.commit, commands: view.found.map(({ name, run }) => ({ name, run })) }),
+  // The saving is an act of its own, of the same person: it comes minutes later, and may be refused.
+  const save = (tried: ChecksTried): string[] => {
+    const saving = act && keeper ? keeper.open('checks.accept', act.caller) : null;
+    if (act && saving) Object.assign(saving, { admitted: act.admitted, via: act.via, requester: act.requester });
+    try {
+      return saveTried(ctx, project, tried, saving);
+    } catch (error) {
+      if (saving) keeper?.refused(saving, error);
+      throw error;
+    }
+  };
+  return ctx.engine.tryChecks(
+    project.projectId,
+    view.found,
+    start,
+    { shown: directories, bySetup: source !== 'environment' },
+    (tryId) => act?.record(ctx.db, { tryId, commit: view.commit, commands: view.found.map(({ name, run }) => ({ name, run })) }),
+    params.save ? save : undefined,
   );
 }
 

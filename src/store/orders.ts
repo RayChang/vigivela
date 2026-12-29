@@ -5,8 +5,10 @@ import {
   type PendingDecision,
 } from '../core/contracts.ts';
 import type { Waits } from '../core/causes.ts';
+import { VigivelaError } from '../core/errors.ts';
 import type { OrderId, ProjectId } from '../core/ids.ts';
 import type { Database } from './database.ts';
+import { isBeingRemoved } from './removals.ts';
 
 export interface OrderRow {
   orderId: OrderId;
@@ -92,6 +94,8 @@ export type NewOrder = Pick<
   Partial<Pick<OrderRow, 'continues'>>;
 
 export function insertOrder(db: Database, order: NewOrder): void {
+  // What came before it took time (the remote is asked first), and the owner agreed to delete a number of orders.
+  if (isBeingRemoved(db, order.projectId)) throw new VigivelaError('project_not_registered', 'Nothing was placed: this project is being removed at this moment.', { projectId: order.projectId });
   db.query(
     `INSERT INTO orders (order_id, project_id, revision, state_version, state, source_kind, source_interface,
        requester, original_request, continues, created_at, updated_at)
