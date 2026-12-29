@@ -429,7 +429,10 @@ test.skipIf(!hasScript)('the requests are made with the program that is ready: p
       terminal.send(`${answer}\n`);
     }
     await terminal.waitFor(/requests are made with: gh/);
-    await terminal.end(2_000);
+    // The last question is answered too: an end of the input that comes before it is asked is lost on a Mac.
+    await terminal.waitFor(/work[\s\S]*\[Y\/n\]/);
+    terminal.send('n\n');
+    assert.equal((await terminal.end()).code, 0);
   } finally {
     server.stop();
   }

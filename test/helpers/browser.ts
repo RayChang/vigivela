@@ -36,7 +36,9 @@ interface Told {
 
 // `profile`: an empty directory of the test's.
 export async function openTab(browser: string, profile: string): Promise<Tab> {
-  const child = spawn(browser, ['--headless=new', '--no-sandbox', '--disable-gpu', '--no-first-run', '--remote-debugging-port=0', '--window-size=1440,900', '--lang=en-US', `--user-data-dir=${profile}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  // A Mac takes the language of the page from its own settings, unless --accept-lang names one.
+  // The tests have a home of their own, where a Mac finds no keychain: without the mock one the browser waits for a person.
+  const child = spawn(browser, ['--headless=new', '--use-mock-keychain', '--no-sandbox', '--disable-gpu', '--no-first-run', '--remote-debugging-port=0', '--window-size=1440,900', '--lang=en-US', '--accept-lang=en-US', `--user-data-dir=${profile}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const ended = new Promise<void>((resolve) => child.once('exit', () => resolve()));
   const address = await new Promise<string>((resolve, reject) => {
     let said = '';

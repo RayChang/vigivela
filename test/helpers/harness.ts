@@ -246,16 +246,20 @@ export function openTerminal(sandbox: Sandbox, cwd: string, args: string[]): Ter
   // pair is not: a cat between them gives it one. When the input ends, cat ends, and script types ^D, as a person
   // would; what the test typed before was answered to the question shown, so nothing is waiting behind it.
   const child = BSD_SCRIPT
-    ? spawn('/bin/sh', ['-c', 'cat=$1; script=$2; shift 2; "$cat" | "$script" -q /dev/null "$@"', 'sh', Bun.which('cat') ?? '/bin/cat', script, CLI, ...args], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
+    ? spawn('/bin/sh', ['-c', 'cat=$1; script=$2; shift 2; "$cat" | "$script" -q /dev/null "$@"', 'sh', Bun.which('cat') ?? '/bin/cat', script, CLI, ...args], { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
     : spawn(script, ['-qec', command, '/dev/null'], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
   let shown = '';
   let cursor = 0;
   child.stdout.on('data', (chunk: Buffer) => (shown += chunk.toString('utf8')));
   child.stdin.on('error', () => {});
   const closed = new Promise<number | null>((resolve) => child.once('close', (code) => resolve(code)));
-  cleanups.push(async () => {
-    child.kill('SIGKILL');
-  });
+  // On a Mac the shell leads a group of its own: killed alone it would leave script and the program behind, for good.
+  const kill = (): void => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    if (BSD_SCRIPT && child.pid !== undefined && child.pid > 1) process.kill(-child.pid, 'SIGKILL');
+    else child.kill('SIGKILL');
+  };
+  cleanups.push(async () => kill());
   return {
     transcript: () => shown,
     waitFor: async (pattern, timeoutMs = 15_000) => {
@@ -277,7 +281,7 @@ export function openTerminal(sandbox: Sandbox, cwd: string, args: string[]): Ter
     send: (text) => void child.stdin.write(text),
     end: async (timeoutMs = 15_000) => {
       child.stdin.end();
-      const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+      const timer = setTimeout(kill, timeoutMs);
       const code = await closed;
       clearTimeout(timer);
       return {
