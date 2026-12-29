@@ -1,18 +1,71 @@
 // The page of one order: its six stages on a canvas, and the records of one of them beside it.
-import { useEffect, type ReactNode } from 'react';
-import type { OrderPage } from '../../core/page-views.ts';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { OrderPage, Stage } from '../../core/page-views.ts';
+import { Link, projectAddress } from '../address.tsx';
+import { Badge } from '../parts.tsx';
 import { useAsked } from '../service.ts';
 import type { Language, Words } from '../words.ts';
+import { ORDER_WORDS } from '../words/order.ts';
+import { clock, standing } from '../words/standing.ts';
+import { Ago } from './bits.tsx';
+import { Canvas } from './canvas.tsx';
+import { atStage } from './canvas-map.ts';
+import { Detail } from './detail.tsx';
+import { Panel } from './panel.tsx';
+import { Steps } from './record.tsx';
 
 // Its request may be merged at the remote, which the service looks at when it is asked for the order.
 const EVERY_MS = 20_000;
 
-export function Order({ projectId, orderId, onCalled, words }: { projectId: string; orderId: string; onCalled: (is: { orderId: string; called: string }) => void; words: Words; language: Language }): ReactNode {
+export function Order({ projectId, orderId, onCalled, words, language }: { projectId: string; orderId: string; onCalled: (is: { orderId: string; called: string }) => void; words: Words; language: Language }): ReactNode {
   const page = useAsked<OrderPage>('order.page', { projectId, orderId }, EVERY_MS);
   const called = page.data?.row.called;
   useEffect(() => {
     if (called !== undefined) onCalled({ orderId, called });
   }, [orderId, called, onCalled]);
-  if (page.data === null) return <p className="reading">{typeof page.trouble === 'object' && page.trouble !== null ? page.trouble.said : words.loading}</p>;
-  return <pre>{JSON.stringify(page.data.stages, null, 1)}</pre>;
+  if (page.data === null) {
+    if (typeof page.trouble !== 'object' || page.trouble === null) return <p className="reading">{words.loading}</p>;
+    return (
+      <section className="empty">
+        <h1>{words.notThere}</h1>
+        <p>{page.trouble.said}</p>
+        <Link to={projectAddress(projectId)} className="to-project">{ORDER_WORDS[language].toProject}</Link>
+      </section>
+    );
+  }
+  return <Shown page={page.data} words={words} language={language} />;
+}
+
+function Shown({ page, words, language }: { page: OrderPage; words: Words; language: Language }): ReactNode {
+  const own = ORDER_WORDS[language];
+  const { row } = page;
+  // Null follows the order as it goes on.
+  const [picked, setPicked] = useState<Stage | null>(null);
+  const shown = picked ?? atStage(page.stages);
+  const records = useRef<HTMLElement>(null);
+  const why = standing(row, language);
+  const pick = (stage: Stage): void => {
+    setPicked(stage);
+    requestAnimationFrame(() => records.current?.scrollIntoView({ block: 'nearest' }));
+  };
+  return (
+    <div className="order">
+      <header className="order-head">
+        <h1>{row.called}</h1>
+        <p>
+          <Badge stands={row.stands} words={words} />
+          {why !== null && <span className="why">{why}</span>}
+          <span className="dim">{own.placed(clock(row.createdAt, language), '\0').split('\0')[0]}<Ago at={row.createdAt} language={language} /></span>
+        </p>
+      </header>
+      <Panel page={page} words={words} language={language} picked={shown} records={records} />
+      <div className="order-main">
+        <Canvas page={page} words={words} language={language} picked={shown} onPick={pick} />
+        <div className="order-below">
+          <Steps page={page} language={language} />
+          <Detail page={page} language={language} />
+        </div>
+      </div>
+    </div>
+  );
 }

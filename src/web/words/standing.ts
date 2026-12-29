@@ -60,11 +60,14 @@ const WAITS: Record<string, Both> = {
   executor_error: { en: 'the AI ended with an error', zh: 'AI 出錯了' },
 };
 
+// Null for a cause that is none of those, such as an order that is only about to begin.
+export const waitsFor = (cause: string | null, language: Language): string | null => (cause !== null && Object.hasOwn(WAITS, cause) ? (WAITS[cause]?.[language] ?? null) : null);
+
 // Beside the label of a row's state: why it stands still, or the stage it is at.
 export function standing(row: Pick<OrderRowView, 'stands' | 'cause' | 'at' | 'state'>, language: Language): string | null {
   if (row.stands !== 'waiting' && row.stands !== 'working') return null;
-  const known = row.cause === null ? undefined : WAITS[row.cause];
-  if (known) return known[language];
+  const known = waitsFor(row.cause, language);
+  if (known !== null) return known;
   if (row.stands === 'waiting') return language === 'zh' ? '等你處理' : 'a decision of yours';
   return row.at === null ? null : STAGE_NAMES[row.at][language];
 }
