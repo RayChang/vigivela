@@ -9,7 +9,8 @@ import { findingsToShow, Machine } from './machine.tsx';
 import { Order } from './order/order.tsx';
 import { Command, Icon, type IconName } from './parts.tsx';
 import { Project } from './project.tsx';
-import { colorsOf, nameOf, Projects } from './projects.tsx';
+import { nameOf, Projects } from './projects.tsx';
+import { colorsOf } from './colors.ts';
 import { act, enter, useAsked, useStanding } from './service.ts';
 import { TAGS, WORDS, type Language, type Words } from './words.ts';
 

@@ -4,6 +4,7 @@ import type { MachineSettingsView, ProjectSummary } from '../core/contracts.ts';
 import { STAGES, type OrderRowView, type ProjectOverview, type ProjectsPage } from '../core/page-views.ts';
 import { Link, orderAddress, projectAddress } from './address.tsx';
 import { CardFigures } from './figures/figures.tsx';
+import { colorsOf } from './colors.ts';
 import { Remove } from './removing/removing.tsx';
 import { barOf, needFirst, type Bar } from './orders.ts';
 import { AGENTS, Badge, Command, Icon, Mark, placeOf, Spin, useNow, type IconName, type Stands } from './parts.tsx';
@@ -15,11 +16,6 @@ import { act, useStanding } from './service.ts';
 import { since, TAGS, type Language, type Words } from './words.ts';
 
 export const nameOf = (project: ProjectSummary): string => project.root.split('/').at(-1) || project.root;
-
-// None is orange, which says "you" everywhere on the page.
-const COLORS = ['#6a4df4', '#0b8aa3', '#a8741a', '#c03a86', '#3d7a2e', '#4a63c9', '#7a5a45', '#5c6b80'];
-// By the order they were registered in, which their IDs sort by: a new one takes the next colour and changes no other's.
-export const colorsOf = (list: ProjectSummary[]): Map<string, string> => new Map(list.map((p) => p.projectId).sort().map((id, i) => [id, COLORS[i % COLORS.length] as string]));
 
 const isOpen = ({ orders }: ProjectSummary): boolean => orders.waiting + orders.working > 0;
 const rank = (p: ProjectSummary): number => (p.orders.waiting > 0 ? 0 : p.orders.working > 0 ? 1 : p.orders.total > 0 ? 2 : 3);

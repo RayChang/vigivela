@@ -1,7 +1,10 @@
-// What the pages of the projects do with a list of orders before they draw it (src/web/orders.ts).
+// What the pages of the projects do with a list of orders before they draw it (src/web/orders.ts), and the colour a project
+// is known by (src/web/colors.ts).
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
+import type { ProjectId } from '../../src/core/ids.ts';
 import type { OrderRowView, Stands } from '../../src/core/page-views.ts';
+import { colorsOf } from '../../src/web/colors.ts';
 import { barOf, choicesOf, countsOf, filtered, needFirst, showOf } from '../../src/web/orders.ts';
 
 const row = (orderId: string, stands: Stands, called = orderId, series: string | null = null): OrderRowView =>
@@ -33,4 +36,15 @@ test('where an order ended is red only for one that failed', () => {
   assert.equal(barOf('stopped', 'failed'), 'failed');
   assert.equal(barOf('stopped', 'cancelled'), 'cancelled');
   assert.equal(barOf('paused', 'working'), 'paused');
+});
+
+test('a project keeps its colour when a newer one is added, and all are different as long as there are enough', () => {
+  const list = ['prj_01A', 'prj_02B', 'prj_03C', 'prj_04D', 'prj_05E', 'prj_06F', 'prj_07G', 'prj_08H', 'prj_09J'].map((projectId) => ({ projectId }) as { projectId: ProjectId });
+  for (let n = 1; n <= list.length; n += 1) {
+    const colors = colorsOf(list.slice(0, n).reverse());
+    assert.equal(new Set(colors.values()).size, Math.min(n, 8));
+    for (const [id, color] of colorsOf(list.slice(0, n - 1))) assert.equal(colors.get(id), color);
+  }
+  // Alone, a project has the colour of its own ID, whoever was there before it.
+  assert.equal(colorsOf(list.slice(0, 1)).get('prj_01A'), colorsOf(list).get('prj_01A'));
 });
