@@ -12,6 +12,8 @@ Agreed by the user on 2026-12-29 ("前三項照建議定案", then "訂單標題
 
 ## Implementation specification
 
+7, and the rows `dashboard`, `projects` and `config dashboard` of 8, are in since slice 1, with a paragraph on the page and the setting in "Machine settings". That `page` joins the interface names goes in with slice 3, when it first acts.
+
 6. **The journal.** "which is never changed or deleted" becomes "which is never changed, and is deleted only with the project it belongs to, when the owner removes that project".
 7. **Control token.** `page` joins the interface names. New paragraph after it, "The page's key": what section 2 of `design.md` says, in short.
 8. **Commands.** New rows: `vigivela dashboard`, `vigivela projects`, `vigivela project remove`, `vigivela config dashboard`, `vigivela config language`.

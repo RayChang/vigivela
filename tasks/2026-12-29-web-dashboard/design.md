@@ -107,6 +107,8 @@ Every page has the same frame: a side bar (what waits for you, all projects, eac
 
 The last field adds a project.
 
+**This machine** (`/machine`; the user, 2026-12-29: whether `setup` belongs on the page, and "好" to this). What `doctor` says of the machine, in four groups: the wall, the AI, telling you, the service and the page. It only looks. Each finding that needs something has the command to copy, and a button looks again. Setting up, signing in and naming keys stay in the terminal: a sign-in runs the agent's own program there. The box at the foot of the side bar leads here and says how many things are to be put right. In Chinese each finding is said in a sentence of the page's own, by its name (`MACHINE_FINDINGS`), with the service's words one click away; the types see to it that none is missing. On a machine that was never set up, the list of projects says so on top, with `vigivela setup`.
+
 **A project** (`/p/<project>`), "orders": the orange strip where one waits; the state of the orders, the completion rate, tokens by day, cost; then all orders, with state labels, filter and search, and six small bars for how far each came. No canvas. That orders belong to one series, or that one depends on another, is said in their rows. The state labels are five: needs you, running, done, failed, cancelled. The word for a finer state (waiting for a limit, queued behind another) stands in the row. "Usage and cost" is the second tab. Where the model of an order was not recorded, as in orders before that was kept, the page says so and shows no cost. A project without orders shows the three steps to its first one.
 
 **An order** (`/p/<project>/o/<order>`). Six cards, one for each step: draft, cross-check, work, review, delivery, merge, each with its state, its time, how often it ran. A dashed line from review back to work carries the times it was sent back. The project's checks and the second reader hang below the review, each with its result. A click on a card shows that step's records in the panel at the side. Below: every step from the recorded events with its time; the points of the review, with what was run told apart from what was compared and what was only read; usage; the request; the report. There is no percentage within a step, as nothing measures one: the page says since when, which attempt, and which checks the worker has run so far.
@@ -182,9 +184,9 @@ English and Traditional Chinese, by the browser's language, with a switch. The w
 
 One branch and one release; each slice is usable by itself.
 
-1. The server: the port, the ticket and the key, its own list of requests, who may write (`page` as an interface, "only reads without a wall"), the setting, `vigivela dashboard`, `doctor`. Projects by ID. The frame in both languages, light and dark, and the list of projects with names, counts and state, read only.
-2. An order's canvas, its steps; a project's orders with labels and filter; `changes.since`.
-3. What waits for a person: every cause, the orange strips, `choices`, and the language setting with titles and questions.
+1. The server: the port, the ticket and the key, its own list of requests, the setting, `vigivela dashboard`, `doctor`. The frame in both languages, light and dark, the list of projects with names, counts and state, and "This machine", all read only.
+2. The glass controls and Tailwind, which nothing needs before. Projects by ID. An order's canvas, its steps; a project's orders with labels and filter; `changes.since`.
+3. Who may write (`page` as an interface, "only reads without a wall"), with the first thing it writes. What waits for a person: every cause, the orange strips, `choices`, and the language setting with titles and questions.
 4. Usage by model, cost, charts, and the bars and figures on the list and on a project's page.
 5. Adding a project, with the chooser; `init` proposes `gh` or `glab` by the same rule.
 6. Removing one, in the CLI and on the page.
@@ -207,7 +209,15 @@ The user has seen most of these in the sketch and did not object; none was agree
 
 ## Not known yet
 
-- Whether the program with the page builds and runs on the Mac, and with Bun 1.3.14: only Bun 1.4.5 on Linux was tried.
-- Whether a walled process can reach the port at all, on Linux or on the Mac. The key protects either way; slice 1 tries it.
+- Whether the program with the page builds and runs on the Mac: only Linux was tried.
+- Whether a browser installed as a snap or a flatpak may read the file that leads it to the page. The printed address is the way out.
 - How the glass behaves on a weak graphics card. The library falls back to plain CSS (read).
 - How the list of projects reads with many open orders. The sketch shows two in one project; from the sixth on, a project's card names the rest as a number that leads to its page. Several strips at once are not drawn either.
+
+## Found while building slice 1
+
+- **The wall keeps the port away.** The drills of both walls hold a listener on `127.0.0.1` of the machine and a process behind the wall that does not reach it (`drill-walls.test.ts`, `drill-sandbox-runtime.test.ts`), on Linux and on the Mac. The page's port is one like it.
+- **Bun 1.3.14 goes on answering open connections** after `server.stop()` followed by `server.stop(true)`; `stop(true)` at once ends them, there and in 1.4.5. The unit test caught it.
+- `machine.show` carries where the page is, so there is no request for it alone.
+- The services of the tests and of the live scripts serve no page (`VIGIVELA_DASHBOARD=off`), or they would take the owner's port.
+- The `ssh -L` line names a port 10,000 higher on the other machine, which has a Vigivela of its own on 8485.
