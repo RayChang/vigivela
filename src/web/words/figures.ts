@@ -6,6 +6,8 @@ const en = {
   // The card of a project in the list.
   bars: 'Each bar is an order; the taller, the more tokens.',
   lastBars: (n: number) => `The last ${n} orders. The taller a bar, the more tokens.`,
+  notLately: (n: number) => `The last ${n} orders used nothing that was measured.`,
+  notMeasured: (n: number) => `${n === 1 ? 'One call was' : `${n} calls were`} made, and no use was measured.`,
   orderBar: (title: string, state: string, tokens: string) => `${title}: ${state}, ${tokens} tokens`,
   chart: 'Orders by tokens used',
   completion: 'Completion rate',
@@ -60,6 +62,8 @@ const en = {
 const zh: typeof en = {
   bars: '每根是一張訂單，越高用掉越多 token。',
   lastBars: (n) => `最近 ${n} 張訂單，越高用掉越多 token。`,
+  notLately: (n) => `最近 ${n} 張訂單沒量到用量。`,
+  notMeasured: (n) => `呼叫過 ${n} 次，但沒量到用量。`,
   orderBar: (title, state, tokens) => `${title}：${state}，${tokens} token`,
   chart: '每張訂單的 token 用量',
   completion: '完成率',

@@ -1,6 +1,6 @@
 // The points of the review, what was used, what was asked for, and how it ended.
 import { useState, type ReactNode } from 'react';
-import { USAGE_PHASES, type Criterion, type CriterionReview, type DeliveryReport, type UsagePhase } from '../../core/contracts.ts';
+import type { Criterion, CriterionReview, DeliveryReport } from '../../core/contracts.ts';
 import type { OrderPage } from '../../core/page-views.ts';
 import { Tabs } from '../glass.tsx';
 import { Icon, type IconName } from '../parts.tsx';
@@ -114,21 +114,19 @@ function Bars({ rows, language }: { rows: { name: string; tokens: number | null 
 function Usage({ page, own, language }: { page: OrderPage; own: OrderWords; language: Language }): ReactNode {
   const { usage } = page;
   if (usage.calls === 0) return <p className="dim">{own.noUsage}</p>;
-  const phases = USAGE_PHASES.filter((p: UsagePhase) => usage.byPhase[p].calls > 0).map((p) => ({ name: own.phases[p], tokens: usage.byPhase[p].knownTokens }));
+  const steps = usage.steps.filter((s) => s.calls > 0).map((s) => ({ name: own.steps[s.step], tokens: s.tokens }));
   // A model whose program told no count is named without one, never as nothing.
-  const models = (usage.models?.byModel ?? []).map((m) => {
-    const told = [m.freshInputTokens, m.outputTokens, m.cacheReadTokens, m.cacheWriteTokens].filter((n) => n !== null);
-    return { name: m.model, tokens: told.length === 0 ? null : told.reduce((sum, n) => sum + n, 0) };
-  });
-  const unnamed = usage.models ? usage.models.unnamedCalls : usage.calls;
+  const models = usage.models.map((m) => ({
+    name: m.model,
+    tokens: m.tokens === 0 && [m.freshInputTokens, m.outputTokens, m.cacheReadTokens, m.cacheWriteTokens].every((n) => n === null) ? null : m.tokens,
+  }));
+  if (usage.unnamed.tokens > 0) models.push({ name: own.unnamed, tokens: usage.unnamed.tokens });
   return (
     <>
-      <p className="big">{tokensSaid(usage.knownTokens, language)}<small> {own.tokens} · {own.callCount(usage.calls)}</small></p>
+      <p className="big">{tokensSaid(usage.tokens, language)}<small> {own.tokens} · {own.callCount(usage.calls)}</small></p>
       {usage.unmeasuredCalls > 0 && <p className="dim">{own.unmeasured(usage.unmeasuredCalls)}</p>}
-      {phases.length > 0 && <><h3>{own.byPhase}</h3><Bars rows={phases} language={language} /></>}
-      <h3>{own.byModel}</h3>
-      {models.length > 0 && <Bars rows={models} language={language} />}
-      {unnamed > 0 && <p className="dim">{own.unnamed(unnamed)}</p>}
+      {steps.length > 0 && <><h3>{own.byStep}</h3><Bars rows={steps} language={language} /></>}
+      {models.length > 0 && <><h3>{own.byModel}</h3><Bars rows={models} language={language} /></>}
     </>
   );
 }

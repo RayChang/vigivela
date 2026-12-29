@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { programAdvice, programFor } from '../../src/cli/where.ts';
 import type { ChecksTried, InitOffer, ProgramFound, TriedCheck } from '../../src/core/contracts.ts';
 import { lookForProgram, programsFor, type OfferedRemote } from '../../src/engine/programs.ts';
+import { beginRemoval } from '../../src/store/removals.ts';
 import { foldersIn, saveTried } from '../../src/service/adding.ts';
 import { requireProject, type ServiceContext } from '../../src/service/handlers.ts';
 import { openDatabase, type Database } from '../../src/store/database.ts';
@@ -176,5 +177,12 @@ test('the checks that passed a trying are written to the file and accepted, only
 
   writeFileSync(file, readFileSync(file, 'utf8').replace('"a"', '"z"'));
   assert.throws(() => saveTried(ctx, project, { tryId: 'try_2', results: [tried('b', true)] }, null), /was changed while the commands ran/);
+
+  // Nor once the project is being removed: its folder stays as it is.
+  writeFileSync(file, readFileSync(file, 'utf8').replace('"z"', '"a"'));
+  const before = readFileSync(file, 'utf8');
+  beginRemoval(db, projectId, { orders: 0, actor: 'person:me', caller: null }, '2026-12-29T00:00:00.000Z');
+  assert.throws(() => saveTried(ctx, project, { tryId: 'try_3', results: [tried('b', true)] }, null), /being removed/);
+  assert.equal(readFileSync(file, 'utf8'), before);
   db.close();
 });

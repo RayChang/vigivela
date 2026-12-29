@@ -1,5 +1,5 @@
 // The words of the page of one order. The names of stages, states and causes are in standing.ts.
-import type { CriterionOutcome, UsagePhase } from '../../core/contracts.ts';
+import type { CriterionOutcome, UsageStep } from '../../core/contracts.ts';
 import type { Stage } from '../../core/page-views.ts';
 import type { Language } from '../words.ts';
 
@@ -133,12 +133,12 @@ const en = {
 
   tokens: 'tokens',
   callCount: (n: number) => `${n} ${n === 1 ? 'call' : 'calls'}`,
-  unmeasured: (n: number) => `${n} ${n === 1 ? 'call was' : 'calls were'} not measured.`,
-  byPhase: 'By step',
+  unmeasured: (n: number) => `${n} ${n === 1 ? 'call was' : 'calls were'} not measured in full, so the figures fall short by what is missing.`,
+  byStep: 'By step',
   byModel: 'By model',
-  unnamed: (n: number) => `The model was not recorded for ${n} ${n === 1 ? 'call' : 'calls'}.`,
+  unnamed: 'No model recorded',
   noUsage: 'Nothing was used yet.',
-  phases: { intake: 'Writing the order', execution: 'Work', review: 'Review', retry: 'Work again', negotiation: 'Looking over', evaluation: 'Second reader', arbitration: 'Deciding', resolution: 'Finding a way', renewal: 'Renewing a login' } satisfies Record<UsagePhase, string>,
+  steps: { draft: 'Draft', check: 'Cross-check', work: 'Work', again: 'Work again', review: 'Review', rest: 'The rest' } satisfies Record<UsageStep, string>,
 
   original: 'Your request',
   goal: 'Goal',
@@ -269,12 +269,12 @@ const zh: typeof en = {
 
   tokens: 'token',
   callCount: (n) => `${n} 次呼叫`,
-  unmeasured: (n) => `有 ${n} 次呼叫沒量到用量。`,
-  byPhase: '依步驟',
+  unmeasured: (n) => `有 ${n} 次呼叫沒有完整量到用量，所以上面的數字比實際少。`,
+  byStep: '依步驟',
   byModel: '依模型',
-  unnamed: (n) => `有 ${n} 次呼叫沒記錄模型。`,
+  unnamed: '沒記下模型',
   noUsage: '還沒有用量。',
-  phases: { intake: '寫訂單', execution: '執行', review: '驗收', retry: '重做', negotiation: '核對', evaluation: '另一個 AI 檢查', arbitration: '裁決', resolution: '找出路', renewal: '更新登入' },
+  steps: { draft: '擬訂單', check: '核對', work: '執行', again: '退回重做', review: '驗收', rest: '其他' },
 
   original: '你的需求',
   goal: '目標',

@@ -5,12 +5,11 @@ import { VigivelaError } from '../core/errors.ts';
 import type { AddingLook, But, Changes, FolderList, OrderCall, OrderPage, OrderRowView, ProjectPage, ProjectsPage, SeriesOnPage, Stage, WorkerCheck } from '../core/page-views.ts';
 import { parseAddingLook, parseFolder, parseMachineShowParams, parseOrderNamed, parseProjectNamed, type PageOnlyMethod } from '../core/protocol.ts';
 import { seriesOf, standingOf, toldAt } from '../engine/series.ts';
-import { summarizeUsage } from '../engine/usage.ts';
 import { listOpenBlocks } from '../store/blocks.ts';
 import { listCheckRuns } from '../store/checks.ts';
 import type { Database } from '../store/database.ts';
 import { orderTreeOf } from '../store/deliveries.ts';
-import { getQuestion, getRevision, listEvents, listOrderAttempts, listUsage } from '../store/engine.ts';
+import { getQuestion, getRevision, listEvents, listOrderAttempts, listOrderUsage } from '../store/engine.ts';
 import { getReport, listReviews } from '../store/execution.ts';
 import { getOrder, getOrderById, listOrders, type OrderRow } from '../store/orders.ts';
 import type { OrderId } from '../core/ids.ts';
@@ -20,7 +19,7 @@ import { listRoleCalls } from '../store/roles.ts';
 import { placeInSeries, placesOf, withSeries } from '../store/series.ts';
 import { calledOf, describeState, projectSummary, requireProject, standsOf, statusOf, type ServiceContext } from './handlers.ts';
 import { foldersIn, lookAtFolder } from './adding.ts';
-import { barsOf, tokensByOrder, usageOf } from './figures.ts';
+import { barsOf, tally, tokensByOrder, usageOf } from './figures.ts';
 import { wayOf, type Way } from './steps.ts';
 
 export function answerPageOnly(ctx: ServiceContext, method: PageOnlyMethod, body: unknown): Changes | ProjectsPage | ProjectPage | Promise<OrderPage | FolderList | AddingLook> {
@@ -135,13 +134,13 @@ async function orderPage(ctx: ServiceContext, project: ProjectRow, orderId: stri
   await ctx.watched.refresh([found]);
   const row = getOrder(ctx.db, project.projectId, orderId) ?? found;
   const way = wayFor(ctx, row);
-  const usage = summarizeUsage(listUsage(ctx.db, row.orderId));
+  const { tokens, calls, unmeasuredCalls, steps, models, unnamed } = tally(listOrderUsage(ctx.db, row.orderId));
   const { projectId, root, missing, delivery } = projectSummary(ctx, project);
   const status: OrderStatus = statusOf(ctx, row);
   const report: DeliveryReport | null = getReport(ctx.db, row.orderId) ?? null;
   return {
     project: { projectId, root, missing, delivery },
-    row: rowView(ctx, row, usage.knownTokens, way),
+    row: rowView(ctx, row, tokens, way),
     status,
     series: seriesOnPage(ctx, row),
     stages: way.stages,
@@ -150,7 +149,7 @@ async function orderPage(ctx: ServiceContext, project: ProjectRow, orderId: stri
     moments: way.moments,
     calls: callsOf(ctx.db, row.orderId),
     workerChecks: workerChecksOf(ctx.db, row.orderId),
-    usage,
+    usage: { tokens, calls, unmeasuredCalls, steps, models, unnamed },
     report,
   };
 }

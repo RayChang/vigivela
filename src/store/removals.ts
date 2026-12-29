@@ -2,6 +2,7 @@
 // stands from the moment its owner confirmed until nothing of the project is left, and the guards against deleting let go
 // only of what belongs to a project that has such a row.
 import type { JournalCaller } from '../core/contracts.ts';
+import { VigivelaError } from '../core/errors.ts';
 import type { ProjectId } from '../core/ids.ts';
 import type { Database } from './database.ts';
 
@@ -34,6 +35,12 @@ export function beginRemoval(db: Database, projectId: string, { orders, actor, c
 }
 
 export const isBeingRemoved = (db: Database, projectId: string): boolean => db.query('SELECT 1 FROM removals WHERE project_id = ?').get(projectId) !== null;
+
+// For what is written down after a wait: the project may have been removed meanwhile, or is being removed.
+export function stillThere(db: Database, projectId: string): void {
+  if (!isBeingRemoved(db, projectId) && db.query('SELECT 1 FROM projects WHERE project_id = ?').get(projectId) !== null) return;
+  throw new VigivelaError('project_not_registered', 'Nothing was changed: this project has just been removed, or is being removed at this moment.', { projectId });
+}
 
 export function listRemovals(db: Database): Removal[] {
   return db

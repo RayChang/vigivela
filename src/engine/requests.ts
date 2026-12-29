@@ -384,6 +384,7 @@ export class Requests {
       there: tip,
       added: await this.addedBySomebody(order, tip, await commitOf(this.rootOf(order.projectId), mainThere(remote, mainLine))),
       ...(address ?? {}),
+      ...(made?.address ? { closed: false } : {}),
       notOpened: made?.problem ?? null,
       problem: null,
       problemDetail: null,
@@ -414,7 +415,10 @@ export class Requests {
       if (program === null) return null;
       const signal = AbortSignal.any([this.stopping.signal, AbortSignal.timeout(CLOSE_TIMEOUT_MS)]);
       const done = 'problem' in program ? program : await closeRequest({ ...program, signal }, this.treeOf(order.orderId).goesTo);
-      if ('closed' in done) return done.closed;
+      if ('closed' in done) {
+        updateOrderRequest(this.db, order.orderId, { closed: true });
+        return done.closed;
+      }
       this.o.log(`order ${order.orderId}: its request at ${row.remote.name} was not closed: ${done.problem}`);
       return null;
     });
@@ -523,11 +527,13 @@ export class Requests {
       const told = 'problem' in program ? program : await findRequest(program, tree.goesTo);
       if (told !== null && 'problem' in told) this.o.log(`order ${orderId}: its request at ${row.remote.name} could not be looked at: ${told.problem}`);
       else if (told?.state === 'merged') return { commit: told.commit ?? at ?? there, how: 'told', there, added: there === row.there || at === null ? row.added : await this.addedBySomebody(order, there, at) };
-      else if (told?.state === 'closed') return 'closed';
-      else if (told !== null) updateOrderRequest(this.db, orderId, { address: told.address, opens: 'request', notOpened: null });
+      else if (told?.state === 'closed') {
+        updateOrderRequest(this.db, orderId, { closed: true });
+        return 'closed';
+      } else if (told !== null) updateOrderRequest(this.db, orderId, { address: told.address, opens: 'request', notOpened: null, closed: false });
       else if (row.opens !== 'request' && !gone) {
         const made = await this.opened(order, row, this.textOf(order));
-        updateOrderRequest(this.db, orderId, { ...(made?.address ?? {}), notOpened: made?.problem ?? null });
+        updateOrderRequest(this.db, orderId, { ...(made?.address ? { ...made.address, closed: false } : {}), notOpened: made?.problem ?? null });
       }
     }
     if (at === null) return null;

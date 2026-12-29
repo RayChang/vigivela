@@ -1,6 +1,6 @@
 // What the page the service serves reads by requests only it makes (PAGE_ONLY_METHODS in protocol.ts). The page comes out
 // of the same program as the service, so these shapes have no version and no reader but src/web/.
-import type { ClosureOutcome, ConfigView, DeliveryReport, HostingService, InitPreview, MachineDefaultExecutor, OrderState, OrderStatus, PolicyRules, ProjectSummary, SeriesPlaceView, TextIn, UsageSummary, UsageView } from './contracts.ts';
+import type { ClosureOutcome, ConfigView, DeliveryReport, HostingService, InitPreview, MachineDefaultExecutor, OrderState, OrderStatus, PolicyRules, ProjectSummary, SeriesPlaceView, TextIn, UsageView } from './contracts.ts';
 import type { OrderId, ProjectId } from './ids.ts';
 
 // The way of an order, from left to right.
@@ -144,7 +144,8 @@ export interface OrderPage {
   calls: OrderCall[];
   // Of the attempt under way, or of the last one.
   workerChecks: WorkerCheck[];
-  usage: UsageSummary;
+  // By the same count as the project's figures.
+  usage: Pick<UsageView, 'tokens' | 'calls' | 'unmeasuredCalls' | 'steps' | 'models' | 'unnamed'>;
   // Null while it is open.
   report: DeliveryReport | null;
 }

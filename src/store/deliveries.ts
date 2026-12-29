@@ -181,6 +181,8 @@ export interface OrderRequestRow {
   nextTry: string | null;
   clash: string[];
   gone: boolean;
+  // Its request was closed there without being merged.
+  closed: boolean;
   seen: OrderRequest['seen'];
 }
 
@@ -201,6 +203,7 @@ const REQUEST_COLUMNS = {
   nextTry: 'next_try',
   clash: 'clash',
   gone: 'gone',
+  closed: 'closed',
   seen: 'seen',
 } as const satisfies Partial<Record<keyof OrderRequestRow, string>>;
 
@@ -210,7 +213,7 @@ export function orderRequestOf(db: Database, orderId: string): OrderRequestRow |
   const row = db.query<Record<string, unknown>, [string]>('SELECT * FROM order_requests WHERE order_id = ?').get(orderId);
   if (!row) return undefined;
   const read = Object.fromEntries(Object.entries(REQUEST_COLUMNS).map(([name, column]) => [name, row[column]]));
-  return { ...read, orderId, remote: JSON.parse(String(row.remote)), clash: JSON.parse(String(row.clash)), gone: row.gone === 1 } as OrderRequestRow;
+  return { ...read, orderId, remote: JSON.parse(String(row.remote)), clash: JSON.parse(String(row.clash)), gone: row.gone === 1, closed: row.closed === 1 } as OrderRequestRow;
 }
 
 export function updateOrderRequest(db: Database, orderId: string, change: Partial<Omit<OrderRequestRow, 'orderId' | 'remote'>>): void {

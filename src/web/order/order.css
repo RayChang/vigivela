@@ -105,7 +105,7 @@
   /* One column: what the owner is to do, the picture, then what is on record. */
   .order{display:flex;flex-direction:column;flex:none;gap:14px;padding:14px 16px 18px;overflow-wrap:anywhere}
   .order-side,.order-main{display:contents}
-  .order-canvas{order:1}.stage-records{order:2;margin-top:4px}.order-below{order:3}
+  .stage-records{margin-top:4px}
   .order-head{padding:0;border-bottom:0}
 }
 @media (max-width:560px){

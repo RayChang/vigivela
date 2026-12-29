@@ -61,7 +61,7 @@ This is about each order that begins at once; those that depend on others begin 
 - **It is held up or closed.** Tell the user why, and what they can do.
 - **It has started.** This order is done with.
 
-After an answer or a yes, wait again. Once all of these have started, tell the user the IDs, that they can close this conversation, and what is still to come: which orders begin after which, and which saved ones wait for what. They can also follow all of it in their browser, and answer and decide there: `vigivela dashboard`, in their own terminal. Where `vigivela submit` ended by saying that nothing tells them when an order needs them, say that too, with how they find out.
+After an answer or a yes, wait again. Once all of these have started, tell the user the IDs, that they can close this conversation, and what is still to come: which orders begin after which, and which saved ones wait for what. They can also follow all of it in their browser, and answer and decide there where a sandbox wall is in force: `vigivela dashboard`, in their own terminal. Where `vigivela submit` ended by saying that nothing tells them when an order needs them, say that too, with how they find out.
 
 Go on watching an order only when the user asks for that: `vigivela wait <order ID>` ends when it needs them, when its result is ready to be merged, or when it is closed.
 

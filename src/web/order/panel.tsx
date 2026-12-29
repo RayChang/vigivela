@@ -1,4 +1,4 @@
-// The panel at the side: what to do, or that there is nothing to do, and then the records of one stage.
+// The panel at the side: what to do, or that there is nothing to do; and the records of one stage.
 import type { ReactNode, Ref } from 'react';
 import type { OrderPage, Stage } from '../../core/page-views.ts';
 import { Link, orderAddress } from '../address.tsx';
@@ -18,11 +18,12 @@ interface Said {
   language: Language;
 }
 
-export function Panel({ page, words, language, picked, records }: Said & { picked: Stage; records: Ref<HTMLElement> }): ReactNode {
+// `children`: the records, where they stand in it.
+export function Panel({ page, words, language, children }: Said & { children: ReactNode }): ReactNode {
   return (
     <aside className="order-side" aria-label={ORDER_WORDS[language].nextPanel}>
       {page.row.stands === 'waiting' ? <NextStep page={page} words={words} language={language} /> : <Calm page={page} words={words} language={language} />}
-      <StageRecords key={picked} stage={picked} page={page} words={words} language={language} records={records} />
+      {children}
     </aside>
   );
 }
@@ -77,7 +78,7 @@ function AtWork({ who, from, language }: { who: string; from: string; language: 
   return <>{before}<Lasting from={from} language={language} />{after}</>;
 }
 
-function StageRecords({ stage: name, page, words, language, records }: Said & { stage: Stage; records: Ref<HTMLElement> }): ReactNode {
+export function StageRecords({ stage: name, page, words, language, records }: Said & { stage: Stage; records: Ref<HTMLElement> }): ReactNode {
   const own = ORDER_WORDS[language];
   const stage = page.stages.find((s) => s.stage === name);
   if (!stage) return null;

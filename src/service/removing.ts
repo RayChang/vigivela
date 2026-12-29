@@ -49,10 +49,13 @@ export function handleRemoval(ctx: ServiceContext, params: InProject): RemovalVi
     onlyHere: kept[0] === undefined ? null : { orders: kept.length, directory: dirname(dirname(kept[0])) },
     keys: keysOf(project.root),
     branches: trees.filter((tree) => tree.branchKept !== false).length,
-    requests: orders.filter((order) => {
-      const request = orderRequestOf(ctx.db, order.orderId);
-      return request !== undefined && request.sent !== null && request.seen === null && !request.gone;
-    }).length,
+    // Those known to have been opened there and not to be closed; the orders of a series share one.
+    requests: new Set(
+      trees.filter((tree) => {
+        const request = orderRequestOf(ctx.db, tree.orderId);
+        return request?.opens === 'request' && request.seen === null && !request.gone && !request.closed;
+      }).map((tree) => tree.goesTo),
+    ).size,
   };
 }
 

@@ -150,6 +150,7 @@ export function Canvas({ page, words, language, picked, onPick }: Said & { picke
     setStood(here);
     setHanded({ from: stood, to: here });
   }
+  const over = handed && wires.find((wire) => wire.from === handed.from && wire.to === handed.to);
   const zoom = (factor: number): void => setChosen(zoomedAbout(camera, factor, [frame.w / 2, frame.h / 2]));
 
   // The wheel scrolls the page; with ctrl or cmd held it zooms, which only a listener that is not passive may take.
@@ -227,7 +228,7 @@ export function Canvas({ page, words, language, picked, onPick }: Said & { picke
         dragged.current = false;
       }}
     >
-      <div className={`world ${ready ? 'ready' : ''}`} style={{ transform: `translate(${camera.x}px,${camera.y}px) scale(${camera.k})` }}>
+      <div className={`world ${ready ? 'ready' : ''}`} style={{ transform: `translate(${camera.x}px,${camera.y}px) scale(${camera.k})` }} onAnimationEnd={(event) => event.animationName === 'arrive' && setHanded(null)}>
         <svg className="wires" aria-hidden="true">
           {wires.map((wire) => (
             <g key={`${wire.from}-${wire.to}-${wire.look}`} className={`wire ${wire.look}`}>
@@ -246,10 +247,10 @@ export function Canvas({ page, words, language, picked, onPick }: Said & { picke
           return (
             <Fragment key={id}>
               {(wire.look === 'live' || wire.look === 'wait') && MOTES.map((n) => <i key={n} className={`mote ${wire.look}`} style={{ ...at, '--n': n } as CSSProperties} />)}
-              {handed?.from === wire.from && handed.to === wire.to && <i className="mote handed" style={at} />}
             </Fragment>
           );
         })}
+        {over && <i className="mote handed" style={{ offsetPath: `path("${over.d}")` }} />}
         {page.stages.map((stage, i) => spot(stage.stage, i, <StageCard stage={stage} picked={picked === stage.stage} here={here === stage.stage} arrived={handed?.to === stage.stage} onPick={() => onPick(stage.stage)} page={page} words={words} language={language} />))}
         {checks.map((check, i) => spot(check.id, 6 + i, <CheckCard check={check} waits={page.row.cause === 'judgment_pending'} language={language} />))}
       </div>

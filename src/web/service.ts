@@ -124,7 +124,7 @@ export function useAsked<T>(method: PageMethod, params: unknown, everyMs: number
   const sent = JSON.stringify(params);
   const name = `${method} ${sent}`;
   const [found, setFound] = useState<{ name: string; data: T } | null>(null);
-  const [trouble, setTrouble] = useState<Asked<T>['trouble']>(null);
+  const [wrong, setWrong] = useState<{ name: string; trouble: Asked<T>['trouble'] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [turn, setTurn] = useState(0);
   const text = useRef('');
@@ -154,10 +154,10 @@ export function useAsked<T>(method: PageMethod, params: unknown, everyMs: number
           text.current = now;
           setFound({ name, data });
         }
-        setTrouble(null);
+        setWrong(null);
       } catch (error) {
         if (over) return;
-        setTrouble(troubleOf(error));
+        setWrong({ name, trouble: troubleOf(error) });
       }
       asking = false;
       setBusy(false);
@@ -183,5 +183,5 @@ export function useAsked<T>(method: PageMethod, params: unknown, everyMs: number
       document.removeEventListener('visibilitychange', read);
     };
   }, [method, sent, name, everyMs, follows, turn]);
-  return { data: found?.name === name ? found.data : null, trouble, busy, again: () => setTurn((n) => n + 1) };
+  return { data: found?.name === name ? found.data : null, trouble: wrong?.name === name ? wrong.trouble : null, busy, again: () => setTurn((n) => n + 1) };
 }

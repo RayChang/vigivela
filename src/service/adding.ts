@@ -16,6 +16,7 @@ import { withTried } from '../project/found-checks.ts';
 import { basicPoliciesFor, readPolicyFile } from '../project/policy-file.ts';
 import type { Act } from '../store/journal.ts';
 import { listProjects, type ProjectRow } from '../store/projects.ts';
+import { stillThere } from '../store/removals.ts';
 import { checksView, handleChecksAccept, handleInit, handleMachineShow, type ServiceContext } from './handlers.ts';
 
 // --- The folders ------------------------------------------------------------------
@@ -185,6 +186,8 @@ export async function lookAtFolder(ctx: ServiceContext, asked: { path: string; m
 // The same rules as `accept` in src/cli/checks-find.ts keeps: the file is made from the accepted one and what was tried,
 // written beside it and moved over it, and accepted by the digest of what was made.
 export function saveTried(ctx: Pick<ServiceContext, 'db' | 'now'>, project: ProjectRow, tried: Pick<ChecksTried, 'tryId' | 'results'>, act: Act | null): string[] {
+  // The removal of a project may wait for something else while the trying ends, and leaves the owner's folder as it is.
+  stillThere(ctx.db, project.projectId);
   const names = tried.results.filter((result) => result.passed).map((result) => result.name);
   const path = join(project.root, CHECKS_FILE);
   const view = checksView(ctx.db, project);

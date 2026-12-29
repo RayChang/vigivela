@@ -349,6 +349,8 @@ test('with gh, named by the owner, the request is made for them, and Vigivela se
   const waiting = await waits(d, third, 'request_open');
   const cancelled = await decide(d, 'cancel', third, waiting.stateVersion, 'No.');
   assert.equal(cancelled.json<{ note?: string }>().note, 'Its pull request at GitHub is closed: https://service.example/owner/app/pull/3. Its branch is still there.');
+  // Merged, closed there and closed from here: a removal of the project speaks of none of them.
+  assert.match((await runCli(d.sb, d.project, ['project', 'remove'])).stdout, /Not touched: the project's directory, its code, the branches of its orders\./);
   assert.deepEqual(gh.requests().map((r) => r.state), ['MERGED', 'CLOSED', 'CLOSED']);
 
   const numbers = await runCli(d.sb, d.project, ['numbers', '--json']);

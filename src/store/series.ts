@@ -3,6 +3,7 @@
 import type { ProjectRemote, SeriesPlaceView } from '../core/contracts.ts';
 import type { ProjectId } from '../core/ids.ts';
 import type { Database } from './database.ts';
+import { stillThere } from './removals.ts';
 
 export interface SeriesRow {
   seriesId: string;
@@ -82,6 +83,7 @@ const toPlace = (db: Database, r: RawPlace): SeriesPlace => ({
 });
 
 export function insertSeries(db: Database, s: SeriesRow): void {
+  stillThere(db, s.projectId);
   db.query('INSERT INTO series (series_id, project_id, title, requester, branch, main_line, remote, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
     s.seriesId,
     s.projectId,

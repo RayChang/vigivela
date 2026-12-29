@@ -1,5 +1,5 @@
 // The page of one order: its six stages on a canvas, and the records of one of them beside it.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { OrderPage, Stage } from '../../core/page-views.ts';
 import { Link, projectAddress } from '../address.tsx';
 import { Badge, Stale } from '../parts.tsx';
@@ -12,7 +12,7 @@ import { Ago } from './bits.tsx';
 import { Canvas } from './canvas.tsx';
 import { atStage } from './canvas-map.ts';
 import { Detail } from './detail.tsx';
-import { Panel } from './panel.tsx';
+import { Panel, StageRecords } from './panel.tsx';
 import { Steps } from './record.tsx';
 
 // Its request may be merged at the remote, which the service looks at when it is asked for the order.
@@ -38,6 +38,13 @@ export function Order({ projectId, orderId, onCalled, words, language }: { proje
   return <>{said && <Stale said={said.said} words={words} />}<Shown page={page.data} words={words} language={language} /></>;
 }
 
+// As in order.css: from here on there is one column, and the records come after the picture for the keyboard too.
+const ONE_COLUMN = matchMedia('(max-width:1100px)');
+const onWidth = (tell: () => void): (() => void) => {
+  ONE_COLUMN.addEventListener('change', tell);
+  return () => ONE_COLUMN.removeEventListener('change', tell);
+};
+
 function Shown({ page, words, language }: { page: OrderPage; words: Words; language: Language }): ReactNode {
   const own = ORDER_WORDS[language];
   const { row } = page;
@@ -45,6 +52,8 @@ function Shown({ page, words, language }: { page: OrderPage; words: Words; langu
   const [picked, setPicked] = useState<Stage | null>(null);
   const shown = picked ?? atStage(page.stages);
   const records = useRef<HTMLElement>(null);
+  const oneColumn = useSyncExternalStore(onWidth, () => ONE_COLUMN.matches);
+  const recorded = <StageRecords key={shown} stage={shown} page={page} words={words} language={language} records={records} />;
   const why = standing(row, language);
   const { shown: title, original } = shownIn(row.called, row.calledIn, language);
   const pick = (stage: Stage): void => {
@@ -62,9 +71,10 @@ function Shown({ page, words, language }: { page: OrderPage; words: Words; langu
           <span className="dim">{own.placed(clock(row.createdAt, language), '\0').split('\0')[0]}<Ago at={row.createdAt} language={language} /></span>
         </p>
       </header>
-      <Panel page={page} words={words} language={language} picked={shown} records={records} />
+      <Panel page={page} words={words} language={language}>{!oneColumn && recorded}</Panel>
       <div className="order-main">
         <Canvas page={page} words={words} language={language} picked={shown} onPick={pick} />
+        {oneColumn && recorded}
         <div className="order-below">
           <Steps page={page} language={language} />
           <Detail page={page} language={language} />

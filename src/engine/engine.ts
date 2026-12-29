@@ -1713,7 +1713,7 @@ export class Engine {
     }
     for (const id of named(files.copies)) {
       const copy = workCopyAt(this.workBase, id);
-      if (!dropLink(copy.dir) && existsSync(copy.dir)) await attempt(copy.dir, () => this.dropWorkCopy(copy));
+      await attempt(copy.dir, () => dropLink(copy.dir) || !existsSync(copy.dir) || this.dropWorkCopy(copy));
     }
     for (const id of named(files.cases)) await attempt(join(this.canaryBase, id), () => removeCaseFiles(this.canaryBase, id));
     return left;

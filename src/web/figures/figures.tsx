@@ -69,7 +69,7 @@ export function CardFigures({ project, words, language }: { project: ProjectOver
           );
         })}
       </ul>}
-      <p className="fig-note">{!used ? own.nothing : orders.total > bars.length ? own.lastBars(bars.length) : own.bars}</p>
+      <p className="fig-note">{!usage?.calls ? own.nothing : usage.tokens === 0 ? own.notMeasured(usage.calls) : !used ? own.notLately(bars.length) : orders.total > bars.length ? own.lastBars(bars.length) : own.bars}</p>
       <Legend counts={orders} words={words} />
       <dl className="fig-stats">
         <Stat label={own.completion} value={rate === null ? '—' : <Counted value={rate} said={percentSaid} />} />

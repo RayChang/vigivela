@@ -8,7 +8,7 @@ import { SCHEMA_VERSION, type ModelUsage, type UsagePhase, type UsageView } from
 import { newOrderId, newProjectId } from '../../src/core/ids.ts';
 import { sharesOf, tally, tokensByOrder } from '../../src/service/figures.ts';
 import { openDatabase } from '../../src/store/database.ts';
-import { countReviewed, insertEvent, listProjectUsage, recordUsage, titlesByOrder, type ProjectCall } from '../../src/store/engine.ts';
+import { countReviewed, insertEvent, listOrderUsage, listProjectUsage, recordUsage, titlesByOrder, type ProjectCall } from '../../src/store/engine.ts';
 import { insertOrder } from '../../src/store/orders.ts';
 import { insertProject } from '../../src/store/projects.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
@@ -84,11 +84,17 @@ test('from the database: the calls of this project alone, its titles, and the or
   order(project, 'queued', ['limit_reached'], true, ['pass', 'fail']);
   // A person's judgement is still awaited.
   order(project, 'queued', [], true, ['pass', 'pending']);
+  // The owner closed two before they judged: one was taken as it was, the other cancelled, which says nothing of the result.
+  for (const outcome of ['succeeded', 'cancelled']) db.query("UPDATE orders SET state = 'closed', outcome = ? WHERE order_id = ?").run(outcome, order(project, 'queued', [], true, ['pass', 'pending']));
   order(other, 'queued', [], true);
-  assert.deepEqual(countReviewed(db, project), { orders: 3, atOnce: 1 });
+  assert.deepEqual(countReviewed(db, project), { orders: 4, atOnce: 2 });
   assert.deepEqual(countReviewed(db, newProjectId()), { orders: 0, atOnce: 0 });
-  assert.equal(listProjectUsage(db, project).length, 6);
-  assert.equal(tokensByOrder(db, project).get(first), 3);
+  assert.equal(listProjectUsage(db, project).length, 8);
+  // The page of an order says what its bar says, also where the call's own total holds the last model alone.
+  recordUsage(db, first, null, { callId: 'c2', phase: 'review', source: 's', inputTokens: 100, outputTokens: 50, totalTokens: 150, models: [model('claude-opus-5-5'), model('claude-haiku-5-5')], turns: null, durationMs: null, end: null }, now);
+  const alone = tally(listOrderUsage(db, first));
+  assert.equal(tokensByOrder(db, project).get(first), alone.tokens);
+  assert.ok(alone.tokens > 153);
   assert.deepEqual(titlesByOrder(db, project).get(first), { asked: 'Make the list sortable', workOrder: undefined });
   db.close();
 });

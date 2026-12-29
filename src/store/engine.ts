@@ -704,18 +704,22 @@ export interface ProjectCall {
   recordedAt: string;
 }
 
-export function listProjectUsage(db: Database, projectId: string): ProjectCall[] {
+export const listProjectUsage = (db: Database, projectId: string): ProjectCall[] => callsWhere(db, 'o.project_id = ?', projectId);
+export const listOrderUsage = (db: Database, orderId: string): ProjectCall[] => callsWhere(db, 'o.order_id = ?', orderId);
+
+function callsWhere(db: Database, which: 'o.project_id = ?' | 'o.order_id = ?', id: string): ProjectCall[] {
   return db
     .query<{ order_id: string; phase: string; input_tokens: number | null; output_tokens: number | null; total_tokens: number | null; models: string | null; recorded_at: string }, [string]>(
       `SELECT u.order_id, u.phase, u.input_tokens, u.output_tokens, u.total_tokens, u.models, u.recorded_at
-         FROM usage_records u JOIN orders o ON o.order_id = u.order_id WHERE o.project_id = ? ORDER BY u.rowid`,
+         FROM usage_records u JOIN orders o ON o.order_id = u.order_id WHERE ${which} ORDER BY u.rowid`,
     )
-    .all(projectId)
+    .all(id)
     .map((r) => ({ orderId: r.order_id, phase: r.phase as UsageEntry['phase'], inputTokens: r.input_tokens, outputTokens: r.output_tokens, totalTokens: r.total_tokens, models: storedModels(r.models), recordedAt: r.recorded_at }));
 }
 
 // The orders of a project whose first review came to something, and those of them whose first review failed nothing and
-// that nobody ever sent back. A review under way, or a person's judgement that is still awaited, has said nothing yet.
+// that nobody ever sent back. A review under way has said nothing yet, nor has one whose judgement a person still owes:
+// it speaks once they closed the order, unless by cancelling it.
 export function countReviewed(db: Database, projectId: string): { orders: number; atOnce: number } {
   const found = db
     .query<{ orders: number; atOnce: number | null }, [string]>(
@@ -726,7 +730,8 @@ export function countReviewed(db: Database, projectId: string): { orders: number
                        OR EXISTS(SELECT 1 FROM order_events e WHERE e.order_id = o.order_id AND e.kind = 'correction') AS back,
                      EXISTS(SELECT 1 FROM criterion_results c WHERE c.review_id = first.review_id AND c.result = 'pending') AS open
                 FROM first JOIN orders o ON o.order_id = first.order_id)
-       SELECT count(*) AS orders, sum(NOT back) AS atOnce FROM seen WHERE back OR (state <> 'review' AND NOT (open AND outcome IS NULL))`,
+       SELECT count(*) AS orders, sum(NOT back AND NOT (open AND outcome <> 'succeeded')) AS atOnce
+         FROM seen WHERE back OR (state <> 'review' AND (NOT open OR outcome IN ('succeeded', 'failed')))`,
     )
     .get(projectId);
   return { orders: found?.orders ?? 0, atOnce: found?.atOnce ?? 0 };
