@@ -944,9 +944,10 @@ function endOfReason(reason: string | null | undefined): UsageEnd {
 function modelsOf(message: Pick<Message, 'usage' | 'model'>): ModelUsage[] | null {
   const attempts = message.usage.iterations ?? [];
   const fellBack = attempts.some((i) => i.type === 'fallback_message');
-  const listed: Array<{ model: string | null; usage: Pick<Message['usage'], 'input_tokens' | 'cache_creation_input_tokens' | 'cache_read_input_tokens' | 'output_tokens'> }> =
+  const listed: Array<{ model: string | null; usage: Pick<Message['usage'], 'input_tokens' | 'cache_creation' | 'cache_creation_input_tokens' | 'cache_read_input_tokens' | 'output_tokens'> }> =
     attempts.length > 0 ? attempts.map((i) => ({ model: 'model' in i && typeof i.model === 'string' ? i.model : null, usage: i })) : [{ model: message.model, usage: message.usage }];
-  const added = new Map<string, { fresh: number | null; output: number | null; read: number | null; write: number | null }>();
+  // long: the cache written for an hour. said: some attempt told it. unsaid: one that wrote to the cache did not.
+  const added = new Map<string, { fresh: number | null; output: number | null; read: number | null; write: number | null; long: number; said: boolean; unsaid: boolean }>();
   const plus = (a: number | null, b: number | null | undefined): number | null => (a === null || typeof b !== 'number' ? null : a + b);
   for (const item of listed) {
     let name = item.model;
@@ -958,15 +959,21 @@ function modelsOf(message: Pick<Message, 'usage' | 'model'>): ModelUsage[] | nul
     const known = added.get(name);
     if (known === undefined) {
       const first = (v: unknown): number | null => (typeof v === 'number' ? v : null);
-      added.set(name, { fresh: first(u.input_tokens), output: first(u.output_tokens), read: first(u.cache_read_input_tokens), write: first(u.cache_creation_input_tokens) });
+      added.set(name, { fresh: first(u.input_tokens), output: first(u.output_tokens), read: first(u.cache_read_input_tokens), write: first(u.cache_creation_input_tokens), long: 0, said: false, unsaid: false });
     } else {
       known.fresh = plus(known.fresh, u.input_tokens);
       known.output = plus(known.output, u.output_tokens);
       known.read = plus(known.read, u.cache_read_input_tokens);
       known.write = plus(known.write, u.cache_creation_input_tokens);
     }
+    const counted = added.get(name)!;
+    const long = u.cache_creation?.ephemeral_1h_input_tokens;
+    if (typeof long === 'number') {
+      counted.long += long;
+      counted.said = true;
+    } else if ((u.cache_creation_input_tokens ?? 0) > 0) counted.unsaid = true;
   }
-  return readModels([...added].map(([model, n]) => ({ model, freshInputTokens: n.fresh, outputTokens: n.output, cacheReadTokens: n.read, cacheWriteTokens: n.write })));
+  return readModels([...added].map(([model, n]) => ({ model, freshInputTokens: n.fresh, outputTokens: n.output, cacheReadTokens: n.read, cacheWriteTokens: n.write, cacheWriteLongTokens: n.said && !n.unsaid ? n.long : undefined })));
 }
 
 // What one request used, counted as `usageOf` counts it: every token the model read, and what it wrote.

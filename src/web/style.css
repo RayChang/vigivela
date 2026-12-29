@@ -72,10 +72,10 @@ a{color:inherit;text-decoration:none}button{border:0;background:none;color:inher
 .locked{min-height:100%;background:linear-gradient(180deg,var(--shell) 40%,var(--shell2))}.quiet{min-height:36px;padding:0 12px;border-radius:9px;color:var(--mute);font-size:14px}.quiet:hover{color:var(--ink)}
 
 /* A row of glass tabs scrolls where it does not fit; the glass draws a little past its own edge. */
-.tabs{max-width:100%;padding:3px;margin:-3px;overflow-x:auto;scrollbar-width:none}
+.tabs{flex:none;max-width:100%;padding:3px;margin:-3px;overflow-x:auto;scrollbar-width:none}
 
 /* Projects */
-.projects{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:12px}
+.projects{container:main/inline-size;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:12px}
 .project{display:flex;flex-direction:column;border:1px solid var(--line2);border-radius:16px;background:var(--card);box-shadow:var(--shadow);overflow:hidden;transition:border-color .25s;animation:rise .5s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i)*60ms)}.project:hover{border-color:var(--mute)}.project.open{grid-column:1/-1}.project .wide{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(300px,1fr)}.project .wide>:only-child{grid-column:1/-1}@container main (max-width:900px){.project .wide{grid-template-columns:minmax(0,1fr)}}
 .project.add{border-style:dashed;background:none;box-shadow:none}.project.add a{display:flex;flex:1;align-items:center;justify-content:center;gap:9px;min-height:120px;padding:16px;color:var(--mute)}.project.add a:hover{color:var(--ink)}
 .project header{display:flex;align-items:center;gap:12px;padding:11px 14px;border-bottom:1px solid var(--line);background:var(--soft)}.tile{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:10px;color:#fff}

@@ -1358,6 +1358,10 @@ test('the models of a request come from the attempts the provider lists, each un
   assert.equal(nulls.totalTokens, 10);
   const summed = entry({ model: 'm-a', stop_reason: 'end_turn', usage: usage({ iterations: [ITERATION('message', { model: 'm-a', cache_read_input_tokens: null }), ITERATION('message', { model: 'm-a', cache_read_input_tokens: 5 })] }) });
   assert.deepEqual([summed.models?.[0]?.cacheReadTokens, summed.models?.[0]?.freshInputTokens], [null, 2]);
+  // How long the cache was written for: added up over the attempts, and left out where one that wrote did not say.
+  const wrote = (long: number | null): Record<string, unknown> => ITERATION('message', { model: 'm-a', cache_creation_input_tokens: 10, cache_creation: long === null ? null : { ephemeral_1h_input_tokens: long, ephemeral_5m_input_tokens: 10 - long } });
+  const long = (...iterations: Record<string, unknown>[]): number | undefined => entry({ model: 'm-a', stop_reason: 'end_turn', usage: usage({ iterations }) }).models?.[0]?.cacheWriteLongTokens;
+  assert.deepEqual([long(wrote(4), wrote(10)), long(wrote(4), wrote(null)), long(wrote(null))], [14, undefined, undefined]);
   // A name the service cannot take makes the list null.
   assert.equal(entry({ model: 'x'.repeat(201), stop_reason: 'end_turn', usage: usage({ input_tokens: 1, output_tokens: 1 }) }).models, null);
 });

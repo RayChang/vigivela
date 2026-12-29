@@ -1202,9 +1202,12 @@ function endOf(result: Record<string, unknown>): UsageEnd {
 // program wrote them; absent or not an object it says nothing (null), and `{}` says that no model ran.
 function factsOf(result: Record<string, unknown>): UsageFacts {
   const per = result.modelUsage;
+  const usage = isRecord(result.usage) ? result.usage : {};
+  // How long the cache was written for is told for the whole call: it is a model's only where the call had one.
+  const long = isRecord(per) && Object.keys(per).length === 1 && isRecord(usage.cache_creation) ? usage.cache_creation.ephemeral_1h_input_tokens : undefined;
   const models = isRecord(per)
     ? readModels(
-        Object.entries(per).map(([model, use]) => (isRecord(use) ? { model, freshInputTokens: use.inputTokens, outputTokens: use.outputTokens, cacheReadTokens: use.cacheReadInputTokens, cacheWriteTokens: use.cacheCreationInputTokens } : null)),
+        Object.entries(per).map(([model, use]) => (isRecord(use) ? { model, freshInputTokens: use.inputTokens, outputTokens: use.outputTokens, cacheReadTokens: use.cacheReadInputTokens, cacheWriteTokens: use.cacheCreationInputTokens, cacheWriteLongTokens: long, costUsd: use.costUSD } : null)),
       )
     : null;
   return { models, turns: factCount(result.num_turns), durationMs: factCount(result.duration_ms), end: endOf(result) };

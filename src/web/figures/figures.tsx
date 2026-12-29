@@ -1,19 +1,172 @@
-// What the orders of a project came to and what they used, in figures and charts.
-import type { ReactNode } from 'react';
-import type { ProjectOverview } from '../../core/page-views.ts';
+// What the orders of a project came to and what they used: on the project's card in the list, and above its orders. The
+// second tab of the project's page is in usage.tsx.
+import type { CSSProperties, ReactNode } from 'react';
+import type { UsageView } from '../../core/contracts.ts';
+import type { OrderRowView, ProjectOverview, Stands } from '../../core/page-views.ts';
+import { dollarsSaid } from '../../core/prices.ts';
+import { Link, orderAddress } from '../address.tsx';
+import { countsOf } from '../orders.ts';
+import { useAsked, type Asked } from '../service.ts';
+import { shownIn } from '../waiting/moves.ts';
+import { FIGURE_WORDS } from '../words/figures.ts';
+import { tokensSaid } from '../words/standing.ts';
 import type { Language, Words } from '../words.ts';
+import { completion, dayName } from './scale.ts';
+
+export { Usage } from './usage.tsx';
+
+export const EVERY_MS = 60_000;
+const STANDS: readonly Stands[] = ['succeeded', 'failed', 'cancelled', 'working', 'waiting'];
+
+export const Panel = ({ title, aside, children, className = '' }: { title: string; aside?: ReactNode; children: ReactNode; className?: string }): ReactNode => (
+  <section className={`fig-panel ${className}`}>
+    <header><h2>{title}</h2>{aside}</header>
+    <div className="fig-body">{children}</div>
+  </section>
+);
+
+// Before the first answer: that it is being read, or why it could not be.
+export function Pending({ asked, words }: { asked: Asked<unknown>; words: Words }): ReactNode {
+  const trouble = typeof asked.trouble === 'object' ? asked.trouble : null;
+  return <p className="reading">{trouble === null ? words.loading : <>{words.notRead} <span lang="en">{trouble.said}</span></>}</p>;
+}
+
+const Legend = ({ counts, words }: { counts: Record<Stands, number>; words: Words }): ReactNode => (
+  <ul className="legend fig-legend">{STANDS.filter((s) => counts[s] > 0).map((s) => <li key={s}><i className={s} />{words.stands[s]}<b>{counts[s]}</b></li>)}</ul>
+);
+
+const Stat = ({ label, value }: { label: string; value: string }): ReactNode => <div><dt>{label}</dt><dd>{value}</dd></div>;
 
 // At the right of a project's wide card in the list.
-export function CardFigures(_: { project: ProjectOverview; words: Words; language: Language }): ReactNode {
-  return null;
+export function CardFigures({ project, words, language }: { project: ProjectOverview; words: Words; language: Language }): ReactNode {
+  const own = FIGURE_WORDS[language];
+  const { bars, usage, orders } = project;
+  const top = Math.max(1, ...bars.map((bar) => bar.tokens));
+  const rate = completion(orders).percent;
+  return (
+    <div className="fig-card">
+      <ul className="fig-orders" aria-label={own.chart}>
+        {bars.map((bar, i) => {
+          const said = own.orderBar(shownIn(bar.called, bar.calledIn, language).shown, words.stands[bar.stands], tokensSaid(bar.tokens, language));
+          return (
+            <li key={bar.orderId}>
+              <Link to={orderAddress(project.projectId, bar.orderId)} label={said}>
+                <i className={bar.stands} style={{ height: `${(100 * bar.tokens) / top}%`, '--i': i } as CSSProperties} />
+                <span className="fig-tip" aria-hidden="true">{said}</span>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="fig-note">{orders.total > bars.length ? own.lastBars(bars.length) : own.bars}</p>
+      <Legend counts={orders} words={words} />
+      <dl className="fig-stats">
+        <Stat label={own.completion} value={rate === null ? '—' : `${rate}%`} />
+        <Stat label={own.tokens} value={usage === null ? '—' : tokensSaid(usage.tokens, language)} />
+        <Stat label={own.cost} value={usage === null || usage.price === null ? own.unknown : dollarsSaid(usage.price)} />
+      </dl>
+    </div>
+  );
 }
 
 // Above the orders on a project's page.
-export function ProjectFigures(_: { projectId: string; words: Words; language: Language }): ReactNode {
-  return null;
+export function ProjectFigures({ projectId, orders, words, language }: { projectId: string; orders: OrderRowView[]; words: Words; language: Language }): ReactNode {
+  const usage = useAsked<UsageView>('usage.show', { projectId }, EVERY_MS);
+  if (usage.data === null) return <Pending asked={usage} words={words} />;
+  const counts = countsOf(orders);
+  return (
+    <div className="fig-tiles">
+      <div className="fig-four">
+        <States counts={counts} words={words} language={language} />
+        <Completion view={usage.data} language={language} />
+        <Tokens view={usage.data} language={language} />
+        <Cost view={usage.data} language={language} />
+      </div>
+    </div>
+  );
 }
 
-// The second tab of a project's page.
-export function Usage(_: { projectId: string; words: Words; language: Language }): ReactNode {
-  return null;
+function States({ counts, words, language }: { counts: Record<Stands | 'all', number>; words: Words; language: Language }): ReactNode {
+  const own = FIGURE_WORDS[language];
+  return (
+    <Panel title={own.states}>
+      <p className="fig-big">{counts.all}<small>{own.orders(counts.all)}</small></p>
+      <div className="bar fig-split" aria-hidden="true">{STANDS.filter((s) => counts[s] > 0).map((s) => <i key={s} className={s} style={{ flexGrow: counts[s] }} />)}</div>
+      <Legend counts={counts} words={words} />
+    </Panel>
+  );
+}
+
+// Round its middle, with the length of the circle taken as 100.
+const RING = 100 / (2 * Math.PI);
+
+function Completion({ view, language }: { view: UsageView; language: Language }): ReactNode {
+  const own = FIGURE_WORDS[language];
+  const { succeeded, failed, cancelled } = view.orders;
+  const { closed, percent } = completion(view.orders);
+  return (
+    <Panel title={own.completion}>
+      <div className="fig-ring">
+        <svg viewBox="0 0 42 42" aria-hidden="true">
+          <circle cx="21" cy="21" r={RING} />
+          {percent !== null && percent > 0 && <circle className="fill" cx="21" cy="21" r={RING} strokeDasharray={`${percent} 100`} transform="rotate(-90 21 21)" />}
+          <text x="21" y="21">{percent === null ? '—' : `${percent}%`}</text>
+        </svg>
+        {closed === 0 ? <p className="fig-note">{own.noneClosed}</p> : (
+          <dl className="fig-facts">
+            <Stat label={own.closed} value={own.done(succeeded, closed)} />
+            <div><dd className="fig-note">{own.ended(failed, cancelled)}</dd></div>
+            {view.reviewed.orders > 0 && <Stat label={own.atOnce} value={own.outOf(view.reviewed.atOnce, view.reviewed.orders)} />}
+          </dl>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
+const RECENT_DAYS = 7;
+
+function Tokens({ view, language }: { view: UsageView; language: Language }): ReactNode {
+  const own = FIGURE_WORDS[language];
+  const days = view.days.slice(-RECENT_DAYS).map(({ day, models }) => ({ day, tokens: models.reduce((n, m) => n + m.tokens, 0) }));
+  const top = Math.max(1, ...days.map((d) => d.tokens));
+  return (
+    <Panel title={own.tokens}>
+      <p className="fig-big">{tokensSaid(view.tokens, language)}</p>
+      {days.length > 0 && (
+        <ul className="fig-mini" aria-label={own.recentDays}>
+          {days.map(({ day, tokens }, i) => {
+            const said = `${dayName(day)}: ${tokensSaid(tokens, language)}`;
+            return (
+              <li key={day} title={said}>
+                <span><i style={{ height: `${(100 * tokens) / top}%`, '--i': i } as CSSProperties} /></span>
+                <small aria-hidden="true">{dayName(day)}</small>
+                <b className="sr">{said}</b>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
+function Cost({ view, language }: { view: UsageView; language: Language }): ReactNode {
+  const own = FIGURE_WORDS[language];
+  const { price } = view;
+  return (
+    <Panel title={own.cost}>
+      {price === null ? (
+        <>
+          <p className="fig-big fig-none">{own.unknown}</p>
+          <p className="fig-note">{view.calls === 0 ? own.nothing : view.models.length === 0 ? own.noModel : own.noPrice}</p>
+        </>
+      ) : (
+        <>
+          <p className="fig-big">{dollarsSaid(price)}</p>
+          <p className="fig-note">{own.atList}{(price.unpriced.length > 0 || view.unnamed.tokens > 0) && own.gap + own.partOnly}</p>
+        </>
+      )}
+    </Panel>
+  );
 }

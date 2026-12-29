@@ -28,6 +28,9 @@ export function modelName(value: unknown): string | null {
   return name.length >= 1 && name.length <= MAX_MODEL_NAME && !CONTROL.test(name) ? name : null;
 }
 
+// What a program says tokens cost, in dollars.
+const dollars = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null);
+
 // The list of models. One bad name, a non-object item or more than 20 items makes the whole list null: a list with an
 // item left out would read as whole. A bad count makes only that count null. An empty list stays empty.
 export function readModels(value: unknown): ModelUsage[] | null {
@@ -37,12 +40,18 @@ export function readModels(value: unknown): ModelUsage[] | null {
     if (!isObject(item)) return null;
     const model = modelName(item.model);
     if (model === null) return null;
+    const write = count(item.cacheWriteTokens);
+    const long = count(item.cacheWriteLongTokens);
+    const cost = dollars(item.costUsd);
     models.push({
       model,
       freshInputTokens: count(item.freshInputTokens),
       outputTokens: count(item.outputTokens),
       cacheReadTokens: count(item.cacheReadTokens),
-      cacheWriteTokens: count(item.cacheWriteTokens),
+      cacheWriteTokens: write,
+      // Left out where nobody said them; more long-kept tokens than were written says nothing.
+      ...(long !== null && write !== null && long <= write ? { cacheWriteLongTokens: long } : {}),
+      ...(cost !== null ? { costUsd: cost } : {}),
     });
   }
   return models;

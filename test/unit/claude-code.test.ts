@@ -1366,9 +1366,13 @@ const FOUND = { type: 'result', usage: { input_tokens: 4, cache_creation_input_t
 test('an entry takes the models in the order the result lists them, the turns, the duration and the end from the result; where the result has none they are null, and the counts are as before', () => {
   const full = usageOf({ ...FOUND, subtype: 'success', is_error: false, modelUsage: TWO_MODELS, num_turns: 3, duration_ms: 1200 }, request(), 's');
   assert.deepEqual(full.models, [
-    { model: 'claude-opus-5-5', freshInputTokens: 12, outputTokens: 34, cacheReadTokens: 560, cacheWriteTokens: 78 },
-    { model: 'claude-haiku-5-5', freshInputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4 },
+    { model: 'claude-opus-5-5', freshInputTokens: 12, outputTokens: 34, cacheReadTokens: 560, cacheWriteTokens: 78, costUsd: 0.5 },
+    { model: 'claude-haiku-5-5', freshInputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4, costUsd: 0.01 },
   ]);
+  // How long the cache was written for is told for the whole call: a model's only where the call had one.
+  const kept = { ...FOUND, usage: { ...FOUND.usage, cache_creation: { ephemeral_1h_input_tokens: 70, ephemeral_5m_input_tokens: 8 } } };
+  assert.equal(usageOf({ ...kept, modelUsage: { m: TWO_MODELS['claude-opus-5-5'] } }, request(), 's').models?.[0]?.cacheWriteLongTokens, 70);
+  assert.deepEqual(usageOf({ ...kept, modelUsage: TWO_MODELS }, request(), 's').models?.map((m) => 'cacheWriteLongTokens' in m), [false, false]);
   assert.deepEqual([full.turns, full.durationMs, full.end, full.inputTokens, full.outputTokens, full.totalTokens], [3, 1200, 'success', 1104, 30, 1134]);
   // Without them: null, and the same counts and end.
   const bare = usageOf({ ...FOUND, subtype: 'success', is_error: false }, request(), 's');

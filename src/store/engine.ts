@@ -706,6 +706,53 @@ export function tokensByOrder(db: Database, projectId: string): Map<string, numb
   );
 }
 
+// One call of a project's orders, with when it was recorded. A call is once in its order: the table's key is both.
+export interface ProjectCall {
+  phase: UsageEntry['phase'];
+  inputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
+  models: ModelUsage[] | null;
+  recordedAt: string;
+}
+
+export function listProjectUsage(db: Database, projectId: string): ProjectCall[] {
+  return db
+    .query<{ phase: string; input_tokens: number | null; output_tokens: number | null; total_tokens: number | null; models: string | null; recorded_at: string }, [string]>(
+      `SELECT u.phase, u.input_tokens, u.output_tokens, u.total_tokens, u.models, u.recorded_at
+         FROM usage_records u JOIN orders o ON o.order_id = u.order_id WHERE o.project_id = ? ORDER BY u.rowid`,
+    )
+    .all(projectId)
+    .map((r) => ({ phase: r.phase as UsageEntry['phase'], inputTokens: r.input_tokens, outputTokens: r.output_tokens, totalTokens: r.total_tokens, models: storedModels(r.models), recordedAt: r.recorded_at }));
+}
+
+// The orders of a project whose result was reviewed, and those of them that neither a review nor a person ever sent
+// back. A first review that is still under way has said nothing yet.
+export function countReviewed(db: Database, projectId: string): { orders: number; atOnce: number } {
+  const found = db
+    .query<{ orders: number; atOnce: number | null }, [string]>(
+      `SELECT count(*) AS orders, sum(NOT back) AS atOnce FROM (
+         SELECT o.state, EXISTS(SELECT 1 FROM order_events e WHERE e.order_id = o.order_id AND e.kind = 'correction') AS back
+           FROM orders o WHERE o.project_id = ? AND EXISTS(SELECT 1 FROM reviews r WHERE r.order_id = o.order_id))
+        WHERE back OR state <> 'review'`,
+    )
+    .get(projectId);
+  return { orders: found?.orders ?? 0, atOnce: found?.atOnce ?? 0 };
+}
+
+// What each order of a project is called by: what was asked, and the work order of its revision, where it has one.
+export function titlesByOrder(db: Database, projectId: string): Map<string, { asked: string; workOrder: WorkOrder | undefined }> {
+  return new Map(
+    db
+      .query<{ id: string; asked: string; work_order: string | null }, [string]>(
+        `SELECT o.order_id AS id, o.original_request AS asked, r.work_order
+           FROM orders o LEFT JOIN order_revisions r ON r.order_id = o.order_id AND r.revision = o.revision WHERE o.project_id = ?`,
+      )
+      .all(projectId)
+      .map((r) => [r.id, { asked: r.asked, workOrder: r.work_order === null ? undefined : (JSON.parse(r.work_order) as WorkOrder) }]),
+  );
+}
+
 export function listUsage(db: Database, orderId: string): UsageEntry[] {
   return db
     .query<

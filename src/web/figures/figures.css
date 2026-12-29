@@ -1,1 +1,92 @@
-/* Figures and charts. */
+/* Figures and charts. A colour belongs to a model: six, none orange, green or red, checked for both cards; the rest
+   and the calls without a model are grey. */
+:root{--m0:#2f66e8;--m1:#0099b5;--m2:#7b3fc4;--m3:#a87f00;--m4:#d4569f;--m5:#41518f}
+.dark{--m0:#4a72e8;--m1:#18a8c8;--m2:#9a62d8;--m3:#a88a10;--m4:#d85f9a;--m5:#8a80d0}
+.m0{background:var(--m0)}.m1{background:var(--m1)}.m2{background:var(--m2)}.m3{background:var(--m3)}.m4{background:var(--m4)}.m5{background:var(--m5)}
+.others{background:var(--mute)}.unnamed{background:var(--line2)}
+
+.fig-panel:hover,.fig-panel:focus-within{position:relative;z-index:2}
+.fig-panel{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:14px;background:var(--card);animation:rise .5s cubic-bezier(.2,.8,.2,1) both}
+.fig-panel>header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 14px;min-height:46px;padding:8px 14px;border-bottom:1px solid var(--line);border-radius:13px 13px 0 0;background:var(--soft)}
+.fig-panel h2{font-size:14.5px;font-weight:600}
+.fig-body{display:flex;flex-direction:column;flex:1;gap:12px;padding:14px}
+.fig-note{color:var(--mute);font-size:13.5px;text-wrap:pretty;overflow-wrap:anywhere}
+.fig-big{font-size:28px;font-weight:650;line-height:1.15;letter-spacing:-.02em;overflow-wrap:anywhere}.fig-big small{margin-left:6px;color:var(--mute);font-size:14px;font-weight:400;letter-spacing:0}.fig-big.fig-none{color:var(--mute);font-size:21px}
+.legend.fig-legend{padding:0}
+.fig-card i.succeeded{background:var(--ok)}.fig-card i.failed{background:var(--bad)}.fig-card i.cancelled{background:var(--line2)}.fig-card i.working{background:var(--blue)}.fig-card i.waiting{background:#f0743a}
+.fig-split.bar{margin:0}
+
+/* The readout of a mark, under its chart. It lies over what follows and moves nothing. */
+.fig-tip{position:absolute;top:calc(100% + 4px);z-index:5;width:max-content;max-width:min(280px,100%);padding:7px 10px;border:1px solid var(--line2);border-radius:9px;background:var(--card);box-shadow:var(--shadow);color:var(--ink);font-size:13px;line-height:1.45;text-align:left;overflow-wrap:anywhere;pointer-events:none;visibility:hidden;opacity:0;transition:opacity .15s}
+
+/* On a project's card. */
+.fig-card{container-type:inline-size;display:flex;flex-direction:column;gap:9px;padding:14px 16px;border-left:1px solid var(--line);border-bottom:1px solid var(--line);margin-bottom:14px}
+.fig-orders{position:relative;display:flex;justify-content:flex-start;gap:2px;height:92px;border-bottom:1px solid var(--line2)}
+.fig-orders li{flex:1;max-width:32px}.fig-orders a{display:flex;align-items:flex-end;justify-content:center;height:100%;border-radius:4px}.fig-orders a:hover,.fig-orders a:focus-visible{background:var(--soft)}
+.fig-orders i{width:100%;max-width:22px;min-height:3px;border-radius:4px 4px 0 0;transform-origin:bottom;animation:fig-up .7s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i)*18ms)}
+.fig-orders .fig-tip{left:0;right:0;width:auto;max-width:none}
+.fig-orders a:hover .fig-tip,.fig-orders a:focus-visible .fig-tip{visibility:visible;opacity:1}
+.fig-stats{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 16px;padding-top:11px;border-top:1px solid var(--line)}
+.fig-stats dt,.fig-facts dt{color:var(--mute);font-size:13px}.fig-stats dd{font-size:17px;font-weight:650;font-variant-numeric:tabular-nums}.fig-facts dd{font-weight:600}.fig-facts dd.fig-note{font-weight:400}
+@container main (max-width:900px){.fig-card{border-left:0;border-top:1px solid var(--line);border-bottom:0;margin-bottom:0}}
+
+/* Above the orders */
+.fig-tiles{container-type:inline-size;flex:none}
+.fig-four{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+@container (max-width:960px){.fig-four{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container (max-width:520px){.fig-four{grid-template-columns:minmax(0,1fr)}}
+.fig-ring{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px}.fig-ring svg{width:96px;height:96px}.fig-ring circle{fill:none;stroke:var(--soft);stroke-width:4}.fig-ring circle.fill{stroke:var(--ok);stroke-linecap:round}.fig-ring text{fill:var(--ink);font-size:9px;font-weight:650;text-anchor:middle;dominant-baseline:central}.fig-ring>dl,.fig-ring>p{flex:1 1 110px}
+.fig-facts{display:grid;gap:4px}
+.fig-mini{display:flex;gap:4px;margin-top:auto}.fig-mini li{display:grid;flex:1;justify-items:center;gap:3px}.fig-mini span{display:flex;align-items:flex-end;justify-content:center;width:100%;height:56px}
+.fig-mini i{width:100%;max-width:22px;min-height:2px;border-radius:4px 4px 0 0;background:var(--blue);transform-origin:bottom;animation:fig-up .7s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i)*40ms)}
+.fig-mini small{color:var(--mute);font-size:11px;white-space:nowrap}
+
+/* The tab */
+.fig-usage{container-type:inline-size;display:flex;flex:none;flex-direction:column;gap:12px}
+.fig-empty{padding:28px 16px;border:1px dashed var(--line2);border-radius:14px;color:var(--mute);text-align:center}
+.fig-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+@container (max-width:860px){.fig-pair{grid-template-columns:minmax(0,1fr)}}
+.fig-keys{display:flex;flex-wrap:wrap;gap:2px 12px;color:var(--mute);font-size:13px}.fig-keys li{display:flex;align-items:center;gap:6px;overflow-wrap:anywhere}
+.fig-keys i,.fig-tip i,.fig-models i{flex:none;width:9px;height:9px;border-radius:3px}
+
+.fig-days{container-type:inline-size;display:flex;gap:8px;padding:20px 12px 24px 0}
+.fig-axis{position:relative;flex:none;width:58px;height:180px;color:var(--mute);font-size:12px;font-variant-numeric:tabular-nums;text-align:right}.fig-axis li{position:absolute;right:0;transform:translateY(50%);white-space:nowrap}
+.fig-plot{position:relative;flex:1;height:180px}.fig-plot hr{position:absolute;left:0;right:0;height:1px;background:var(--line)}
+.fig-plot ol{position:absolute;inset:0;display:flex;gap:2px;list-style:none}.fig-days.many ol{gap:1px}
+.fig-plot ol>li{display:flex;flex:1 1 0;align-items:flex-end;justify-content:center;height:100%}.fig-plot ol>li:hover,.fig-plot ol>li:focus-visible{background:color-mix(in srgb,var(--mute) 9%,transparent)}
+/* What is placed by a column is placed from its middle; the readout is placed by the whole plot. */
+.fig-column{display:flex;flex-direction:column-reverse;gap:2px;width:100%;max-width:24px;border-radius:4px 4px 0 0;overflow:hidden;transform-origin:bottom;animation:fig-up .7s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i)*12ms)}.fig-column i{flex-basis:0;min-height:0}
+.fig-plot ol>li>small,.fig-value{position:absolute;width:0;display:flex;justify-content:center;white-space:nowrap;font-variant-numeric:tabular-nums}
+.fig-plot ol>li>small{top:calc(100% + 6px);color:var(--mute);font-size:12px}
+.fig-value{margin-bottom:3px;font-size:12px;font-weight:500}
+/* In a narrow chart no side has the room: the readout takes the whole width. */
+@container (max-width:460px){.fig-days.some .fig-value{display:none}.fig-plot .fig-tip{left:0!important;right:0!important;width:auto;max-width:none}}
+.fig-plot .fig-tip{top:calc(100% + 26px);display:grid;gap:2px}.fig-tip>span{display:flex;align-items:baseline;gap:6px}.fig-tip em{color:var(--mute)}
+.fig-plot ol>li:hover .fig-tip,.fig-plot ol>li:focus-visible .fig-tip{visibility:visible;opacity:1}
+
+.fig-table-of table{width:100%;margin-top:8px}
+.fig-plain th,.fig-plain td{padding:4px 8px 4px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}.fig-plain th{font-weight:600}.fig-plain :is(th,td):last-child{padding-right:0;text-align:right;white-space:nowrap}
+table.fig-plain,table.fig-models{border-collapse:collapse}
+.fig-plain :is(th,td):first-child{width:1%;white-space:nowrap}
+
+.fig-steps{display:grid;grid-template-columns:max-content minmax(40px,1fr) max-content max-content;align-content:start;gap:12px 12px}
+.fig-steps li{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:center}.fig-steps b,.fig-steps small{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}.fig-steps b{font-weight:600}.fig-steps small{color:var(--mute);font-size:13px}
+.fig-track{display:block;height:14px}.fig-track i{display:block;height:100%;border-radius:0 4px 4px 0;background:var(--blue);transform-origin:left;animation:grow .7s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0)*50ms)}
+
+.fig-models{width:100%;font-size:14px}
+.fig-models th,.fig-models td{padding:8px 0 8px 14px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;text-align:right}
+.fig-models td{white-space:nowrap}.fig-models thead th{color:var(--mute);font-size:13px;font-weight:600}
+.fig-models :is(th,td):first-child{padding-left:0;text-align:left;overflow-wrap:anywhere}.fig-models tbody th{font-weight:500}.fig-models tbody th i{display:inline-block;margin-right:7px}
+.fig-models tfoot :is(th,td){border-bottom:0;font-weight:650}
+/* Where the columns do not fit, each model is a block of its own with its figures named. */
+@container (max-width:760px){
+  .fig-models,.fig-models :is(tbody,tfoot){display:block}.fig-models thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .fig-models tr{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:4px 14px;padding:10px 0;border-bottom:1px solid var(--line)}.fig-models tfoot tr{border-bottom:0}
+  .fig-models :is(th,td){padding:0;border:0;text-align:left}.fig-models tr>th{grid-column:1/-1}
+  .fig-models td::before{content:attr(data-label);display:block;color:var(--mute);font-size:12.5px;font-weight:400}
+}
+.fig-say{display:flex;gap:8px}.fig-say svg{margin-top:2px}
+
+.fig-alone{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px 24px}
+.fig-alone li{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:baseline;gap:4px 10px}.fig-alone b{font-size:22px;font-weight:650;font-variant-numeric:tabular-nums}.fig-alone .fig-track{grid-column:1/-1;height:8px;border-radius:4px;background:var(--soft)}.fig-alone .fig-track i{border-radius:4px}
+@keyframes fig-up{from{transform:scaleY(0)}}

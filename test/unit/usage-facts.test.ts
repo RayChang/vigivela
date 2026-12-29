@@ -30,6 +30,11 @@ test('good fields are read as they are, and every end kind of the list is accept
   for (const end of USAGE_ENDS) assert.equal(readUsageFacts({ end }).end, end);
 });
 
+test('the long-kept cache and the cost of a model are kept where they are said, and left out where not or out of shape', () => {
+  assert.deepEqual(readModels([{ ...good, cacheWriteLongTokens: 40, costUsd: 0.25 }]), [{ ...good, cacheWriteLongTokens: 40, costUsd: 0.25 }]);
+  for (const [cacheWriteLongTokens, costUsd] of [[41, -1], [-1, Infinity], ['3', '0.2'], [null, NaN]]) assert.deepEqual(readModels([{ ...good, cacheWriteLongTokens, costUsd }]), [good]);
+});
+
 test('an end outside the closed list is null, whatever the program said', () => {
   for (const end of ['error_max_turns', 'Success', '', 7, null, {}]) assert.equal(readUsageFacts({ end }).end, null);
 });

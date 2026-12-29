@@ -58,7 +58,7 @@ export function Project({ projectId, color, words, language }: { projectId: stri
         </section>
       ) : (
         <>
-          <ProjectFigures projectId={projectId} words={words} language={language} />
+          <ProjectFigures projectId={projectId} orders={orders} words={words} language={language} />
           <Tabs label={own.parts} value={part} onChange={(value) => setPart(value === 'usage' ? value : '')} options={[{ value: 'orders', label: own.orders }, { value: 'usage', label: own.usage }]} />
           {part === 'usage' ? <Usage projectId={projectId} words={words} language={language} /> : <Orders projectId={projectId} orders={orders} words={words} language={language} />}
         </>
