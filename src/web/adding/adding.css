@@ -41,7 +41,7 @@
 .choice:hover{border-color:var(--mute)}.choice.on{border-color:var(--blue);background:var(--blue-s)}.choice input{flex:none;width:16px;height:16px;accent-color:var(--blue)}.choice>span{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px}.choice code{font-family:var(--mono);font-size:13px}
 .choice:has(input:disabled){border-style:dashed;cursor:default;opacity:.7}.choice:has(input:disabled):hover{border-color:var(--line2)}
 .adding fieldset.agents{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(230px,100%),1fr));align-items:start}
-.agent{display:grid;gap:6px}.agent .choice{min-height:56px}.agent .choice>span{display:grid}.agent small{color:var(--mute);font-size:13px;font-weight:400}.agents>.choice{min-height:56px}
+.agent{display:grid;gap:6px}.agent .choice{min-height:56px}.agent .choice>span{display:grid}.agent .choice b{display:flex;align-items:center;gap:7px}.agent small{color:var(--mute);font-size:13px;font-weight:400}.agents>.choice{min-height:56px}
 
 .documents{display:flex;flex-wrap:wrap;gap:6px}.documents li{display:flex;align-items:center;max-width:100%;border:1px solid var(--line2);border-radius:10px;background:var(--panel);font-family:var(--mono);font-size:13px;overflow-wrap:anywhere}
 .documents label{display:flex;align-items:center;gap:8px;min-height:36px;padding:4px 11px;cursor:pointer}.documents input{flex:none;accent-color:var(--blue)}.documents label:has(input:not(:checked)) span{color:var(--mute);text-decoration:line-through}

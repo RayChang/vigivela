@@ -7,7 +7,7 @@ import { CardFigures } from './figures/figures.tsx';
 import { colorsOf } from './colors.ts';
 import { Remove, Removed } from './removing/removing.tsx';
 import { barOf, needFirst, type Bar } from './orders.ts';
-import { AGENTS, Badge, Command, Icon, Mark, placeOf, Spin, useNow, type IconName, type Stands } from './parts.tsx';
+import { AgentMark, AGENTS, Badge, Command, Icon, Mark, placeOf, Spin, useNow, type IconName, type Stands } from './parts.tsx';
 import { shownIn } from './waiting/moves.ts';
 import { Strip } from './waiting/strip.tsx';
 import { PROJECT_WORDS } from './words/project.ts';
@@ -32,7 +32,7 @@ export function Facts({ project: { delivery, executor }, words }: { project: Pro
   const at = placeOf(delivery);
   return (
     <>
-      <span className="chip"><Icon name="spark" size={14} />{executor === null ? words.noAgent : (AGENTS[executor] ?? executor)}</span>
+      <span className="chip"><AgentMark executor={executor} />{executor === null ? words.noAgent : (AGENTS[executor] ?? executor)}</span>
       <span className="chip">
         {delivery.way === 'request' ? <Mark mark={at.mark} /> : <Icon name={delivery.way === 'branch' ? 'side' : 'folder'} size={14} />}
         {delivery.way === 'request' ? words.request(at.name) : words[delivery.way]}

@@ -2,7 +2,7 @@
 import { useState, type ReactNode } from 'react';
 import type { HostingService, ProgramFound } from '../../core/contracts.ts';
 import type { AddingLook } from '../../core/page-views.ts';
-import { Command, Icon, Mark, placeOf, type IconName } from '../parts.tsx';
+import { AgentMark, Command, Icon, Mark, placeOf, type IconName } from '../parts.tsx';
 import { AGENTS, payerSaid, type Language, type Words } from '../words.ts';
 import type { AddingWords } from '../words/adding.ts';
 import type { Picked, Plan, Way } from './plan.ts';
@@ -214,7 +214,7 @@ export function Who({ plan, pick, own, words, language }: RowProps): ReactNode {
           return (
             <div key={executor} className="agent">
               <Choice name="agent" on={a.chosen} disabled={!a.selectable} onPick={() => pick({ agent: executor })}>
-                <b>{AGENTS[executor] ?? executor}</b>
+                <b><AgentMark executor={executor} size={15} />{AGENTS[executor] ?? executor}</b>
                 <small>{a.selectable ? own.ready : own.agentState[status]} · {billingSource === null ? own.payerUnknown : own.paidBy(payerSaid(billingSource, language))}</small>
               </Choice>
               {a.command !== null && <Command text={a.command} words={words} />}
