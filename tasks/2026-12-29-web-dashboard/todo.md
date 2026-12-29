@@ -28,6 +28,8 @@ Asked for by the user on 2026-12-29: "dashboard 可以排成 0.8.0", with an out
 - [x] 3: who may write, every cause of waiting, choices, the owner's language; refused by a fresh verifier with nine faults, all worked in and looked at in the browser; the verifier of batch B looks at them again
 - [x] Batch B (4 figures, 5 adding, 6 removing): refused by two fresh verifiers, with fourteen faults in the figures and in adding, and ten in removing; all worked in. The worst: checks that passed were saved only while the page stayed open; an order placed at the moment of a removal was deleted with the rest; files that git ignores went without a word where a result still waited
 - [x] 7: motion, phone, README, the specification and the skill; looked at in both languages, at 390, 1000, 1440 and 1920 px
+- [x] Second look at those fixes, at 7 and at the documents by two fresh verifiers (2026-12-29): six smaller points in the figures, adding and the motion (the page of an order counted tokens in another way than the list; on a narrow page the keyboard's order was not the one shown), five in the removal (requests that were closed counted as open; an order that came to be written after the removal ended as an internal error), and six sentences; all worked in
+- [x] The touched drills on the Mac: two failed, both by the tests alone. Chrome waited for a keychain that a test's own home does not have, and took the page's language from the Mac; `script` on a Mac loses an end of the input that comes before the question is asked
 - [ ] By hand on the Mac, and with Bun 1.3.14
 - [ ] A fresh `dispatch-verifier`, then `bun run build`, `bun run typecheck` and `bun run test` once on Linux and once on the Mac
 
@@ -49,6 +51,7 @@ Dispatch: not split for the design. Whether the slices are is decided with the p
 - The colours of models are six that a person with any of the common colour blindnesses can tell apart, checked against both grounds; none is orange, green or red. A seventh model and what follows are "others".
 - The bars, the totals and the tables of usage come from one reading of the calls (`sharesOf`), so they cannot differ; they were compared with a copy of the real database.
 - Checks that the owner had tried on the page are saved by the service when the trying ends (`checks.try` with `save`), as an act of its own in the journal with the page as its caller.
+- What the motion costs: `trials/results.md`, 12 (no graphics card) and 13 (the Mac).
 - A removal marks the project first. From then on `requireProject` refuses, `insertOrder` refuses, and the engine starts neither a trying nor a replay; what a person had begun before that (a result being taken in, or sent back) is still written down, which the removal waits for.
 - A table that is added later and holds something of a project makes `test/unit/removals.test.ts` fail until `src/store/removals.ts` deletes from it.
 
@@ -59,4 +62,3 @@ Dispatch: not split for the design. Whether the slices are is decided with the p
 
 - The sketch is drawn from one moment of a real project. The contents of six of the seven kinds of waiting are examples, not records.
 - A series, and an order that depends on another, are named in the rows of the design and not drawn in the sketch.
-- What the motion costs on a real graphics card. Without one: `trials/results.md`, 12.

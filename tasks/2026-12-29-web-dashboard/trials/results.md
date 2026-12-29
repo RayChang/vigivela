@@ -16,8 +16,10 @@ On Linux with Bun 1.4.5, the page's packages at the versions the design names. N
 | 10 | The browser's own folder field (`<input type="file" webkitdirectory>`) in Chromium, given a folder with two files | The page learns `demo-folder/a.txt` and `demo-folder/src/b.txt`, a made-up `C:\fakepath\a.txt`, no path of the folder, and it is handed every file |
 | 11 | Our own chooser in the sketch, at 1440 and 390 px | Marking, opening, going up, back to the home folder and choosing work; a registered folder is refused; a folder without Git leaves only "written into the folder" |
 | 12 | The motion of an order's page at work, as built, with a processor drawing it (load under 1) | With dashes that crawled along the line into the card at work 200 %, without them 27 %, with nothing moving 4 %. With dots of their own on that line and a light round the card, both resting between two rounds: 89 %, with nothing moving 9 % |
+| 13 | The same on a Mac with a graphics unit of its own (M1 Max, Chrome without a window, 1440 x 900 at double density), as shares of one of its ten cores | An order's page at work 25 %, one that waits 22 %, the list of projects 13 %, a project's page 12 to 19 %, nothing moving 0 %; 60 pictures a second everywhere. The dots alone, the light alone and the small spinner alone take 13 to 17 % each: what costs is that something moves at all, not what |
+| 14 | The page in Safari's engine on the same Mac (a `WKWebView` that is not shown on the screen): an order at work, one that waits at 390 px, the list, a project | All drawn as in Chrome, with the glass; the light follows the card's edge and the dots their line. A page that nobody sees asks for nothing and says that it is reading until it is looked at |
 
-Not tried: how much the motion costs with a real graphics card, on the Mac above all; the key kept in the browser's storage and sent as a header, which the design takes; the port seen from behind the wall, on either system.
+Not tried: the key kept in the browser's storage and sent as a header, which the design takes; the port seen from behind the wall, on either system.
 
 `sketch/` is the source of the third sketch, with invented names and texts. The figures and times are those of a real project. It needs the files of Liquid Glass in `components/`, which are not copied here.
 
