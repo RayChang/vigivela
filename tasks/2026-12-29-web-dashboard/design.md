@@ -17,6 +17,7 @@ Status: **draft.** The user agreed to the direction on 2026-12-29 and was not co
 9. Rich motion with the feeling of a workflow; the look of a Silicon Valley start-up.
 10. A React single-page app; the UI library may be Liquid Glass (https://liquidglass.onemorethink.dev/docs/ai).
 11. After the first sketch: "方向是對，但介面我還不滿意", with a reference: https://dribbble.com/shots/27587173-Vectra-AI-Dashboard-Workflow (a light workflow editor: a side bar, a dotted canvas, cards joined by rounded lines, a panel at the side, panels below).
+12. After the second sketch: "我覺得改得很棒", and: not every page needs the canvas; only an order's page shows one; a project's page has none at its top; the page that needs most work is the list of projects.
 
 ## Where this departs from what is written
 
@@ -61,7 +62,7 @@ The page asks every two seconds while it is visible whether anything changed, an
 
 ### 4. When an order waits for a person
 
-Solid orange is used for this and nothing else. On an order's page it is the head of the panel beside the canvas, which opens by itself: how long the order has waited, **the next step as a sentence**, why, and below it the control that does it, then who acts next. On the canvas the card of the step that waits is the only orange one, and the line into it stands still. On a project's page, and in the list of projects, an orange card "next step" hangs on the order that waits, with one button. The side bar counts what waits over all projects, and the browser tab's title carries the number too.
+Solid orange is used for this and nothing else. On an order's page it is the head of the panel beside the canvas, which opens by itself: how long the order has waited, **the next step as a sentence**, why, and below it the control that does it, then who acts next. On the canvas the card of the step that waits is the only orange one, and the line into it stands still. On a project's page, and above the list of projects, one orange strip for each order that waits says the same in short, with one button that leads to the control. No project gets orange as its own colour. The side bar counts what waits over all projects, and the browser tab's title carries the number too.
 
 | The order waits for | The next step says | On the page |
 |---|---|---|
@@ -81,11 +82,16 @@ One look also needs the owner's language. Orders are written in English, and so 
 
 ### 5. The pages
 
-Every page has the same frame: a side bar (what waits for you, all projects, each project with its count, add a project, dark mode, whether the service runs and at which address), a head that says where one is, and the main part. The main part of three pages is a **canvas**: a dotted ground with cards joined by rounded lines, which can be dragged, zoomed, shown whole, or moved to the step at work. It is a picture of what is so; nothing on it can be rearranged or wired, as an order's steps are not the owner's to wire.
+Every page has the same frame: a side bar (what waits for you, all projects, each project with its count, dark mode, whether the service runs and at which address), a head that says where one is, and the main part. The main part of an order's page, and of no other (the user, 12), is a **canvas**: a dotted ground with cards joined by rounded lines, which can be dragged, zoomed, shown whole, or moved to the step at work. It is a picture of what is so; nothing on it can be rearranged or wired, as an order's steps are not the owner's to wire.
 
-**All projects** (`/`). The service, joined to a card for each project with its path, how many orders it has, how many run and wait; an orange "next step" on each project that waits; remove on each card; at the end a plus that adds one.
+**All projects** (`/`). A list, not a canvas. On top the orange strips, one for each order that waits, or nothing. Then how many projects, orders, how many are at work and how many wait. Then the projects, sorted by who needs a look: waiting, running, with orders, without. A project's size says whether something goes on in it:
 
-**A project** (`/p/<project>`), "now": the project joined to its open orders, each with the step it is at and since when. Orders of one series meet in the request they share, and an order that depends on another hangs behind it. The closed ones are one card. Below the canvas: the state of the orders, the completion rate, tokens by day, cost; then all orders, with state labels, filter and search, and six small bars for how far each came. The state labels are five: needs you, running, done, failed, cancelled. The word for a finer state (waiting for a limit, queued behind another) stands on the card and in the row. "Usage and cost" is the second tab.
+- With open orders it takes the whole width. Its head has the name, the path, who does the work, where results go, and "remove". On the left each open order with its state, its title, since when, its tokens, and its six steps as one line with the step it is at. On the right every order as one bar, in the order they were placed: the colour is the result, the height the tokens; below it the counts, the completion rate, tokens and cost.
+- Without open orders it is a small card with its last order and the totals; without any order it says how the first one is placed.
+
+The last field adds a project.
+
+**A project** (`/p/<project>`), "orders": the orange strip where one waits; the state of the orders, the completion rate, tokens by day, cost; then all orders, with state labels, filter and search, and six small bars for how far each came. No canvas. That orders belong to one series, or that one depends on another, is said in their rows. The state labels are five: needs you, running, done, failed, cancelled. The word for a finer state (waiting for a limit, queued behind another) stands in the row. "Usage and cost" is the second tab. Where the model of an order was not recorded, as in orders before that was kept, the page says so and shows no cost. A project without orders shows the three steps to its first one.
 
 **An order** (`/p/<project>/o/<order>`). Six cards, one for each step: draft, cross-check, work, review, delivery, merge, each with its state, its time, how often it ran. A dashed line from review back to work carries the times it was sent back. The project's checks and the second reader hang below the review, each with its result. A click on a card shows that step's records in the panel at the side. Below: every step from the recorded events with its time; the points of the review, with what was run told apart from what was compared and what was only read; usage; the request; the report. There is no percentage within a step, as nothing measures one: the page says since when, which attempt, and which checks the worker has run so far.
 
@@ -105,7 +111,7 @@ Charts follow the rules the sketch was made by: one axis, a colour belongs to a 
 
 ### 7. Adding a project
 
-A canvas of its own. The first card asks for the folder; each answer folds its card and draws the line to the next, and a click on a folded card opens it again. The answer that `init` proposes is chosen on each: the folder; the documents the agent reads first; where results go (a request, a branch, the folder), with the main line, the remote and the service it found; which agent and who pays; what Vigivela does by itself; and last, whether it may look for the project's checks and try them. The panel at the side shows the preview that `init` shows, and nothing is registered before the button there. A login, and a Git repository that is not there yet, are said with the command to type.
+One page, not a canvas and not a row of steps. First the folder: one of those found, or a path typed. The service then looks into it, and the other five answers fill in with what `init` proposes: the documents the agent reads first; where results go (a request, a branch, the folder), with the main line, the remote and the service it found; which agent and who pays; what Vigivela does by itself; and whether it may look for the project's checks and try them. Whoever agrees picks a folder and presses the button; everything can be changed first. The panel at the side shows the preview that `init` shows, and nothing is registered before the button there. A login, and a Git repository that is not there yet, are said with the command to type.
 
 ### 8. Removing a project
 
@@ -120,15 +126,15 @@ A test creates a project with every kind of record, removes it, and looks in **e
 
 ### 9. Look and motion
 
-Light by default, as the reference is, with a dark theme behind a switch. The ground is pale grey, the main part a white sheet with round corners. Blue moves, orange is "you", green and red are results and always come with an icon and a word. From the reference come the frame, the dotted canvas, the cards with a tinted head, the rounded lines, the panel at the side and the floating bar; its name, logo, icons and drawings do not.
+Light by default, as the reference is, with a dark theme behind a switch. The ground is pale grey, the main part a white sheet with round corners. Blue moves, orange is "you", green and red are results and always come with an icon and a word. From the reference come the frame, the panels with a tinted head and the panel at the side, and on an order's page the dotted canvas, its cards, the rounded lines and the floating bar; its name, logo, icons and drawings do not.
 
 Glass is on controls that float or move (tabs, filter, the bar on the canvas, dialogs, the slider), as the library's own rules say.
 
-Motion shows something: cards come in along the flow and the lines draw themselves; dots run on the lines where work is under way; a light goes round the card at work; the line into a card that waits crawls, and the card pulses; an order that moves on hands the light to its next card; the checks tick off one by one; the canvas glides when it changes; figures count to their value. With reduced motion set, all of it stands still and nothing is lost.
+Motion shows something. In the list of projects a light runs along an order's line of steps to the step at work, bars grow, and the strip that waits catches the eye. On the canvas cards come in along the flow and the lines draw themselves; dots run on the lines where work is under way; a light goes round the card at work; the line into a card that waits crawls, and the card pulses; an order that moves on hands the light to its next card; the checks tick off one by one; the canvas glides when it changes; figures count to their value. With reduced motion set, all of it stands still and nothing is lost.
 
-The page stays open for hours, so motion has a budget: only position, scale and opacity move, on small areas; nothing moves where nothing is at work or waits, nor in a tab that is not seen. The sketch is still too heavy where a processor draws it (`trials/results.md`, 8); slice 7 measures it on the Mac and on a machine without a graphics card, where the page falls back to still lines.
+The page stays open for hours, so motion has a budget: only position, scale and opacity move, on small areas; nothing moves where nothing is at work or waits, nor in a tab that is not seen. What moves without a pause costs most, however small it is: an arrow that swayed all the time took as much as the rest of its page (`trials/results.md`, 9). So a movement rests between two beats. The order's page of the sketch is still heavy where a processor draws it; slice 7 measures it on the Mac and on a machine without a graphics card, where the page falls back to still lines.
 
-From 360 px up. On a narrow screen the side bar becomes a drawer, the canvas a column of cards from top to bottom, and the panel with the next step comes first.
+From 360 px up. On a narrow screen the side bar becomes a drawer, an order's line of steps names only the step it is at, the canvas becomes a column of cards from top to bottom, and the panel with the next step comes first.
 
 The canvas is about a hundred lines of our own. A graph library is not needed: the places of the cards are known, and nothing is edited.
 
@@ -143,7 +149,7 @@ English and Traditional Chinese, by the browser's language, with a switch. The w
 One branch and one release; each slice is usable by itself.
 
 1. The server, the key, the setting, `vigivela dashboard`, `doctor`; the list of projects, read only.
-2. The frame and the canvas; a project's orders with labels and filter; an order's steps; the checks for changes.
+2. The frame, and the canvas of an order; a project's orders with labels and filter; an order's steps; the checks for changes.
 3. What waits for a person, all seven kinds, `choices`, and the title and the question in the owner's language.
 4. Usage by model, cost, charts.
 5. Adding a project.
@@ -166,4 +172,4 @@ Tests: rules and figures as unit tests; the server's refusals and the removal ag
 - Whether the program with the page builds and runs on the Mac, and with Bun 1.3.14: only Bun 1.4.5 on Linux was tried.
 - Whether a walled process can reach the port at all, on Linux or on the Mac. The key protects either way; slice 1 tries it.
 - How the glass behaves on a weak graphics card. The library falls back to plain CSS (read).
-- How a canvas reads with many open orders. The sketch shows two; past what fits, the closed ones stay one card and the canvas is dragged.
+- How the list of projects reads with many open orders. The sketch shows two in one project; from the sixth on, a project's card names the rest as a number that leads to its page. Several strips at once are not drawn either.

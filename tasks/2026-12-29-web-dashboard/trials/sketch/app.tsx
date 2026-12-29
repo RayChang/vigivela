@@ -2,28 +2,28 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { createRoot } from 'react-dom/client';
 import { GlassTabs, GlassSlideToConfirm } from '@/components/liquid-glass';
 import { GlassDialog, GlassDialogContent, GlassDialogTitle, GlassDialogDescription, GlassDialogClose, GlassDialogFooter } from '@/components/liquid-glass/glass-dialog';
-import { Canvas, Card, Chip, Count, Icon, Panel, Spin, type Edge, type Graph, type Look, type Pos } from './ui';
-import { CHECKS, LABEL, NOW, PHASES, STAGES, STAGE_PHASE, WORDS, all, cost, days, detail, dur, key, kindOf, orders, sum, title, tw, usd, walk, wan, type Kind, type Order } from './model';
+import { Canvas, Card, Chip, Count, Icon, Panel, Rail, Spin, type Edge, type Graph, type Look, type Pos } from './ui';
+import { CHECKS, LABEL, PHASES, STAGES, STAGE_PHASE, WORDS, byProject, cost, detail, dur, every, homeOf, key, kindOf, stats, sum, title, tw, usd, walk, wan, type Kind, type Order } from './model';
 
-const waiting = orders.filter((o) => kindOf(o) === 'wait'); const running = orders.filter((o) => kindOf(o) === 'run'); const closed = orders.filter((o) => o.closed);
+const since = (o: Order) => dur(walk(o).steps.at(-1)!.ms);
 const hrefOf = (o: Order) => (key(o) === '0117HS' ? '#order-map' : key(o) === '0103ZH' ? '#order-dark' : `#order-${key(o)}`);
 const Badge = ({ k }: { k: Kind }) => <span className={`badge ${k}`}>{k === 'run' ? <Spin s={13} /> : <Icon n={{ wait: 'hand', ok: 'ok', bad: 'x', off: 'minus' }[k]} s={13} />}{LABEL[k]}</span>;
 
 /* ---------- the frame: side bar, head, main ---------- */
-const PROJECTS = [{ id: 'project-a', path: '/home/you/project-a', n: orders.length, wait: 1, run: 1, dot: '#d1430a' }, { id: 'project-b', path: '/home/you/project-a/.worktrees/project-b', n: 1, wait: 0, run: 0, dot: '#7a5cff' }, { id: 'project-c', path: '/home/you/project-c', n: 0, wait: 0, run: 0, dot: '#0c9bb5' }];
+const PROJECTS = [{ id: 'project-a', path: '/home/you/project-a', dot: '#6a4df4', way: '在 GitHub 開合併請求' }, { id: 'project-b', path: '/home/you/project-a/.worktrees/project-b', dot: '#0b8aa3', way: '' }, { id: 'project-c', path: '/home/you/project-c', dot: '#a8741a', way: '' }];
 type Proj = (typeof PROJECTS)[number];
+const ordersOf = (p: Proj) => byProject[p.id] ?? []; const only = (l: Order[], k: Kind) => l.filter((o) => kindOf(o) === k);
 function Frame({ here, trail, name, right, children, side, list, dark, setDark }: { here: string; trail?: { t: string; href: string }[]; name: string; right?: ReactNode; children: ReactNode; side?: ReactNode; list: Proj[]; dark: boolean; setDark: (v: boolean) => void }) {
-  const [slim, setSlim] = useState(false); const [out, setOut] = useState(false);
+  const waits = list.flatMap((x) => only(ordersOf(x), 'wait')); const [slim, setSlim] = useState(false); const [out, setOut] = useState(false);
   const item = (href: string, icon: string, t: string, on: boolean, extra?: ReactNode) => <a href={href} className={`nav ${on ? 'on' : ''}`} aria-current={on ? 'page' : undefined} title={slim ? t : undefined}><Icon n={icon} /><span>{t}</span>{extra}</a>;
   return <div className={`frame ${slim ? 'slim' : ''} ${out ? 'out' : ''}`}>
     <aside aria-label="選單">
       <div className="logo"><a href="#projects" aria-label="Vigivela，所有專案"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="var(--ink)" /><path d="m7.5 9 6 11 5-9.5" fill="none" stroke="var(--panel)" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" /><circle cx="20.5" cy="7.5" r="2.4" fill="#ff6a1f" /></svg><b>Vigivela</b></a><button type="button" className="sq" aria-label={slim ? '展開選單' : '收合選單'} onClick={() => { setSlim(!slim); setOut(false); }}><Icon n="side" /></button></div>
       <nav>
-        {item('#order-map', 'bell', '等你處理', here === 'wait', <em className="count">{waiting.length}</em>)}
+        {item(waits.length === 1 ? hrefOf(waits[0]!) : '#projects', 'bell', '等你處理', here === 'wait', waits.length > 0 && <em className="count">{waits.length}</em>)}
         {item('#projects', 'grid', '所有專案', here === 'projects')}
         <p>專案</p>
-        <div className="tree">{list.map((p) => <a key={p.id} href={p.id === 'project-a' ? '#project-a' : '#projects'} className={`nav ${here === p.id ? 'on' : ''}`} title={p.id}><i style={{ background: p.dot }} /><span>{p.id}</span>{p.wait > 0 && <em className="count">{p.wait}</em>}</a>)}</div>
-        {item('#add', 'plus', '新增專案', here === 'add')}
+        <div className="tree">{list.map((p) => <a key={p.id} href={`#${p.id}`} className={`nav ${here === p.id ? 'on' : ''}`} title={p.id}><i style={{ background: p.dot }} /><span>{p.id}</span>{only(ordersOf(p), 'wait').length > 0 && <em className="count">{only(ordersOf(p), 'wait').length}</em>}</a>)}</div>
       </nav>
       <div className="low"><button type="button" role="switch" aria-checked={dark} className="nav" onClick={() => setDark(!dark)}><Icon n="moon" /><span>深色模式</span><i className={`sw ${dark ? 'on' : ''}`} /></button><div className="svc"><i /><span>服務執行中<small>127.0.0.1:8485</small></span></div></div>
     </aside>
@@ -36,70 +36,66 @@ function Frame({ here, trail, name, right, children, side, list, dark, setDark }
 }
 
 /* ---------- all projects ---------- */
+/** The one solid orange thing on a page: which order waits, and what the owner does next. */
+const Strip = ({ o, p }: { o: Order; p?: Proj }) => <section className="strip" aria-label="等你處理"><span className="sweep" aria-hidden="true" /><div><small>等你處理，已經 {since(o)}</small><b>下一步：{ASKS.answer.next}</b><p>{p && `${p.id} 的`}「{title(o)}」做到一半停下來。{ASKS.answer.why}</p></div><a href={hrefOf(o)}>去回答<Icon n="arrow" s={17} /></a></section>;
+
+/** Every order as one bar, in the order they were placed; the line below names the one pointed at. */
+function Hist({ l }: { l: Order[] }) {
+  const [on, setOn] = useState<Order | null>(null); const top = Math.max(1, ...l.map((o) => o.total));
+  return <div className="hist"><div onMouseLeave={() => setOn(null)}>{l.slice().reverse().map((o, i) => <a key={o.id} href={hrefOf(o)} aria-label={`${title(o)}，${LABEL[kindOf(o)]}，${wan(o.total)} token`} onMouseEnter={() => setOn(o)} onFocus={() => setOn(o)}><i className={kindOf(o)} style={{ height: `${Math.max(5, (o.total / top) * 100)}%`, '--i': i } as React.CSSProperties} /></a>)}</div><p>{on ? `${title(on)}，${wan(on.total)} token` : '每根是一張訂單，越高用掉越多 token'}</p></div>;
+}
+const Legend = ({ s }: { s: ReturnType<typeof stats> }) => <ul className="legend">{(['ok', 'bad', 'off', 'run', 'wait'] as Kind[]).filter((k) => s.n(k)).map((k) => <li key={k}><i className={k} />{LABEL[k]}<b className="num">{s.n(k)}</b></li>)}</ul>;
+
+/** A project: wide with its open orders while something is open, small otherwise. */
+function ProjectCard({ x, i, drop }: { x: Proj; i: number; drop: () => void }) {
+  const l = ordersOf(x); const s = stats(l); const open = [...only(l, 'wait'), ...only(l, 'run')]; const last = l[0];
+  return <section className={`pj ${open.length ? 'busy' : ''}`} style={{ '--i': i } as React.CSSProperties}>
+    <header><span className="tile" style={{ background: x.dot }}><Icon n="folder" /></span><div className="pj-name"><h2><a href={`#${x.id}`} title={x.id}>{x.id}</a></h2><p className="path" title={x.path}>{x.path.replace('/home/you/', '~/')}</p></div>{open.length > 0 && <div className="pj-how"><Chip>Claude Code，用你的訂閱</Chip><Chip>{x.way}</Chip></div>}<button type="button" className="chip act" aria-label={`移除 ${x.id}`} onClick={drop}><Icon n="trash" s={open.length ? 14 : 16} />{open.length > 0 && '移除'}</button></header>
+    {open.length > 0 ? <div className="pj-now">
+      <ul className="live">{open.map((o) => { const w = walk(o); const k = kindOf(o); return <li key={o.id}><a href={hrefOf(o)}><Badge k={k} /><b className="o-n">{title(o)}</b><span className="num dim">{k === 'wait' ? '等了' : '這一步'} {since(o)}，共 {wan(o.total)} token</span><Rail steps={STAGES} at={w.at} k={k} /></a></li>; })}</ul>
+      <aside><Hist l={l} /><Legend s={s} /><dl className="trio"><div><dt>完成率</dt><dd className="num"><Count to={s.good / s.ended * 100} show={(n) => `${Math.round(n)}%`} /></dd></div><div><dt>token</dt><dd className="num"><Count to={s.total} show={wan} /></dd></div><div><dt>換算費用</dt><dd className="num">{usd(cost(s.tok))}</dd></div></dl></aside>
+    </div> : last ? <a className="pj-last" href={hrefOf(last)}><small>最近一張訂單，{tw(last.closed ?? last.created)}</small><b>{title(last)}</b><span><Badge k={kindOf(last)} /><span className="num dim">共 {l.length} 張，{wan(s.total)} token</span></span></a>
+      : <div className="pj-last"><small>還沒有訂單</small><p>在這個資料夾打開 Claude Code，說出你要做的事，並請它用 Vigivela 下單。</p></div>}
+  </section>;
+}
+
 function Projects(p: Shared) {
   const [gone, setGone] = useState<Proj | null>(PROJECTS[0]!); const [open, setOpen] = useState(() => new URLSearchParams(location.search).get('open') === 'remove');
-  const drop = useCallback((id: string) => p.setList((l) => l.filter((x) => x.id !== id)), [p.setList]);
-  const build = useCallback((narrow: boolean): Graph => {
-    const w = narrow ? 326 : 460; const hot = p.list.filter((x) => x.wait);
-    return {
-      nodes: [
-        { id: 'svc', el: <Card look="done" icon="bolt" title="Vigivela 服務" status="執行中">這台機器登記了 {p.list.length} 個專案</Card> },
-        ...p.list.map((x) => ({ id: x.id, el: <Card look={x.wait ? 'wait' : x.run ? 'run' : 'off'} icon="folder" title={<a href={x.id === 'project-a' ? '#project-a' : '#projects'}>{x.id}</a>} status={x.wait ? `${x.wait} 張等你` : x.n ? '閒置' : '沒有訂單'} chips={<><Chip>{x.n ? `共 ${x.n} 張訂單` : '還沒有訂單'}</Chip>{x.run > 0 && <Chip tone="blue"><Spin s={12} />{x.run} 張進行中</Chip>}<button type="button" className="chip act" onClick={() => { setGone(x); setOpen(true); }}><Icon n="trash" s={14} />移除</button></>}><span className="path">{x.path}</span></Card> })),
-        ...hot.map((x) => ({ id: `go-${x.id}`, el: <Next href="#order-map" big="回答 1 個問題" small={title(waiting[0]!)} go="去回答" /> })),
-        { id: 'add', el: <a href="#add" className="plus"><span><Icon n="plus" /></span>新增專案</a> },
-      ],
-      edges: [...p.list.map((x): Edge => ({ from: 'svc', to: x.id, a: narrow ? 'b0.08' : 'r0.5', b: narrow ? 'l0.5' : 'l0.5', look: x.wait || x.run ? 'live' : 'done', mid: 0.5 })), ...hot.map((x): Edge => ({ from: x.id, to: `go-${x.id}`, a: narrow ? 'b0.5' : 'r0.5', b: narrow ? 't0.5' : 'l0.5', look: 'wait' })), { from: 'svc', to: 'add', a: narrow ? 'b0.08' : 'r0.5', b: 'l0.5', look: 'next' }],
-      place: (h) => { const out: Record<string, Pos> = {}; if (narrow) { let y = 0; out.svc = { x: 0, y, w: w }; y += (h.svc ?? 0) + 28; for (const x of p.list) { out[x.id] = { x: 48, y, w: w - 48 }; y += (h[x.id] ?? 0) + 24; if (x.wait) { out[`go-${x.id}`] = { x: 48, y, w: w - 48 }; y += (h[`go-${x.id}`] ?? 0) + 28; } } out.add = { x: 48, y, w: w - 48 }; return out; }
-        let y = 0; for (const x of p.list) { out[x.id] = { x: 340, y, w }; if (x.wait) out[`go-${x.id}`] = { x: 340 + w + 80, y: y + ((h[x.id] ?? 0) - (h[`go-${x.id}`] ?? 0)) / 2, w: 260 }; y += (h[x.id] ?? 0) + 40; } out.add = { x: 340, y, w: 200 }; out.svc = { x: 0, y: (y + (h.add ?? 0)) / 2 - (h.svc ?? 0) / 2, w: 250 }; return out; },
-    };
-  }, [p.list]);
+  const drop = (id: string) => p.setList((l) => l.filter((x) => x.id !== id)); const all = p.list.flatMap(ordersOf); const n = gone ? ordersOf(gone).length : 0; const left = gone ? ordersOf(gone).filter((o) => !o.closed).length : 0;
+  const rank = (x: Proj) => { const l = ordersOf(x); return only(l, 'wait').length ? 0 : only(l, 'run').length ? 1 : l.length ? 2 : 3; }; const sorted = p.list.slice().sort((a, b) => rank(a) - rank(b));
   return <Frame {...p} here="projects" name="所有專案" right={<a href="#add" className="btn"><Icon n="plus" s={16} />新增專案</a>}>
-    <Canvas build={build} tall />
+    {p.list.flatMap((x) => only(ordersOf(x), 'wait').map((o) => <Strip key={o.id} o={o} p={x} />))}
+    <div className="sec"><h1>{p.list.length} 個專案</h1><p>共 {all.length} 張訂單，{only(all, 'run').length} 張正在做，{only(all, 'wait').length ? `${only(all, 'wait').length} 張等你` : '沒有一張在等你'}</p></div>
+    <div className="pjs">{sorted.map((x, i) => <ProjectCard key={x.id} x={x} i={i} drop={() => { setGone(x); setOpen(true); }} />)}<a href="#add" className="pj-add"><span><Icon n="plus" /></span><b>新增專案</b><small>選一個資料夾，其他都有建議值</small></a></div>
     <GlassDialog open={open} onOpenChange={(v: boolean) => setOpen(v)} alert><GlassDialogContent className="w-[min(30rem,calc(100%-2rem))]"><GlassDialogTitle>移除 {gone?.id}？</GlassDialogTitle>
-      <GlassDialogDescription>{gone?.n ? `${gone.n} 張訂單會一起清除，包括已結束的${gone.run + gone.wait ? `，以及還沒完成的 ${gone.run + gone.wait} 張（正在執行的會先停下）` : ''}。報告、用量和紀錄都會消失，無法復原。` : '這個專案沒有訂單，只會取消登記。'} 專案資料夾、程式碼和 GitHub 上的合併請求都不會動。</GlassDialogDescription>
-      {gone?.n ? <GlassSlideToConfirm key={gone.id} className="w-full" fillClassName="bg-[#d92d3a] text-white" pendingLabel="清除中" successLabel="已移除" onConfirm={() => new Promise<void>((r) => setTimeout(r, 700)).then(() => { setTimeout(() => { setOpen(false); drop(gone.id); }, 600); })}>滑到底，永久移除</GlassSlideToConfirm> : null}
-      <GlassDialogFooter><GlassDialogClose>取消</GlassDialogClose>{gone && !gone.n ? <GlassDialogClose variant="solid" onClick={() => drop(gone.id)}>移除</GlassDialogClose> : null}</GlassDialogFooter></GlassDialogContent></GlassDialog>
+      <GlassDialogDescription>{n ? `${n} 張訂單會一起清除，包括已結束的${left ? `，以及還沒完成的 ${left} 張（正在執行的會先停下）` : ''}。報告、用量和紀錄都會消失，無法復原。` : '這個專案沒有訂單，只會取消登記。'} 專案資料夾、程式碼和 GitHub 上的合併請求都不會動。</GlassDialogDescription>
+      {gone && n ? <GlassSlideToConfirm key={gone.id} className="w-full" fillClassName="bg-[#d92d3a] text-white" pendingLabel="清除中" successLabel="已移除" onConfirm={() => new Promise<void>((r) => setTimeout(r, 700)).then(() => { setTimeout(() => { setOpen(false); drop(gone.id); }, 600); })}>滑到底，永久移除</GlassSlideToConfirm> : null}
+      <GlassDialogFooter><GlassDialogClose>取消</GlassDialogClose>{gone && !n ? <GlassDialogClose variant="solid" onClick={() => drop(gone.id)}>移除</GlassDialogClose> : null}</GlassDialogFooter></GlassDialogContent></GlassDialog>
   </Frame>;
 }
-/** The one solid orange thing on a canvas: what the owner does next. */
-const Next = ({ href, big, small, go }: { href: string; big: string; small: string; go: string }) => <a href={href} className="todo"><span className="sweep" aria-hidden="true" /><small>下一步</small><b>{big}</b><span className="todo-s">{small}</span><span className="todo-go">{go}<Icon n="arrow" s={16} /></span></a>;
 
 /* ---------- one project ---------- */
-function Project(p: Shared) {
-  const [tab, setTab] = useState('now');
-  const build = useCallback((narrow: boolean): Graph => {
-    const A = waiting[0]!; const B = running[0]!; const wa = walk(A); const n = (k: Kind) => orders.filter((o) => kindOf(o) === k).length;
-    return {
-      focus: 'A',
-      nodes: [
-        { id: 'root', el: <Card look="done" icon="folder" title="project-a" chips={<><Chip>Claude Code</Chip><Chip>訂閱</Chip></>}>主線 develop，成果送成 GitHub 合併請求</Card> },
-        { id: 'A', el: <Card look="wait" icon="hand" title={<a href="#order-map">{title(A)}</a>} status="等你" chips={<><Chip>停在執行</Chip><Chip><Icon n="clock" s={13} />{dur(wa.steps.at(-1)!.ms)}</Chip><Chip>{wan(A.total)} token</Chip></>}>執行到一半停下來，要你回答問題</Card> },
-        { id: 'B', el: <Card look="run" icon="code" title={<a href="#order-dark">{title(B)}</a>} status="執行中" chips={<><Chip>第 2 次執行</Chip><Chip><Icon n="clock" s={13} />{dur(walk(B).steps.at(-1)!.ms)}</Chip><Chip>{wan(B.total)} token</Chip></>}>驗收退回 1 次，正在修正</Card> },
-        { id: 'go', el: <Next href="#order-map" big="回答 1 個問題" small="選一個答案，它就會繼續" go="去回答" /> },
-        { id: 'pr', el: <Card look="next" icon="merge" title="合併請求" status="還沒到">兩張同一組，都做好才一起送出，最後由你合併</Card> },
-        { id: 'old', el: <Card look="off" icon="check" title="已結束" status={`${closed.length} 張`} chips={<><Chip tone="green">{n('ok')} 完成</Chip><Chip tone="red">{n('bad')} 失敗</Chip><Chip>{n('off')} 取消</Chip></>} /> },
-      ],
-      edges: [{ from: 'root', to: 'A', a: narrow ? 'b0.5' : 'r0.5', b: narrow ? 't0.5' : 'l0.5', look: 'live' }, { from: 'A', to: 'go', a: narrow ? 'b0.5' : 'r0.5', b: narrow ? 't0.5' : 'l0.5', look: 'wait' }, ...(narrow ? [] : [{ from: 'root', to: 'B', a: 'r0.5', b: 'l0.5', look: 'live' }, { from: 'root', to: 'old', a: 'b0.5', b: 't0.5', look: 'done' }, { from: 'go', to: 'pr', a: 'b0.5', b: 't0.5', look: 'next' }] as Edge[]), { from: 'B', to: 'pr', a: narrow ? 'b0.5' : 'r0.5', b: narrow ? 't0.5' : 'l0.5', look: 'next' }],
-      place: (h) => { const H = (k: string) => h[k] ?? 0; if (narrow) { let y = 0; const out: Record<string, Pos> = {}; for (const [k, gap] of [['root', 36], ['A', 36], ['go', 28], ['B', 36], ['pr', 28], ['old', 0]] as const) { out[k] = { x: 0, y, w: 326 }; y += H(k) + gap; } return out; }
-        const c = 320; const d = c + 370 + 84; const yb = Math.max(H('A'), H('go')) + 64; const end = yb + Math.max(H('B'), H('pr')); const yr = (Math.max(H('A'), H('go')) + yb + H('B')) / 2 - H('root') / 2 - 40; return { A: { x: c, y: (Math.max(H('A'), H('go')) - H('A')) / 2, w: 370 }, go: { x: d, y: 0, w: 270 }, B: { x: c, y: yb, w: 370 }, pr: { x: d, y: yb + (H('B') - H('pr')) / 2, w: 270 }, root: { x: 0, y: yr, w: 236 }, old: { x: 0, y: Math.max(end - H('old'), yr + H('root') + 40), w: 236 } }; },
-    };
-  }, []);
-  return <Frame {...p} here="project-a" trail={[{ t: '專案', href: '#projects' }]} name="project-a" right={<a href="#order-map" className="btn hot"><Icon n="hand" s={16} />去回答</a>}>
-    <div className="tabs-row"><GlassTabs aria-label="專案的頁面" value={tab} onValueChange={setTab} options={[{ value: 'now', label: '現在' }, { value: 'use', label: '用量與費用' }]} /></div>
-    {tab === 'now' ? <><Canvas build={build} /><Figures /><Orders /></> : <Usage />}
+
+function Project({ at, ...p }: Shared & { at: Proj }) {
+  const [tab, setTab] = useState('now'); const l = ordersOf(at);
+  return <Frame {...p} here={at.id} trail={[{ t: '專案', href: '#projects' }]} name={at.id}>
+    {l.length === 0 ? <div className="first"><span><Icon n="draft" s={26} /></span><h1>這個專案還沒有訂單</h1><ol className="how"><li>在 {at.path} 打開 Claude Code</li><li>說出你要做的事，並請它用 Vigivela 下單</li><li>回到這一頁，看訂單一步一步往前走</li></ol></div> : <>
+      <div className="tabs-row"><GlassTabs aria-label="專案的頁面" value={tab} onValueChange={setTab} options={[{ value: 'now', label: '訂單' }, { value: 'use', label: '用量與費用' }]} /></div>
+      {tab === 'now' ? <>{only(l, 'wait').map((o) => <Strip key={o.id} o={o} />)}<Figures l={l} /><Orders l={l} /></> : <Usage l={l} />}</>}
   </Frame>;
 }
-const okN = closed.filter((o) => o.outcome === 'succeeded').length; const reviewed = closed.filter((o) => o.reviews.length > 0); const once = reviewed.filter((o) => o.reviews.length === 1).length; const total = all.fresh + all.out + all.read + all.write; const [lo, hi] = cost(all);
-function Figures() {
-  const seg = (['ok', 'bad', 'off', 'run', 'wait'] as Kind[]).map((k) => ({ k, n: orders.filter((o) => kindOf(o) === k).length })); const top = Math.max(...days.map((d) => d.t)); const r = okN / closed.length;
+
+function Figures({ l }: { l: Order[] }) {
+  const s = stats(l); const seg = (['ok', 'bad', 'off', 'run', 'wait'] as Kind[]).filter((k) => s.n(k)); const top = Math.max(...s.days.map((d) => d.t)); const r = s.ended ? s.good / s.ended : 0; const [lo, hi] = cost(s.tok);
   return <div className="figs">
-    <Panel title="訂單狀態"><p className="big num"><Count to={orders.length} show={(n) => String(Math.round(n))} /><small>張訂單</small></p><div className="seg">{seg.map((s) => <span key={s.k} className={s.k} style={{ flexGrow: s.n }} title={`${LABEL[s.k]} ${s.n}`} />)}</div><ul className="legend">{seg.map((s) => <li key={s.k}><i className={s.k} />{LABEL[s.k]}<b className="num">{s.n}</b></li>)}</ul></Panel>
-    <Panel title="完成率"><div className="ring-row"><svg viewBox="0 0 120 120" width="112" height="112" role="img" aria-label={`完成率 ${Math.round(r * 100)}%`}><circle cx="60" cy="60" r="50" className="ring-bg" /><circle cx="60" cy="60" r="50" className="ring-on" pathLength="100" style={{ '--v': 100 - r * 100 } as React.CSSProperties} transform="rotate(-90 60 60)" /><text x="60" y="68" textAnchor="middle" className="ring-t num">{Math.round(r * 100)}%</text></svg><dl><div><dt>結束的訂單</dt><dd className="num">{okN} / {closed.length} 完成</dd></div><div><dt>一次就過驗收</dt><dd className="num">{once} / {reviewed.length}</dd></div></dl></div></Panel>
-    <Panel title="每天的 token"><p className="big num"><Count to={total} show={wan} /></p><div className="spark">{days.map((d, i) => <div key={d.d} title={`${d.d}：${wan(d.t)}`}><span className="bar" style={{ height: `${(d.t / top) * 100}%`, '--i': i } as React.CSSProperties} /><small className="num">{d.d}</small></div>)}</div></Panel>
-    <Panel title="換算費用"><p className="big num">US$<Count to={lo} show={(n) => n.toFixed(0)} />–<Count to={hi} show={(n) => n.toFixed(0)} /></p><p className="note">照 Claude Opus 5.6 的 API 牌價換算。你用的是訂閱，這不是帳單。</p><p className="note">平均每張完成的訂單 {usd([sum((o) => cost(o.tok)[0], closed.filter((o) => o.outcome === 'succeeded')) / okN, sum((o) => cost(o.tok)[1], closed.filter((o) => o.outcome === 'succeeded')) / okN])}</p></Panel>
+    <Panel title="訂單狀態"><p className="big num"><Count to={l.length} show={(n) => String(Math.round(n))} /><small>張訂單</small></p><div className="seg">{seg.map((k) => <span key={k} className={k} style={{ flexGrow: s.n(k) }} title={`${LABEL[k]} ${s.n(k)}`} />)}</div><Legend s={s} /></Panel>
+    <Panel title="完成率"><div className="ring-row"><svg viewBox="0 0 120 120" width="112" height="112" role="img" aria-label={`完成率 ${Math.round(r * 100)}%`}><circle cx="60" cy="60" r="50" className="ring-bg" /><circle cx="60" cy="60" r="50" className="ring-on" pathLength="100" style={{ '--v': 100 - r * 100 } as React.CSSProperties} transform="rotate(-90 60 60)" /><text x="60" y="68" textAnchor="middle" className="ring-t num">{Math.round(r * 100)}%</text></svg><dl><div><dt>結束的訂單</dt><dd className="num">{s.good} / {s.ended} 完成</dd></div><div><dt>一次就過驗收</dt><dd className="num">{s.once} / {s.seen}</dd></div></dl></div></Panel>
+    <Panel title="每天的 token"><p className="big num"><Count to={s.total} show={wan} /></p><div className="spark">{s.days.map((d, i) => <div key={d.d} title={`${d.d}：${wan(d.t)}`}><span className="bar" style={{ height: `${(d.t / top) * 100}%`, '--i': i } as React.CSSProperties} /><small className="num">{d.d}</small></div>)}</div></Panel>
+    <Panel title="換算費用">{s.priced ? <><p className="big num">US$<Count to={lo} show={(n) => n.toFixed(0)} />–<Count to={hi} show={(n) => n.toFixed(0)} /></p><p className="note">照 Claude Opus 5.6 的 API 牌價換算。你用的是訂閱，這不是帳單。</p>{s.each && <p className="note">平均每張完成的訂單 {usd(s.each)}</p>}</> : <><p className="big">算不出來</p><p className="note">訂單完成時，Vigivela 還沒有記錄用了哪個模型。</p></>}</Panel>
   </div>;
 }
-function Orders() {
+
+function Orders({ l: orders }: { l: Order[] }) {
   const [f, setF] = useState('all'); const [find, setFind] = useState(''); const n = (k: Kind) => orders.filter((o) => kindOf(o) === k).length; const q = find.trim().toLowerCase();
   const shown = orders.filter((o) => (f === 'all' || kindOf(o) === f) && (o.req.toLowerCase().includes(q) || title(o).toLowerCase().includes(q)));
   return <Panel title="訂單" className="orders" right={<input id="find" type="search" placeholder="搜尋訂單" aria-label="搜尋訂單" value={find} onChange={(e) => setFind(e.target.value)} />}>
@@ -107,13 +103,13 @@ function Orders() {
     <ul>{shown.map((o) => { const k = kindOf(o); const w = walk(o); const r = o.reviews.at(-1); return <li key={o.id}><a href={hrefOf(o)} className={k}><Badge k={k} /><span className="o-t"><b>{title(o)}</b><small lang="en">{o.req}</small></span><span className="track" title={`停在${STAGES[w.at]}`} aria-label={`走到${STAGES[w.at]}`}>{STAGES.map((s, i) => <i key={s} className={k === 'ok' || i < w.at ? 'on' : i === w.at ? k : ''} />)}</span><span className="num dim">{r ? `驗收 ${r[3]}/${r[2]}` : '未驗收'}</span><span className="num dim">{wan(o.total)}</span><span className="num dim">{tw(o.created)}</span></a></li>; })}{shown.length === 0 && <li className="none">沒有符合的訂單</li>}</ul>
   </Panel>;
 }
-function Usage() {
-  const top = 4e7; const ph = Object.entries(PHASES).map(([k, t]) => ({ t, v: sum((o) => o.phase[k] ?? 0) })); const max = Math.max(...ph.map((x) => x.v)); const all5 = ph.reduce((a, x) => a + x.v, 0); const heavy = orders.slice().sort((a, b) => b.total - a.total).slice(0, 5);
+function Usage({ l: orders }: { l: Order[] }) {
+  const s = stats(orders); const { days, tok: all } = s; const peak = Math.max(...days.map((d) => d.t)); const unit = 10 ** Math.floor(Math.log10(peak)); const top = 4 * ([0.25, 0.5, 1, 2, 2.5].find((x) => x * unit * 4 >= peak) ?? 2.5) * unit; const ph = Object.entries(PHASES).map(([k, t]) => ({ t, v: sum((o) => o.phase[k] ?? 0, orders) })); const max = Math.max(...ph.map((x) => x.v)); const all5 = ph.reduce((a, x) => a + x.v, 0); const heavy = orders.slice().sort((a, b) => b.total - a.total).slice(0, 5);
   return <div className="use">
-    <Panel title="每天的 token 用量" right={<span className="key"><i />claude-opus-5-6</span>}><div className="cols">{[0, 1, 2, 3, 4].map((g) => <span key={g} className="grid" style={{ bottom: `${g * 25}%` }}><em className="num">{g ? `${g},000 萬` : '0'}</em></span>)}<div>{days.map((d, i) => <span key={d.d} title={`${d.d}：${wan(d.t)}`}><b className="num" style={{ bottom: `calc(${(d.t / top) * 100}% + 4px)` }}>{wan(d.t)}</b><i className="bar" style={{ height: `${(d.t / top) * 100}%`, '--i': i } as React.CSSProperties} /></span>)}</div></div><div className="cols-x">{days.map((d) => <span key={d.d} className="num">{d.d}</span>)}</div><p className="note">目前只用過一個模型。有第二個時，每根柱子會分色疊起來。</p></Panel>
+    <Panel title="每天的 token 用量" right={s.priced && <span className="key"><i />claude-opus-5-6</span>}><div className="cols">{[0, 1, 2, 3, 4].map((g) => <span key={g} className="grid" style={{ bottom: `${g * 25}%` }}><em className="num">{g ? wan((g * top) / 4) : '0'}</em></span>)}<div>{days.map((d, i) => <span key={d.d} title={`${d.d}：${wan(d.t)}`}><b className="num" style={{ bottom: `calc(${(d.t / top) * 100}% + 4px)` }}>{wan(d.t)}</b><i className="bar" style={{ height: `${(d.t / top) * 100}%`, '--i': i } as React.CSSProperties} /></span>)}</div></div><div className="cols-x">{days.map((d) => <span key={d.d} className="num">{d.d}</span>)}</div><p className="note">{s.priced ? '目前只用過一個模型。有第二個時，每根柱子會分色疊起來。' : '這張訂單完成時，Vigivela 還沒有記錄用了哪個模型。'}</p></Panel>
     <Panel title="token 花在哪個步驟"><ul className="rows">{ph.map((x, i) => <li key={x.t}><span>{x.t}</span><span className="rail"><i className="barx" style={{ width: `${(x.v / max) * 100}%`, '--i': i } as React.CSSProperties} /></span><b className="num">{wan(x.v)}</b><small className="num">{Math.round((x.v / all5) * 100)}%</small></li>)}</ul></Panel>
-    <Panel title="各模型的用量與換算費用" className="wide"><div className="scroll"><table><thead><tr>{['模型', '新輸入', '輸出', '快取讀取', '快取寫入', '換算費用'].map((x) => <th key={x}>{x}</th>)}</tr></thead><tbody><tr>{['claude-opus-5-6', wan(all.fresh), wan(all.out), wan(all.read), wan(all.write), usd(cost(all))].map((x, i) => <td key={i} className="num">{x}</td>)}</tr></tbody></table></div><p className="note">快取寫入有兩種價格（保留 5 分鐘或 1 小時），現有紀錄沒有分，所以費用是一個範圍。這是照牌價換算，不是帳單。</p></Panel>
-    <Panel title="用最多的 5 張訂單" className="wide"><ul className="rows long">{heavy.map((o, i) => <li key={o.id}><a href={hrefOf(o)}>{title(o)}</a><span className="rail"><i className="barx" style={{ width: `${(o.total / heavy[0]!.total) * 100}%`, '--i': i } as React.CSSProperties} /></span><b className="num">{wan(o.total)}</b><small className="num">{usd(cost(o.tok))}</small></li>)}</ul></Panel>
+    {s.priced && <Panel title="各模型的用量與換算費用" className="wide"><div className="scroll"><table><thead><tr>{['模型', '新輸入', '輸出', '快取讀取', '快取寫入', '換算費用'].map((x) => <th key={x}>{x}</th>)}</tr></thead><tbody><tr>{['claude-opus-5-6', wan(all.fresh), wan(all.out), wan(all.read), wan(all.write), usd(cost(all))].map((x, i) => <td key={i} className="num">{x}</td>)}</tr></tbody></table></div><p className="note">快取寫入有兩種價格（保留 5 分鐘或 1 小時），現有紀錄沒有分，所以費用是一個範圍。這是照牌價換算，不是帳單。</p></Panel>}
+    <Panel title={orders.length > 5 ? '用最多的 5 張訂單' : '每張訂單的用量'} className="wide"><ul className="rows long">{heavy.map((o, i) => <li key={o.id}><a href={hrefOf(o)}>{title(o)}</a><span className="rail"><i className="barx" style={{ width: `${(o.total / heavy[0]!.total) * 100}%`, '--i': i } as React.CSSProperties} /></span><b className="num">{wan(o.total)}</b><small className="num">{o.tok ? usd(cost(o.tok)) : '沒有費用'}</small></li>)}</ul></Panel>
   </div>;
 }
 
@@ -136,24 +132,24 @@ const secs = (n: number) => new Promise((r) => setTimeout(r, n));
 
 type Live = { at: number; look: 'wait' | 'run' | 'end'; ticks: number | null };
 function OrderPage({ o, ...p }: Shared & { o: Order }) {
-  const w = useMemo(() => walk(o), [o]); const k0 = kindOf(o); const [ask, setAsk] = useState<Ask>('answer'); const [live, setLive] = useState<Live>({ at: w.at, look: o.closed ? 'end' : k0 === 'wait' ? 'wait' : 'run', ticks: null }); const [demo, setDemo] = useState(false); const [sel, setSel] = useState<number | null>(null);
+  const w = useMemo(() => walk(o), [o]); const home = homeOf(o); const k0 = kindOf(o); const [ask, setAsk] = useState<Ask>('answer'); const [live, setLive] = useState<Live>({ at: w.at, look: o.closed ? 'end' : k0 === 'wait' ? 'wait' : 'run', ticks: null }); const [demo, setDemo] = useState(false); const [sel, setSel] = useState<number | null>(null);
   const checks = CHECKS[key(o)]; const k: Kind = live.look === 'wait' ? 'wait' : live.look === 'run' ? 'run' : k0; const real = !demo && ask === 'answer';
   const change = (a: Ask) => { setAsk(a); setDemo(false); setSel(null); setLive({ at: ASKS[a].at, look: 'wait', ticks: ASKS[a].at > 3 ? 9 : null }); };
   const play = async () => { setDemo(true); setSel(null); setLive({ at: 2, look: 'run', ticks: null }); await secs(3200); setLive({ at: 3, look: 'run', ticks: 0 }); for (let i = 1; i <= 5; i++) { await secs(700); setLive({ at: 3, look: 'run', ticks: i }); } await secs(700); setLive({ at: 4, look: 'run', ticks: 9 }); await secs(2200); setAsk('merge'); setLive({ at: 5, look: 'wait', ticks: 9 }); };
   const build = useCallback((narrow: boolean): Graph => {
-    const okEnd = live.look === 'end' && k0 === 'ok'; const look = (i: number): Look => (okEnd ? 'done' : i < live.at ? 'done' : i > live.at ? 'next' : live.look === 'end' ? (k0 === 'bad' ? 'bad' : 'off') : live.look);
-    const st = (i: number) => ({ done: '完成', run: '進行中', wait: '等你', next: '還沒到', bad: '失敗', off: '已取消' })[look(i)]; const fresh = ask === 'approve' && live.look === 'wait'; const t = (i: number) => (w.per[i]!.ms > 999 && !(fresh && i > 1) ? <Chip><Icon n="clock" s={13} />{dur(w.per[i]!.ms)}</Chip> : null); const r = o.reviews.at(-1); const passed = live.ticks !== null;
+    const okEnd = live.look === 'end' && k0 === 'ok'; const bare = okEnd && !o.pr; const look = (i: number): Look => (bare && i > 3 ? 'off' : okEnd ? 'done' : i < live.at ? 'done' : i > live.at ? 'next' : live.look === 'end' ? (k0 === 'bad' ? 'bad' : 'off') : live.look);
+    const st = (i: number) => ({ done: '完成', run: '進行中', wait: '等你', next: '還沒到', bad: '失敗', off: bare ? '沒有這一步' : '已取消' })[look(i)]; const fresh = ask === 'approve' && live.look === 'wait'; const t = (i: number) => (w.per[i]!.ms > 999 && !(fresh && i > 1) ? <Chip><Icon n="clock" s={13} />{dur(w.per[i]!.ms)}</Chip> : null); const r = o.reviews.at(-1); const passed = live.ticks !== null;
     const say: ReactNode[] = [
       '把你的需求寫成訂單，列出怎麼算做好',
       w.per[1]!.n > 1 ? `另一個 AI 看過 ${w.per[1]!.n} 遍後同意` : '另一個 AI 看過，沒有異議',
       look(2) === 'wait' ? (ask === 'login' ? '登入過期，先停在這裡' : `第 ${w.per[2]!.n} 次做到一半，停下來問你`) : look(2) === 'run' ? `Claude Code 正在做第 ${w.per[2]!.n} 次` : look(2) === 'next' ? '由 Claude Code 動手做' : `Claude Code 做了 ${w.per[2]!.n} 次`,
       passed && live.ticks! >= 5 ? '17 項全部通過' : look(3) === 'run' && passed ? '逐項檢查成果' : look(3) === 'wait' ? (ask === 'judge' ? '有一項要你親自試' : '三次都沒全過，先停下來') : r && live.look === 'end' ? `${r[3]} / ${r[2]} 項通過${w.back ? `，退回過 ${w.back} 次` : ''}` : r && !fresh ? `上次 ${r[3]} / ${r[2]} 項通過${w.back ? '，已退回修正' : ''}` : '跑專案的檢查，再由另一個 AI 讀成果',
-      look(4) === 'wait' ? '成果在分支上等你收下' : o.pr && okEnd ? `合併請求 #${o.pr.split('/').pop()}` : '把成果送成 GitHub 合併請求',
-      look(5) === 'wait' ? '合併請求 #12 等你按下合併' : okEnd ? '已合併進主線' : '最後由你按下合併',
+      bare ? '這張訂單沒有送出合併請求' : look(4) === 'wait' ? '成果在分支上等你收下' : o.pr && okEnd ? `合併請求 #${o.pr.split('/').pop()}` : '把成果送成 GitHub 合併請求',
+      bare ? '紀錄裡沒有合併' : look(5) === 'wait' ? '合併請求 #12 等你按下合併' : okEnd ? '已合併進主線' : '最後由你按下合併',
     ];
     const icons = ['draft', 'eyes', 'code', 'check', 'send', 'merge'];
     const show = checks && !narrow && !fresh ? checks : []; const tick = (i: number, ok: boolean) => (live.ticks === null ? (ok ? 'ok' : 'bad') : live.ticks > i ? 'ok' : live.ticks === i ? 'run' : 'idle');
-    const E = (from: number, to: number, a: Edge['a'], b: Edge['b']): Edge => ({ from: `s${from}`, to: `s${to}`, a, b, look: okEnd || to < live.at ? 'done' : to === live.at ? (live.look === 'run' ? 'live' : live.look === 'wait' ? 'wait' : 'done') : 'next' });
+    const E = (from: number, to: number, a: Edge['a'], b: Edge['b']): Edge => ({ from: `s${from}`, to: `s${to}`, a, b, look: bare && to > 3 ? 'next' : okEnd || to < live.at ? 'done' : to === live.at ? (live.look === 'run' ? 'live' : live.look === 'wait' ? 'wait' : 'done') : 'next' });
     return {
       focus: `s${live.at}`,
       nodes: [...STAGES.map((s, i) => ({ id: `s${i}`, el: <Card look={look(i)} icon={look(i) === 'wait' ? 'hand' : icons[i]!} title={s} label={`${s}，${st(i)}`} status={st(i)} picked={sel === i} onOpen={() => setSel(i === live.at && live.look === 'wait' ? null : i)} chips={<>{t(i)}{i === 0 && r && <Chip>{r[2]} 項驗收條件</Chip>}{i === 2 && <Chip>{o.phase.execution && !fresh ? `${wan((o.phase.execution ?? 0) + (o.phase.retry ?? 0))} token` : 'Claude Code'}</Chip>}{look(i) === 'wait' && <Chip tone="hot">下一步：{ASKS[ask].next}</Chip>}</>}>{say[i]}</Card> })), ...show.map((c, i) => ({ id: `c${i}`, el: <div className={`mini ${tick(i, c.ok)}`}><span>{tick(i, c.ok) === 'run' ? <Spin s={14} /> : <Icon n={{ ok: 'ok', bad: 'x', idle: 'minus' }[tick(i, c.ok) as 'ok' | 'bad' | 'idle']} s={14} />}</span><div><b>{c.name}</b><small>{c.what}，{c.time}</small></div></div> }))],
@@ -166,7 +162,7 @@ function OrderPage({ o, ...p }: Shared & { o: Order }) {
   const side = <aside className={`insp ${live.look === 'wait' && sel === null ? 'hot' : ''}`} aria-label={live.look === 'wait' ? '下一步' : '這一步的內容'} key={`${ask}-${sel}-${live.look}-${live.at}`}>
     {live.look === 'wait' && sel === null ? <AskPanel ask={ask} since={real ? dur(w.steps.at(-1)!.ms) : null} o={o} send={play} demo={demo} /> : <StepPanel o={o} w={w} i={sel ?? live.at} live={live} demo={demo} back={sel !== null && live.look === 'wait' ? () => setSel(null) : undefined} k={k} />}
   </aside>;
-  return <Frame {...p} here={k0 === 'wait' ? 'wait' : 'project-a'} trail={[{ t: '專案', href: '#projects' }, { t: 'project-a', href: '#project-a' }]} name={title(o)} right={<Badge k={k} />} side={side}>
+  return <Frame {...p} here={k0 === 'wait' ? 'wait' : home} trail={[{ t: '專案', href: '#projects' }, { t: home, href: `#${home}` }]} name={title(o)} right={<Badge k={k} />} side={side}>
     <Canvas build={build} note={demo ? <span className="fast">{live.look === 'wait' ? '示範停在這裡，又輪到你' : '示範快轉中，不是真的進度'}</span> : undefined} />
     {k0 === 'wait' && <div className="try"><b>草圖專用</b><span>看看其他等你的情況：</span>{(Object.keys(ASKS) as Ask[]).map((a) => <button key={a} type="button" aria-pressed={ask === a && !demo} onClick={() => change(a)}>{ASKS[a].tab}</button>)}</div>}
     <div className="two"><Log w={w} o={o} k={k0} /><Detail o={o} /></div>
@@ -202,7 +198,7 @@ function StepPanel({ o, w, i, live, demo, back, k }: { o: Order; w: ReturnType<t
     </div></>;
 }
 function Log({ w, o, k }: { w: ReturnType<typeof walk>; o: Order; k: Kind }) {
-  const tone = (e: string) => (['correction', 'limit_reached', 'failed', 'change_denied', 'objections_raised'].includes(e) ? 'bad' : e === 'question_asked' || e === 'delivered' ? 'wait' : ['merged', 'accepted', 'admitted', 'joined'].includes(e) ? 'ok' : 'off');
+  const tone = (e: string) => (['correction', 'executor_error', 'limit_reached', 'failed', 'change_denied', 'objections_raised'].includes(e) ? 'bad' : ['question_asked', 'delivered', 'contract_proposed', 'judgment_requested'].includes(e) ? 'wait' : ['merged', 'accepted', 'admitted', 'joined', 'judged', 'approval'].includes(e) ? 'ok' : 'off');
   return <Panel title="紀錄" right={<span className="dim">最新的在最上面</span>}><table className="log"><thead><tr><th>時間</th><th>步驟</th><th>發生什麼</th><th>花了</th></tr></thead><tbody>{w.steps.slice().reverse().map((s, i) => <tr key={i} className={i === 0 && !o.closed ? `cur ${k}` : ''}><td className="num">{tw(s.ev[3])}</td><td>{STAGES[s.stage]}</td><td><i className={tone(s.ev[0])} />{WORDS[s.ev[0]] ?? s.ev[0]}</td><td className="num">{i === 0 && !o.closed ? '現在' : s.ms > 999 ? dur(s.ms) : ''}</td></tr>)}</tbody></table></Panel>;
 }
 function Detail({ o }: { o: Order }) {
@@ -210,7 +206,7 @@ function Detail({ o }: { o: Order }) {
   const tabs = [['crit', '驗收項目'], ['use', '用量'], ['req', '你的需求']];
   return <Panel title={<span className="sub" role="tablist" aria-label="訂單內容">{tabs.map(([v, s]) => <button key={v} type="button" role="tab" aria-selected={t === v} onClick={() => setT(v!)}>{s}</button>)}</span>}>
     {t === 'crit' && (r ? <><p className="big num">{r[3]}<small>/ {r[2]} 項通過，第 {r[0]} 次驗收{d?.criteria.some((c) => c[3] === 'pending') ? `，${d.criteria.filter((c) => c[3] === 'pending').length} 項等你親自試` : ''}</small></p><div className="pips" aria-hidden="true">{Array.from({ length: r[2]! }, (_, i) => <i key={i} className={i < r[3]! ? 'on' : d && i >= r[2]! - d.criteria.filter((c) => c[3] === 'pending').length ? 'you' : d ? '' : 'none'} style={{ '--i': i } as React.CSSProperties} />)}</div>{d ? <ul className="crit">{d.criteria.slice().sort((a, b) => (a[3] === 'pass' ? 1 : 0) - (b[3] === 'pass' ? 1 : 0)).map((c) => <li key={c[0]}><span className={c[3] === 'pass' ? 'ok' : c[3] === 'fail' ? 'bad' : 'wait'}><Icon n={c[3] === 'pass' ? 'ok' : c[3] === 'fail' ? 'x' : 'hand'} s={13} /></span><span lang="en">{c[1]}</span><small>{c[3] === 'pending' ? '要你試' : how[c[2]]}</small></li>)}</ul> : <p className="note">灰色是沒過，或是要由人來試的項目。草圖只放了進行中兩張訂單的逐項內容。</p>}</> : <p className="note">這張訂單還沒有驗收過。</p>)}
-    {t === 'use' && <dl className="facts">{[['AI 工作時間', dur(o.work * 1000)], ['token', wan(o.total)], ['換算費用（不是帳單）', usd(cost(o.tok))], ['模型', 'claude-opus-5-6']].map(([a, b]) => <div key={a}><dt>{a}</dt><dd className="num">{b}</dd></div>)}</dl>}
+    {t === 'use' && <dl className="facts">{[['AI 工作時間', o.work ? dur(o.work * 1000) : '當時沒有記錄'], ['token', wan(o.total)], ['換算費用（不是帳單）', o.tok ? usd(cost(o.tok)) : '當時沒有記錄'], ['模型', o.tok ? 'claude-opus-5-6' : '當時沒有記錄']].map(([a, b]) => <div key={a}><dt>{a}</dt><dd className="num">{b}</dd></div>)}</dl>}
     {t === 'req' && <p className="req" lang="en">{o.req}</p>}
   </Panel>;
 }
@@ -218,18 +214,15 @@ function Detail({ o }: { o: Order }) {
 /* ---------- adding a project: each answer puts a card on the canvas ---------- */
 const ADD = [{ t: '資料夾', i: 'folder', q: '要加入哪個資料夾？', o: ['/home/you/project-d', '/home/you/project-e', '/home/you/project-f'], n: '只列出你家目錄底下的資料夾' }, { t: '參考文件', i: 'docs', q: 'AI 動手前要先讀哪些？', o: ['CLAUDE.md', 'README.md', 'docs/'], n: '從資料夾裡找到的，可以取消', many: true }, { t: '交付方式', i: 'send', q: '做好的成果送到哪裡？', o: ['在 GitHub 開合併請求', '留在這台機器的分支上', '直接寫進資料夾'], n: '找到主線 main 和遠端 origin' }, { t: '誰來做', i: 'people', q: '由哪個 AI 做，誰付錢？', o: ['Claude Code，用你的訂閱', 'Codex CLI，用你的訂閱'], n: '這裡只能選已經登入的' }, { t: '自動程度', i: 'bolt', q: '可以自己開始、驗收、送出嗎？', o: ['可以，我只在最後合併', '每一步都先問我'], n: '之後隨時可以改' }, { t: '專案檢查', i: 'flask', q: '要找出專案的檢查並試跑嗎？', o: ['好，找到後試跑一次', '先不要'], n: '試跑在隔離的地方，不會改到檔案' }];
 function Add(p: Shared) {
-  const [step, setStep] = useState(0); const [ans, setAns] = useState<Record<number, number[]>>({ 0: [0], 1: [0, 1], 2: [0], 3: [0], 4: [0], 5: [0] }); const [done, setDone] = useState(false); const last = ADD.length;
-  const val = (i: number) => ans[i]!.map((x) => ADD[i]!.o[x]).join('、') || '不讀';
-  const build = useCallback((narrow: boolean): Graph => ({
-    focus: `a${Math.min(step, last - 1)}`,
-    nodes: ADD.slice(0, step + 1).map((a, i) => ({ id: `a${i}`, el: i === step && !done ? <Card look="run" icon={a.i} title={a.t} status={`${i + 1} / ${last}`} quiet className="form">
-      <fieldset><legend>{a.q}</legend>{a.o.map((o, j) => { const on = ans[i]!.includes(j); return <label key={o} className={on ? 'on' : ''}><input type={a.many ? 'checkbox' : 'radio'} name={`a${i}`} checked={on} onChange={() => setAns((s) => ({ ...s, [i]: a.many ? (on ? s[i]!.filter((x) => x !== j) : [...s[i]!, j].sort()) : [j] }))} /><span>{o}</span></label>; })}<small>{a.n}</small></fieldset>
-      <div className="form-go"><button type="button" className="btn" onClick={() => (step < last - 1 ? setStep(step + 1) : setDone(true))}>{step < last - 1 ? '下一步' : '看總結'}<Icon n="arrow" s={15} /></button></div></Card> : <Card look="done" icon={a.i} title={a.t} status="選好了" label={`改${a.t}`} onOpen={() => { setStep(i); setDone(false); }}>{val(i)}</Card> })),
-    edges: ADD.slice(1, step + 1).map((_, j): Edge => { const i = j + 1; const down = narrow || i % 2 === 1; return { from: `a${i - 1}`, to: `a${i}`, a: down ? 'b0.5' : 'r0.5', b: down ? 't0.5' : 'l0.5', look: i === step && !done ? 'live' : 'done' }; }),
-    place: (h) => { const out: Record<string, Pos> = {}; const H = (i: number) => h[`a${i}`] ?? 0; if (narrow) { let y = 0; for (let i = 0; i <= step; i++) { out[`a${i}`] = { x: 0, y, w: 326 }; y += H(i) + 34; } return out; } for (let i = 0; i <= step; i++) { const col = Math.floor(i / 2); out[`a${i}`] = { x: col * 372, y: i % 2 ? H(i - 1) + 64 : 0, w: 296 }; } return out; },
-  }), [step, ans, done]);
-  const side = <aside className="insp last" aria-label="總結"><div className="insp-h"><small>{done ? '都選好了' : '還沒有登記任何東西'}</small><h2>新增專案</h2><p>按下「加入專案」之前都可以改，點畫布上的卡片就能回去。</p></div><div className="insp-in"><dl className="facts">{ADD.map((a, i) => <div key={a.t} className={i > step ? 'later' : ''}><dt>{a.t}</dt><dd>{i < step || done ? val(i) : i === step ? '正在選' : ''}</dd></div>)}</dl><div className="acts"><button type="button" className="btn" disabled={!done} onClick={() => { location.hash = 'projects'; }}>加入專案</button><a className="btn plain" href="#projects">取消</a></div><p className="note">預設值和指令 vigivela init 提議的一樣，一路按「下一步」就能完成。</p></div></aside>;
-  return <Frame {...p} here="add" trail={[{ t: '專案', href: '#projects' }]} name="新增專案" side={side}><Canvas build={build} tall /></Frame>;
+  const [dir, setDir] = useState(''); const [ready, setReady] = useState(false); const [ans, setAns] = useState<Record<number, number[]>>({ 1: [0, 1], 2: [0], 3: [0], 4: [0], 5: [0] });
+  useEffect(() => { setReady(false); if (!dir.startsWith('/') || dir.length < 3) return; const t = setTimeout(() => setReady(true), 1100); return () => clearTimeout(t); }, [dir]);
+  const val = (i: number) => ans[i]!.map((x) => ADD[i]!.o[x]).join('、') || '不讀'; const name = dir.split('/').filter(Boolean).at(-1) ?? '';
+  const row = (a: (typeof ADD)[number], i: number) => <section key={a.t} className={`set ${i && !ready ? 'later' : ''}`} style={{ '--i': i } as React.CSSProperties}>
+    <div className="set-l"><span className="tile"><Icon n={a.i} /></span><div><h2>{a.t}</h2><p>{a.q}</p></div></div>
+    <fieldset disabled={i > 0 && !ready}><legend className="sr">{a.t}</legend><div className="opts">{a.o.map((o, j) => { const on = i ? ready && ans[i]!.includes(j) : dir === o; return <label key={o} className={on ? 'on' : ''}><input type={a.many ? 'checkbox' : 'radio'} name={`a${i}`} checked={on} onChange={() => (i ? setAns((s) => ({ ...s, [i]: a.many ? (on ? s[i]!.filter((x) => x !== j) : [...s[i]!, j].sort()) : [j] })) : setDir(o))} /><span>{o}</span></label>; })}</div>
+      {i === 0 && <input id="dir" type="text" aria-label="資料夾的路徑" placeholder="或貼上資料夾的完整路徑" value={dir} onChange={(e) => setDir(e.target.value)} />}<small>{i === 0 && dir && !ready ? <><Spin s={13} />正在看這個資料夾裡有什麼</> : a.n}</small></fieldset></section>;
+  const side = <aside className="insp last" aria-label="總結"><div className="insp-h"><small>{ready ? '都準備好了' : '先選一個資料夾'}</small><h2>{ready ? `加入 ${name}` : '新增專案'}</h2><p>{ready ? '其他項目已經填好建議值，不改也可以直接加入。' : '選好之後，其他項目會自動填上建議值。'}</p></div><div className="insp-in"><dl className="facts">{ADD.map((a, i) => <div key={a.t} className={ready ? '' : 'later'}><dt>{a.t}</dt><dd>{ready ? (i ? val(i) : dir) : ''}</dd></div>)}</dl><div className="acts"><button type="button" className="btn" disabled={!ready} onClick={() => { p.setList((l) => (l.some((x) => x.path === dir) ? l : [...l, { id: name, path: dir, dot: '#5b6270', way: '' }])); location.hash = 'projects'; }}>加入專案</button><a className="btn plain" href="#projects">取消</a></div><p className="note">建議值和指令 vigivela init 提議的一樣。加入之後都可以再改。</p></div></aside>;
+  return <Frame {...p} here="add" trail={[{ t: '專案', href: '#projects' }]} name="新增專案" side={side}><div className="sets">{ADD.map(row)}</div></Frame>;
 }
 
 type Shared = { list: Proj[]; setList: (f: (l: Proj[]) => Proj[]) => void; dark: boolean; setDark: (v: boolean) => void };
@@ -237,7 +230,7 @@ function App() {
   const [h, setH] = useState(() => location.hash.slice(1)); const [list, setList] = useState<Proj[]>(PROJECTS); const [dark, setDark] = useState(() => new URLSearchParams(location.search).get('dark') === '1');
   useEffect(() => { const f = () => { setH(location.hash.slice(1)); scrollTo(0, 0); }; addEventListener('hashchange', f); return () => removeEventListener('hashchange', f); }, []);
   useEffect(() => { document.documentElement.classList.toggle('dark', dark); document.documentElement.style.colorScheme = dark ? 'dark' : 'light'; }, [dark]);
-  const s: Shared = { list, setList, dark, setDark }; const o = h === 'order-map' ? waiting[0] : h === 'order-dark' ? running[0] : h.startsWith('order-') ? orders.find((x) => key(x) === h.slice(6)) : undefined;
-  return o ? <OrderPage key={h} o={o} {...s} /> : h === 'project-a' ? <Project {...s} /> : h === 'add' ? <Add {...s} /> : <Projects {...s} />;
+  const s: Shared = { list, setList, dark, setDark }; const o = h.startsWith('order-') ? every.find((x) => hrefOf(x) === `#${h}`) : undefined; const at = list.find((x) => x.id === h);
+  return o ? <OrderPage key={h} o={o} {...s} /> : at ? <Project key={h} at={at} {...s} /> : h === 'add' ? <Add {...s} /> : <Projects {...s} />;
 }
 createRoot(document.getElementById('root')!).render(<App />);

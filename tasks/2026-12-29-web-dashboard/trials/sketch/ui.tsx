@@ -42,6 +42,9 @@ export function Card({ look, icon, title, status, children, chips, onOpen, picke
   </article>;
 }
 
+/** The six steps of an order in one line; a light runs to the step it is at. */
+export const Rail = ({ steps, at, k }: { steps: string[]; at: number; k: 'wait' | 'run' | 'ok' | 'bad' | 'off' }) => <ol className="rail6">{steps.map((s, i) => { const x = k === 'ok' || i < at ? 'on' : i === at ? k : 'to'; return <li key={s} className={x} aria-current={i === at ? 'step' : undefined}>{i > 0 && <i>{i === at && k === 'run' && <b />}</i>}<span>{x === 'run' ? <Spin s={13} /> : x === 'to' ? null : <Icon n={{ on: 'ok', wait: 'hand', bad: 'x', off: 'minus', ok: 'ok' }[x]} s={13} />}</span><small>{s}</small></li>; })}</ol>;
+
 export type Pos = { x: number; y: number; w: number };
 type Side = 't' | 'b' | 'l' | 'r';
 export type Edge = { from: string; to: string; a: `${Side}${number}`; b: `${Side}${number}`; look: 'done' | 'live' | 'wait' | 'next' | 'back'; label?: string; mid?: number };
@@ -60,7 +63,7 @@ function route(a: Pt, sa: string, b: Pt, sb: string, mid = 0.5): Pt[] {
   return H(sa) ? [a, [x2, y1], b] : [a, [x1, y2], b];
 }
 
-export function Canvas({ build, tabs, tall, note }: { build: (narrow: boolean) => Graph; tabs?: ReactNode; tall?: boolean; note?: ReactNode }) {
+export function Canvas({ build, tabs, note }: { build: (narrow: boolean) => Graph; tabs?: ReactNode; note?: ReactNode }) {
   const box = useRef<HTMLDivElement>(null); const els = useRef(new Map<string, HTMLDivElement>()); const [size, setSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 }); const [hs, setHs] = useState<Record<string, number>>({});
   const [cam, setCam] = useState<{ x: number; y: number; k: number } | null>(null); const [held, hold] = useState(false); const drag = useRef<{ x: number; y: number; cx: number; cy: number } | null>(null);
   const narrow = size.w > 0 && size.w < 720; const g = useMemo(() => build(narrow), [build, narrow]);
@@ -74,7 +77,7 @@ export function Canvas({ build, tabs, tall, note }: { build: (narrow: boolean) =
   const zoom = (f: number) => { const k = Math.min(1.6, Math.max(0.4, c.k * f)); setCam({ k, x: size.w / 2 - ((size.w / 2 - c.x) / c.k) * k, y: size.h / 2 - ((size.h / 2 - c.y) / c.k) * k }); };
   const aim = () => { const p = g.focus ? pos[g.focus] : undefined; if (!p) return setCam(null); const k = 1.2; setCam({ k, x: size.w / 2 - (p.x + p.w / 2) * k, y: size.h / 2 - 20 - (p.y + (hs[g.focus!] ?? 0) / 2) * k }); };
   const lines = ready ? g.edges.filter((e) => pos[e.from] && pos[e.to]).map((e) => { const p = route(at(pos[e.from]!, hs[e.from]!, e.a), e.a[0]!, at(pos[e.to]!, hs[e.to]!, e.b), e.b[0]!, e.mid); const mid = p[1]!; const m2 = p[2] ?? p[1]!; return { ...e, d: round(p), end: p.at(-1)!, start: p[0]!, lx: (mid[0] + m2[0]) / 2, ly: (mid[1] + m2[1]) / 2 }; }) : [];
-  return <div ref={box} className={`canvas ${tall ? 'tall' : ''} ${held ? 'held' : ''} ${narrow ? 'narrow' : ''}`} style={narrow ? { height: bh + (tabs ? 68 : 24) + 28 } : undefined}
+  return <div ref={box} className={`canvas ${held ? 'held' : ''} ${narrow ? 'narrow' : ''}`} style={narrow ? { height: bh + (tabs ? 68 : 24) + 28 } : undefined}
     onPointerDown={(e) => { if (narrow || (e.target as Element).closest('button,a,input,textarea,label,select,summary')) return; drag.current = { x: e.clientX, y: e.clientY, cx: c.x, cy: c.y }; hold(true); (e.currentTarget as Element).setPointerCapture(e.pointerId); }}
     onPointerMove={(e) => { const d = drag.current; if (d) setCam({ k: c.k, x: d.cx + e.clientX - d.x, y: d.cy + e.clientY - d.y }); }} onPointerUp={() => { drag.current = null; hold(false); }} onPointerCancel={() => { drag.current = null; hold(false); }}>
     <div className={`world ${ready ? 'ready' : ''}`} style={{ transform: `translate(${c.x}px,${c.y}px) scale(${c.k})` }}>
