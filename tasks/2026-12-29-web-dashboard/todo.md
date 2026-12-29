@@ -30,8 +30,10 @@ Asked for by the user on 2026-12-29: "dashboard 可以排成 0.8.0", with an out
 - [x] 7: motion, phone, README, the specification and the skill; looked at in both languages, at 390, 1000, 1440 and 1920 px
 - [x] Second look at those fixes, at 7 and at the documents by two fresh verifiers (2026-12-29): six smaller points in the figures, adding and the motion (the page of an order counted tokens in another way than the list; on a narrow page the keyboard's order was not the one shown), five in the removal (requests that were closed counted as open; an order that came to be written after the removal ended as an internal error), and six sentences; all worked in
 - [x] The touched drills on the Mac: two failed, both by the tests alone. Chrome waited for a keychain that a test's own home does not have, and took the page's language from the Mac; `script` on a Mac loses an end of the input that comes before the question is asked
-- [ ] By hand on the Mac, and with Bun 1.3.14
-- [ ] A fresh `dispatch-verifier`, then `bun run build`, `bun run typecheck` and `bun run test` once on Linux and once on the Mac
+- [x] A third look (2026-12-29): the request that a series shares was still told of as open once it was closed, then once it was closed and replaced; a request is known by its address now, and the verifier passed it
+- [x] By hand on the Mac with the real program: `init`, `dashboard`, the way in through the file that is opened there, the list of projects; with Bun 1.3.14 the build, every unit and contract test, and six of the touched drill files
+- [x] `bun run build`, `bun run typecheck` and `bun run test` on Linux and on the Mac (below)
+- [ ] The user's word on the merge, the release 0.8.0 (version numbers in `package.json` and the README with it) and on sentence 10 of `docs-sentences.md`
 
 Dispatch: not split for the design. Whether the slices are is decided with the plan: 4 to 6 may be independent of each other once 1 to 3 stand.
 
@@ -57,8 +59,24 @@ Dispatch: not split for the design. Whether the slices are is decided with the p
 
 ## Open items
 
+- The warning before a removal may count a series' open requests one off in two rare cases: the owner closed its request at the remote and opened another by hand while the series goes on (one too many, until the new one is merged), or a branch that was gone there is pushed again with plain git under the same request (one too few). What is deleted does not depend on it.
+- A project that is removed while its owner runs `vigivela init` in it may be registered again by that `init`, empty.
+
 - The instructions of a point the owner judges are not in their language: only the title, the question and its answers were agreed on.
 - An order added to a series, to have something changed before the rest goes on, is told of as something to ask the coding agent for: the page places no orders.
 
 - The sketch is drawn from one moment of a real project. The contents of six of the seven kinds of waiting are examples, not records.
 - A series, and an order that depends on another, are named in the rows of the design and not drawn in the sketch.
+
+## Results
+
+Built on `feature/web-dashboard` from `6b52726` (0.7.0), not pushed; `origin/develop` was still there when it ended. Slices 2 to 7 went out by `dispatch.md`: workers built, fresh verifiers refused every batch at least once, and passed the last state.
+
+| Check at `a25a4f7`, Bun 1.4.5 | Linux (linux-4) | Mac (darwin-10) |
+|---|---|---|
+| `bun run typecheck`, `bun run build` | pass | build passes |
+| `bun run test` | 1,797 pass, 25 skip, 0 fail; 330.98 s of 350.7 s; budget green, two notices of a busy machine | 1,772 pass, 50 skip, 0 fail; 130.68 s of 156.3 s; budget green, three notices of a busy machine |
+
+The first whole run on both, at `12357ee`, failed in one old drill that did not expect the cost Claude Code tells, which is on record since slice 4. The upgrade of a copy of a real database from 0.7.0 went through, with its integrity checked.
+
+Not checked: a real order with a real agent followed on the page; `gh` and `glab` themselves (every test has stand-ins); the browser that a Mac opens by itself, as nothing was to appear on the owner's screen (the file it is given was opened in Chrome by hand); Firefox; a screen reader. Linux has 20 s left in its time budget.
