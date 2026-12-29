@@ -182,6 +182,7 @@ import { latestExecutorChoice } from '../store/executors.ts';
 import { allCaseIds, endRun, getCase, getRun, insertCase, insertHold, insertRun, latestRun, listCases, listHolds, listOpenProcessRuns, listOpenRuns, listTrials, markCaseRemoved, markRunProcessEnded, recordRunProcess, runProcessOpen, saveRunProgress } from '../store/canaries.ts';
 import { OWNER_PLACES } from '../project/skill.ts';
 import { getProjectById, getSources, projectRoots } from '../store/projects.ts';
+import { hiddenKeyRoots, type RemovalFiles } from '../store/removals.ts';
 import { NO_SERVICE_SINK, type ServiceError, type ServiceSink } from '../store/journal.ts';
 import { baselineWarnings, changedSinceReview, commandVerdict, packagesNote, readOnlyNote, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
@@ -352,6 +353,12 @@ interface PauseMarker {
   state: OrderState;
   stateVersion: number;
 }
+
+// What ends the work for a project that is being removed. Nobody reads it: its orders go with it.
+const LEAVING = 'The project is being removed.';
+
+// An ID that may name a place in the state directory: a person may have chosen it, and it leads nowhere else.
+const NAMES_A_PLACE = /^(?!\.+$)[A-Za-z0-9_.:-]{1,128}$/;
 
 type WorkStep = 'intake' | 'execute' | 'review';
 type NodeName = WorkStep | 'wait';
@@ -544,7 +551,7 @@ export interface ProcessControl {
 export class Engine {
   private readonly db: Database;
   private readonly executors: ExecutorSource;
-  private readonly log: Logger;
+  readonly log: Logger;
   private readonly now: () => string;
   private readonly faults: ReadonlySet<Fault>;
   private readonly workBase: string;
@@ -591,6 +598,8 @@ export class Engine {
   // Where a test fault has raised its error already (errors_once).
   private readonly raised = new Set<string>();
   private stopping = false;
+  // The projects that are being removed, with their orders, by ID: nothing begins for them any more.
+  private readonly leaving = new Set<string>();
   // The directories and branches of orders that have their own.
   readonly trees: OrderTrees;
   // Their branches at the remotes of the projects, and the requests made of them.
@@ -639,6 +648,7 @@ export class Engine {
       readCredential: options.readCredential ?? (() => Promise.reject(new CredentialError('This service reads no keys.'))),
       now: this.now,
       log: this.log,
+      left: (orderId) => this.leaving.has(orderId),
       tryAgainMs: testTimes(process.env).push_again_ms,
     });
     this.trials = new Trials({
@@ -653,6 +663,7 @@ export class Engine {
       ask: (run, { tree, request, label }) => this.askInRun(run, { projectId: null, projectRoot: tree, tree, request, label }),
       drop: (copy) => void this.dropWorkCopy(copy),
       tokens: (entry) => measuredTokens({ ...entry, phase: PHASE_OF.judge }),
+      left: (projectId) => this.leaving.has(projectId),
     });
     this.saver = new BunSqliteSaver(this.db);
     this.graph = this.build().compile({ checkpointer: this.saver });
@@ -665,11 +676,15 @@ export class Engine {
       return nodeFor(row.state);
     };
     const targets: (NodeName | typeof END)[] = ['intake', 'execute', 'review', 'wait', END];
+    const at = (step: (values: GraphValues) => Promise<Partial<GraphValues>>) => (values: GraphValues) => {
+      if (this.leaving.has(values.orderId)) throw new Error(LEAVING);
+      return step(values);
+    };
     return new StateGraph(GraphState)
-      .addNode('intake', (v: GraphValues) => this.intakeNode(v))
-      .addNode('execute', (v: GraphValues) => this.executeNode(v))
-      .addNode('review', (v: GraphValues) => this.reviewNode(v))
-      .addNode('wait', (v: GraphValues) => this.waitNode(v))
+      .addNode('intake', at((v) => this.intakeNode(v)))
+      .addNode('execute', at((v) => this.executeNode(v)))
+      .addNode('review', at((v) => this.reviewNode(v)))
+      .addNode('wait', at((v) => this.waitNode(v)))
       .addConditionalEdges(START, route, targets)
       .addConditionalEdges('intake', route, targets)
       .addConditionalEdges('execute', route, targets)
@@ -682,7 +697,7 @@ export class Engine {
   // Ask the engine to look at an order. Runs for one order never overlap; a kick
   // during a run makes the run go round once more.
   kick(orderId: string): void {
-    if (this.stopping) return;
+    if (this.halted(orderId)) return;
     // An order whose project has no executor stays as it is: nothing could work it.
     const order = getOrderById(this.db, orderId);
     if (!order || (order.state !== 'closed' && !this.executorFor(order.projectId))) {
@@ -701,7 +716,7 @@ export class Engine {
           this.runErrors.delete(orderId);
           await this.goOnInSeries(orderId);
         } catch (error) {
-          if (!this.stopping) {
+          if (!this.halted(orderId)) {
             this.log(`order ${orderId}: engine error: ${(error as Error).stack ?? String(error)}`);
             this.afterRunError(orderId, error);
           }
@@ -711,9 +726,22 @@ export class Engine {
         // workflow started from it is taken for a part of that finished run
         // and does nothing. armResumes() raises no error.
         this.armResumes();
-      } while (this.dirty.has(orderId) && !this.stopping);
+      } while (this.dirty.has(orderId) && !this.halted(orderId));
     })().finally(() => this.runners.delete(orderId));
     this.runners.set(orderId, run);
+  }
+
+  // Whether what goes on for an order or a project is to end where it is: the service stops, or its project is being removed.
+  private halted(id: string): boolean {
+    return this.stopping || this.leaving.has(id);
+  }
+
+  // A call of an order begins: what stops the order stops it.
+  private callFor(orderId: string): AbortController {
+    if (this.leaving.has(orderId)) throw new Error(LEAVING);
+    const controller = new AbortController();
+    this.calls.set(orderId, controller);
+    return controller;
   }
 
   // Whether a run of the order's workflow is under way.
@@ -1011,7 +1039,7 @@ export class Engine {
   // by its name and by where it really lies: a walk of the project's files
   // meets it at the second, where a link leads to it.
   private secretsDirs(): string[] {
-    return [...new Set([...projectRoots(this.db), ...standingFiles(this.db)].flatMap((root) => [secretsDirOf(root), realPath(secretsDirOf(root))]))];
+    return [...new Set([...projectRoots(this.db), ...standingFiles(this.db), ...hiddenKeyRoots(this.db)].flatMap((root) => [secretsDirOf(root), realPath(secretsDirOf(root))]))];
   }
 
   // What no executor is shown of a project: its secrets, and what the owner's own agent places orders with
@@ -1627,6 +1655,65 @@ export class Engine {
     while (this.goingOnBeside.size > 0) await Promise.allSettled([...this.goingOnBeside]);
   }
 
+  // A project is being removed: nothing begins for it from here on, and what runs for it has ended when this does. What is
+  // under way towards its remote, or into its main line, ends by itself first; where that takes longer than `limitMs`,
+  // everything goes on as before and the answer is false.
+  async leave(projectId: ProjectId, orderIds: readonly string[], limitMs: number): Promise<boolean> {
+    for (const id of [projectId, ...orderIds]) this.leaving.add(id);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<false>((resolve) => {
+      timer = setTimeout(() => resolve(false), limitMs);
+    });
+    const sent = Promise.allSettled([this.requests.settled(orderIds), ...orderIds.map((id) => this.takes.get(id))]).then(() => true);
+    const settled = await Promise.race([sent, limit]);
+    clearTimeout(timer);
+    if (!settled) {
+      this.stay(projectId, orderIds);
+      return false;
+    }
+    for (const id of orderIds) this.calls.get(id)?.abort();
+    const replay = this.canaryRuns.get(projectId);
+    replay?.controller.abort();
+    await Promise.allSettled([...orderIds.map((id) => this.runners.get(id)), replay?.done, this.checkTrying.leave(projectId), this.trials.leave(projectId)]);
+    // The copies the calls worked in are removed beside them.
+    await Promise.allSettled([...this.goingOnBeside]);
+    return true;
+  }
+
+  // The removal was given up: what was held back goes on, as it does after a start.
+  stay(projectId: ProjectId, orderIds: readonly string[]): void {
+    for (const id of [projectId, ...orderIds]) this.leaving.delete(id);
+    for (const id of orderIds) this.kick(id);
+  }
+
+  // Remove what the state directory holds of a project whose rows are gone. Every place is worked out from an ID, so that
+  // nothing outside that directory is ever named. The answer is what could not be removed.
+  async dropFilesOf(files: RemovalFiles): Promise<string[]> {
+    const left: string[] = [];
+    const attempt = async (what: string, work: () => Promise<unknown> | unknown): Promise<void> => {
+      try {
+        if ((await work()) !== false) return;
+        this.log(`removing a project: ${what} could not be removed`);
+      } catch (error) {
+        this.log(`removing a project: ${what} could not be removed: ${(error as Error).message}`);
+      }
+      left.push(what);
+    };
+    const named = (ids: readonly string[]): string[] => ids.filter((id) => NAMES_A_PLACE.test(id));
+    const gitDirs = new Map(files.trees.map((tree) => [tree.orderId, tree.gitDir]));
+    for (const id of named(files.orders)) {
+      const { directory } = this.trees.placesOf(id);
+      await attempt(directory, () => this.trees.drop(files.root, gitDirs.get(id) ?? null, id));
+      await attempt(join(this.beforeBase, id), () => dropBefore(this.beforeBase, id));
+    }
+    for (const id of named(files.copies)) {
+      const copy = workCopyAt(this.workBase, id);
+      if (existsSync(copy.dir)) await attempt(copy.dir, () => this.dropWorkCopy(copy));
+    }
+    for (const id of named(files.cases)) await attempt(join(this.canaryBase, id), () => removeCaseFiles(this.canaryBase, id));
+    return left;
+  }
+
   // Stop the executor call for one order (cancellation, revocation). Its claim
   // was already ended, so anything it still tries to write is refused.
   abortOrder(orderId: string): void {
@@ -1646,7 +1733,7 @@ export class Engine {
     try {
       if (nodeFor(row.state) === 'intake' && notBegun(this.db, orderId) && !(await this.beginTurn(row))) return null;
       await this.trees.make(row, () => {
-        if (this.stopping) throw new Error('The service is stopping.');
+        if (this.halted(orderId)) throw new Error('The service is stopping.');
         if (closed()) throw new Error('The order was closed.');
         if (this.faults.has('crash_with_half_a_tree')) {
           this.log('test fault: stopping hard with half a worktree');
@@ -1783,7 +1870,7 @@ export class Engine {
   // After a run of an order of a series: the series goes on as its orders stand now.
   private async goOnInSeries(orderId: string): Promise<void> {
     const seriesId = placeInSeries(this.db, orderId)?.seriesId;
-    if (seriesId === undefined || this.stopping) return;
+    if (seriesId === undefined || this.halted(orderId)) return;
     const next = transaction(this.db, () => {
       const now = standingOf(this.db, seriesId);
       if (now.kind === 'deliver' && now.last !== null) {
@@ -2459,7 +2546,7 @@ export class Engine {
   // Packages the owner installed since the order's directory was made are put there before it is worked on or checked.
   private async withNewPackages(row: OrderRow): Promise<void> {
     const renewed = await this.trees.renewPackages(row, () => {
-      if (this.stopping) throw new Error('The service is stopping.');
+      if (this.halted(row.orderId)) throw new Error('The service is stopping.');
     });
     if (!renewed) return;
     transaction(this.db, () => this.note(loadOrder(this.db, row.orderId), 'packages_renewed', 'The packages that are installed in the project now are put into the directory of the order.', {}));
@@ -2536,8 +2623,7 @@ export class Engine {
   private async runExecute(claimed: Extract<ClaimOutcome, { kind: 'claimed' }>, root: string, files: string, documents: ContextDocument[]): Promise<AttemptRow> {
     // The call is the order's from here on, so that what stops the order stops the copy of its project too.
     const { orderId } = claimed.row;
-    const controller = new AbortController();
-    this.calls.set(orderId, controller);
+    const controller = this.callFor(orderId);
     try {
       return await this.callWorker(claimed, root, files, documents, controller);
     } finally {
@@ -2575,7 +2661,7 @@ export class Engine {
       } catch (error) {
         // Without its work copy the executor is not called: it would have nowhere to write.
         void this.dropWorkCopy(copy);
-        if (this.stopping) throw new Error('The service is stopping.');
+        if (this.halted(row.orderId)) throw new Error('The service is stopping.');
         const ended = this.endedBefore(row.orderId, claim.claimId, controller.signal);
         return this.finishUncalled(row.orderId, attempt.attemptId, ended ?? `The work copy of the project could not be made: ${(error as Error).message}`);
       }
@@ -3159,13 +3245,12 @@ export class Engine {
 
   // What the call changed in its copy. What stops the order ends the comparison, and then nothing is brought in.
   private async compared(orderId: string, copy: WorkCopy, manifest: Manifest): Promise<WorkCopyDiff | null> {
-    const controller = new AbortController();
-    this.calls.set(orderId, controller);
+    const controller = this.callFor(orderId);
     try {
       return await diffWorkCopy(copy, manifest, pauses(controller.signal));
     } catch (error) {
       // The copy stays, and the next start compares it again.
-      if (this.stopping) throw new Error('The service is stopping.');
+      if (this.halted(orderId)) throw new Error('The service is stopping.');
       if (controller.signal.aborted) return null;
       throw error;
     } finally {
@@ -3844,7 +3929,7 @@ export class Engine {
   // earlier rules is looked at again at once; every other decision reads the
   // rules when it is taken. It raises no error: the acceptance is already recorded.
   rulesChanged(projectId: string): void {
-    if (this.stopping) return;
+    if (this.halted(projectId)) return;
     try {
       for (const block of listPendingResumes(this.db)) {
         if (block.resumeAt === null || loadOrder(this.db, block.orderId).projectId !== projectId) continue;
@@ -3890,7 +3975,7 @@ export class Engine {
     if (!verdicts) {
       // Stopped: a review cut short is not recorded. After a restart it runs
       // again from the start; a cancelled or revoked order has moved on.
-      if (this.stopping) throw new Error('The service is stopping.');
+      if (this.halted(row.orderId)) throw new Error('The service is stopping.');
       if (loadOrder(this.db, row.orderId).stateVersion === row.stateVersion) throw new Error(`The checks of order ${row.orderId} were stopped, but the order still waits for review.`);
       return {};
     }
@@ -4812,7 +4897,7 @@ export class Engine {
       const first = await this.trials.standing(evaluator, null, by);
       if (first.kind !== 'clean') return;
       for (const who of await this.secondLookers(evaluator, first.trial.answered, rules)) {
-        if (this.stopping) return;
+        if (this.halted(projectId)) return;
         if ((await this.trials.standing(who.adapter, who.effort, by)).kind !== 'not_offered') return;
       }
     };
@@ -5679,8 +5764,7 @@ export class Engine {
         { walls: this.walls(), accountFingerprint: accountOf(executor) },
       ),
     );
-    const controller = new AbortController();
-    this.calls.set(row.orderId, controller);
+    const controller = this.callFor(row.orderId);
     let response: RoleResponse = { kind: 'error', message: 'The role did not answer.', retryable: false, usage: [] };
     let outcome = 'error';
     let held: { dispose?: () => void | Promise<void> } | null = null;
@@ -5717,7 +5801,7 @@ export class Engine {
       // What the role started is stopped, and what was made for it removed, before the call returns.
       await held?.dispose?.();
     }
-    if (this.stopping) throw new Error('The service is stopping.');
+    if (this.halted(row.orderId)) throw new Error('The service is stopping.');
     this.faultAt('role_error', row.orderId);
     const now = this.now();
     const recorded = response;
@@ -6221,8 +6305,7 @@ export class Engine {
   // starts and when it ends. Returns null when the run was stopped: the order
   // was cancelled or revoked, or the service is stopping.
   private async runCommandChecks(row: OrderRow, attempt: AttemptRow, root: string, criteria: readonly Criterion[]): Promise<Map<string, CommandVerdict> | null> {
-    const controller = new AbortController();
-    this.calls.set(row.orderId, controller);
+    const controller = this.callFor(row.orderId);
     try {
       // A check may ask git, as it can in the project itself: a worktree's own metadata lies in the repository it was made from.
       const tree = orderTreeOf(this.db, row.orderId);
@@ -6911,6 +6994,7 @@ export class Engine {
 
   private async invoke(orderId: string, attemptId: string, request: ExecutorRequest, given: ExecutorTools, endRuns?: () => Promise<void>, controller = new AbortController()): Promise<AttemptRow> {
     const executor = this.requireExecutor(request.projectId);
+    if (this.leaving.has(orderId)) throw new Error(LEAVING);
     this.calls.set(orderId, controller);
     let response: ExecutorResponse;
     let returned: unknown;
@@ -6991,7 +7075,7 @@ export class Engine {
     }
     const refused = this.refused.get(attemptId);
     this.refused.delete(attemptId);
-    if (this.stopping) throw new Error('The service is stopping.');
+    if (this.halted(orderId)) throw new Error('The service is stopping.');
     // A call the service ended is a failed call, whatever the executor returned from it.
     if (refused?.ended) response = { kind: 'error', message: `The service ended the call: ${endedBecause(refused)}`, retryable: false, usage: response.usage, ...(response.rejectedAnswers ? { rejectedAnswers: response.rejectedAnswers } : {}) };
     const recorded = response;

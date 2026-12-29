@@ -1,0 +1,79 @@
+// Removing a project deletes every row of it and none of another's. The tables are asked from the database, so that one
+// that is added later and not thought of in src/store/removals.ts makes this fail.
+import { afterEach, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
+import { beginRemoval, clearTheFile, deleteRowsOf, eraseRemoval, listRemovals } from '../../src/store/removals.ts';
+import { cleanup, makeTempDir } from '../helpers/harness.ts';
+
+afterEach(cleanup);
+
+interface Column {
+  name: string;
+  type: string;
+  pk: number;
+}
+
+// What is the machine's and no project's, and the removal's own.
+const MACHINE = ['codex_control_runs', 'login_exchanges', 'login_holds', 'machine_settings', 'tryouts', 'schema_migrations', 'removals', 'hidden_keys'];
+
+const tablesOf = (db: Database): string[] => db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map((r) => r.name);
+
+// One row in every table for a project, with the project's word in every text of it, joined as the tables are.
+function fill(db: Database, word: string, tables: readonly string[]): void {
+  const special: Record<string, string> = { 'call_runs.call_kind': 'attempt', 'call_runs.sent_digest': `${word}-text`, 'call_texts.digest': `${word}-text`, 'lg_checkpoints.thread_id': `${word}-order:r1`, 'lg_writes.thread_id': `${word}-order:r1` };
+  const value = (table: string, column: Column, alone: boolean): string | number | null => {
+    const at = `${table}.${column.name}`;
+    if (special[at] !== undefined) return special[at];
+    if (column.name === 'project_id') return `${word}-project`;
+    if (column.name === 'order_id') return `${word}-order`;
+    // A run whose text was let go of names none.
+    if (at === 'call_runs.removed_at' || at === 'call_runs.removed_entry') return null;
+    const key = db.query<{ from: string; table: string; to: string | null }, []>(`PRAGMA foreign_key_list(${table})`).all().find((k) => k.from === column.name);
+    if (key) return `${word}-${key.table}-${key.to ?? column.name}`;
+    if (/INT|REAL/.test(column.type)) return alone && column.pk > 0 ? null : 1;
+    return `${word}-${table}-${column.name}`;
+  };
+  for (const table of tables) {
+    const columns = db.query<Column, []>(`PRAGMA table_info(${table})`).all();
+    db.query(`INSERT INTO ${table} (${columns.map((c) => c.name).join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`).run(...columns.map((c) => value(table, c, columns.filter((k) => k.pk > 0).length === 1)));
+  }
+}
+
+const holding = (db: Database, word: string, tables: readonly string[]): string[] => tables.filter((table) => db.query<Record<string, unknown>, []>(`SELECT * FROM ${table}`).all().some((row) => JSON.stringify(row).includes(word)));
+
+test('every row of the project goes, wherever it is, and none of another project', async () => {
+  const path = join(await makeTempDir('vgv-removals-'), 'test.db');
+  const db = openDatabase(path);
+  const tables = tablesOf(db).filter((t) => !MACHINE.includes(t));
+  expect(tables.length).toBeGreaterThan(40);
+  db.run('PRAGMA foreign_keys = OFF');
+  db.run('PRAGMA ignore_check_constraints = ON');
+  fill(db, 'crimson', tables);
+  fill(db, 'walnut', tables);
+  // A replay has no order of its own, and is found through its run.
+  db.run("INSERT INTO call_runs (run_id, call_kind, call_id, place, sent_digest, started_at) VALUES ('crimson-replay', 'canary', 'crimson-canary_runs-run_id', 1, 'crimson-replayed', 'then')");
+  db.run("INSERT INTO call_texts (digest, text, bytes, stored_bytes) VALUES ('crimson-replayed', 'crimson', 1, 1)");
+  db.run('PRAGMA ignore_check_constraints = OFF');
+  db.run('PRAGMA foreign_keys = ON');
+  expect(holding(db, 'crimson', tables)).toEqual(tables);
+
+  // Without its owner's word nothing of it can be deleted.
+  expect(() => transaction(db, () => deleteRowsOf(db, 'crimson-project', '/there/crimson'))).toThrow();
+  expect(holding(db, 'crimson', tables)).toEqual(tables);
+
+  beginRemoval(db, 'crimson-project', { orders: 1, actor: 'person:ada', caller: null }, '2026-12-29T00:00:00.000Z');
+  transaction(db, () => deleteRowsOf(db, 'crimson-project', '/there/crimson'));
+  expect(holding(db, 'crimson', tables)).toEqual([]);
+  expect(holding(db, 'walnut', tables)).toEqual(tables);
+  // The row of the removal holds what is still to be done.
+  expect(listRemovals(db)).toMatchObject([{ projectId: 'crimson-project', files: { root: '/there/crimson', orders: ['crimson-order'], copies: ['crimson-attempts-attempt_id'], cases: ['crimson-canary_cases-case_id'] } }]);
+  clearTheFile(db);
+  eraseRemoval(db, 'crimson-project');
+  for (const file of [path, `${path}-wal`]) expect(readFileSync(file).includes('crimson')).toBe(false);
+  expect(readFileSync(path).includes('walnut')).toBe(true);
+  // What is left is guarded as before.
+  expect(() => db.run("DELETE FROM journal WHERE project_id = 'walnut-project'")).toThrow('never deleted');
+  db.close();
+});

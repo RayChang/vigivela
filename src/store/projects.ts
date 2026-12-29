@@ -82,6 +82,8 @@ export function insertProject(db: Database, projectId: ProjectId, root: string, 
     now,
     now,
   );
+  // Its keys are hidden as a registered project's again (src/store/removals.ts).
+  db.query('DELETE FROM hidden_keys WHERE root = ?').run(root);
 }
 
 export function touchProject(db: Database, projectId: ProjectId, now: string): void {

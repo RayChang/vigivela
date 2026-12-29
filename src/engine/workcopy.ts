@@ -270,7 +270,8 @@ export function removeWorkCopy(copy: WorkCopy): Promise<boolean> {
   return emptied(dir);
 }
 
-async function emptied(dir: string): Promise<boolean> {
+// Remove a directory with everything in it, also what nobody may enter.
+export async function emptied(dir: string): Promise<boolean> {
   for (const opened of [false, true]) {
     if (opened) await unlock(dir, pauses());
     try {

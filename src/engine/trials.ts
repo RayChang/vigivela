@@ -59,12 +59,14 @@ export interface TrialsOptions {
   drop: (copy: WorkCopy) => void;
   // The tokens one entry is known to have used.
   tokens: (entry: Omit<UsageEntry, 'phase'>) => number | null;
+  // Whether a project is being removed. A trial is kept under the project whose order needed it first, and goes with it.
+  left: (projectId: ProjectId) => boolean;
 }
 
 export class Trials {
   private readonly o: TrialsOptions;
   private readonly stopping = new AbortController();
-  private readonly open = new Map<string, Promise<Standing>>();
+  private readonly open = new Map<string, { projectId: ProjectId; ended: Promise<Standing>; controller: AbortController }>();
   // The trial that another model answered than the one that looked, for each such pair, so that not every order makes one more.
   private readonly others = new Map<string, Trial>();
 
@@ -74,7 +76,14 @@ export class Trials {
 
   async stop(): Promise<void> {
     this.stopping.abort();
-    await Promise.allSettled([...this.open.values()]);
+    await Promise.allSettled([...this.open.values()].map((trial) => trial.ended));
+  }
+
+  // The project is being removed: its trials end. An order of another project that waits for one of them has it made anew.
+  async leave(projectId: ProjectId): Promise<void> {
+    const its = [...this.open.values()].filter((trial) => trial.projectId === projectId);
+    for (const trial of its) trial.controller.abort();
+    await Promise.allSettled(its.map((trial) => trial.ended));
   }
 
   // What the evaluator's trials say, one made now where none does. `answered`: the models that wrote the answer in an order's call.
@@ -93,18 +102,27 @@ export class Trials {
     const pair = `${actor} ${answered[0]}`;
     const found = this.others.get(pair);
     if (found && recent(found.startedAt)) return other(found);
+    if (this.o.left(by.projectId)) throw new Error('The project is being removed.');
     let running = this.open.get(actor);
     if (!running) {
-      running = this.make(evaluator, actor, by).finally(() => this.open.delete(actor));
+      const controller = new AbortController();
+      const ended = this.make(evaluator, actor, by, AbortSignal.any([this.stopping.signal, controller.signal])).finally(() => this.open.delete(actor));
+      running = { projectId: by.projectId, ended, controller };
       this.open.set(actor, running);
     }
-    const made = await running;
+    let made: Standing;
+    try {
+      made = await running.ended;
+    } catch (error) {
+      if (running.projectId === by.projectId || !running.controller.signal.aborted) throw error;
+      return this.standing(evaluator, effort, by, answered);
+    }
     if (made.kind !== 'clean' || sameWriters(answered, made.trial.answered)) return made;
     this.others.set(pair, made.trial);
     return other(made.trial);
   }
 
-  private async make(evaluator: Evaluator, actor: string, by: { projectId: ProjectId; policyDigest: string }): Promise<Standing> {
+  private async make(evaluator: Evaluator, actor: string, by: { projectId: ProjectId; policyDigest: string }, signal: AbortSignal): Promise<Standing> {
     const { db, now } = this.o;
     // The look at the login is outside any turn, as before a canary run; each question holds a turn of its own.
     await this.o.turnsFor(evaluator.name).counted('look', () => this.o.prepared(evaluator));
@@ -119,7 +137,7 @@ export class Trials {
     const run: RunAsked = {
       runId,
       executor: evaluator,
-      signal: this.stopping.signal,
+      signal,
       count: (entry) => {
         if (used.seen.has(entry.callId)) return;
         used.seen.add(entry.callId);
@@ -138,13 +156,13 @@ export class Trials {
       try {
         const play = (): ReturnType<Trials['play']> => turn.run(() => this.play(run, actor, c, variant));
         let asked = await play();
-        if ('result' in asked && asked.result.evaluator === 'undecided' && !this.stopping.signal.aborted) asked = await play();
+        if ('result' in asked && asked.result.evaluator === 'undecided' && !signal.aborted) asked = await play();
         if ('failed' in asked) failed = asked.failed;
         else results.push(asked.result);
       } finally {
         turn.end();
       }
-      if (this.stopping.signal.aborted) throw new Error('The service is stopping.');
+      if (signal.aborted) throw new Error('The service is stopping.');
       transaction(db, () => saveRunProgress(db, runId, progress()));
     }
     const found = runOutcome(results);

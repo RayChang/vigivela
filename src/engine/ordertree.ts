@@ -22,6 +22,7 @@ import { getProjectById } from '../store/projects.ts';
 import { placeInSeries } from '../store/series.ts';
 import { addOrderTree, addTreeAside, branchRef, changeIn, commitLeft, commitPaths, contentOf, copyIgnored, dropEmptyBranch, fileIn, filesChanged, git, joinInto, lookAtRepository, mainLineCommit, notInOrder, ownCommit, projectIn, putOnto, renewPackages, removeOrderTree, rolledUp, setTree, takeIn, type ChangedFiles, type CommitResult, type Inspect, type JoinResult, type PutOnto, type TakeResult } from './repository.ts';
 import { mainThere, seenThere } from './remote.ts';
+import { emptied } from './workcopy.ts';
 
 export const branchOf = (orderId: string): string => `vigivela/${orderId}`;
 
@@ -310,6 +311,24 @@ export class OrderTrees {
       if (request?.sent != null && heldIn === null) await git(root, ['update-ref', '-d', seenThere(tree.goesTo)]);
     });
     markTreeRemoved(this.db, order.orderId, branchKept, this.now());
+  }
+
+  // Where the directory of an order lies, and its worktree in it.
+  placesOf(orderId: string): { directory: string; tree: string } {
+    const directory = join(this.base, orderId);
+    return { directory, tree: join(directory, 'tree') };
+  }
+
+  // The project was removed, and its orders with it: their directories go with everything in them. The branches stay, and
+  // the repository forgets the worktree, where both are still there. Whether the directory is gone.
+  async drop(root: string, gitDir: string | null, orderId: string): Promise<boolean> {
+    const { directory, tree } = this.placesOf(orderId);
+    try {
+      if (gitDir !== null && existsSync(root) && existsSync(gitDir)) await this.inTurn(gitDir, () => removeOrderTree(root, tree));
+    } finally {
+      await emptied(directory);
+    }
+    return !existsSync(directory);
   }
 
   // Closed orders whose worktree may still stand: the service stopped before it was removed, or it could not be.

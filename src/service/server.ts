@@ -138,7 +138,7 @@ import { handleDoctorShow, handleLoginShow } from './doctor.ts';
 import { handleTryoutRun } from './tryout.ts';
 import { ExecutorRegistry } from './executors.ts';
 import { handleUsage } from './figures.ts';
-import { handleRemoval, handleRemove } from './removing.ts';
+import { finishRemovals, handleRemoval, handleRemove } from './removing.ts';
 import { handleConfigDelivery, handlePush } from './delivery.ts';
 import { handleOrdersSubmit, handleSeriesAdd, handleSeriesCancel, handleSeriesGoOn, handleSeriesShow, handleSeriesSubmit } from './series.ts';
 import { Notifier, settleNotices } from './notices.ts';
@@ -887,6 +887,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     if (turnsFile) engine.turns.onChange = (snapshot) => appendFileSync(turnsFile, `${JSON.stringify(snapshot)}\n`);
     await engine.stopLeftoverProcesses();
     await settleNotices(db, now);
+    finishRemovals(db, engine, now);
   } catch (error) {
     startFailed(error);
     releaseCodexPolicy();

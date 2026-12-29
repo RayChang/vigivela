@@ -318,7 +318,7 @@ Usage:
       here), with all of its orders, finished or not, and every record of
       them, for good. It counts what goes and has you type the project's
       name. The project's folder, its branches and its requests at a remote
-      stay as they are.
+      stay as they are. With --json it only shows what would go.
   vigivela list [--json]
       Show the current project's orders, newest first. "needs you" marks the
       ones that stand still without you, "ready" a result that waits to be

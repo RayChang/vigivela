@@ -1576,6 +1576,142 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE questions ADD COLUMN text_in TEXT CHECK (text_in IS NULL OR json_valid(text_in));
     `,
   },
+  {
+    // A project can be removed with everything kept of it. removals: one that is under way, from its owner's word until nothing
+    // is left (files, JSON: what is still to be deleted outside the database, once the rows are gone). The guards against
+    // deleting let go of what belongs to such a project, and of nothing else. hidden_keys: the roots of removed projects whose
+    // folder of keys was not empty, so that no agent is shown it.
+    version: 39,
+    sql: `
+      CREATE TABLE removals (
+        project_id TEXT PRIMARY KEY,
+        begun_at TEXT NOT NULL,
+        orders INTEGER NOT NULL CHECK (orders >= 0),
+        actor TEXT NOT NULL,
+        caller TEXT CHECK (caller IS NULL OR json_valid(caller)),
+        files TEXT CHECK (files IS NULL OR json_valid(files))
+      );
+
+      CREATE TABLE hidden_keys (
+        root TEXT PRIMARY KEY,
+        since TEXT NOT NULL
+      );
+
+      DROP TRIGGER journal_is_not_deleted;
+      CREATE TRIGGER journal_is_not_deleted
+      BEFORE DELETE ON journal
+      WHEN NOT EXISTS (SELECT 1 FROM removals WHERE project_id = OLD.project_id)
+        AND NOT EXISTS (SELECT 1 FROM orders o JOIN removals r ON r.project_id = o.project_id WHERE o.order_id = OLD.order_id)
+      BEGIN
+        SELECT RAISE(ABORT, 'the journal is kept as it was: an entry is never deleted');
+      END;
+
+      DROP TRIGGER order_events_are_not_deleted;
+      CREATE TRIGGER order_events_are_not_deleted
+      BEFORE DELETE ON order_events
+      WHEN NOT EXISTS (SELECT 1 FROM orders o JOIN removals r ON r.project_id = o.project_id WHERE o.order_id = OLD.order_id)
+      BEGIN
+        SELECT RAISE(ABORT, 'an event is kept as it was: it is never deleted');
+      END;
+
+      DROP TRIGGER project_source_sets_are_not_deleted;
+      CREATE TRIGGER project_source_sets_are_not_deleted
+      BEFORE DELETE ON project_source_sets
+      WHEN NOT EXISTS (SELECT 1 FROM removals WHERE project_id = OLD.project_id)
+      BEGIN
+        SELECT RAISE(ABORT, 'a set of sources is kept as it was: an acceptance adds a set');
+      END;
+
+      DROP TRIGGER project_sources_are_not_deleted;
+      CREATE TRIGGER project_sources_are_not_deleted
+      BEFORE DELETE ON project_sources
+      WHEN NOT EXISTS (SELECT 1 FROM removals WHERE project_id = OLD.project_id)
+      BEGIN
+        SELECT RAISE(ABORT, 'the sources accepted before are kept as they were: an acceptance adds a set');
+      END;
+
+      DROP TRIGGER canary_cases_are_not_deleted;
+      CREATE TRIGGER canary_cases_are_not_deleted
+      BEFORE DELETE ON canary_cases
+      WHEN NOT EXISTS (SELECT 1 FROM removals WHERE project_id = OLD.project_id)
+      BEGIN
+        SELECT RAISE(ABORT, 'a canary case is kept: a removal marks it');
+      END;
+
+      DROP TRIGGER draft_history_is_not_deleted;
+      CREATE TRIGGER draft_history_is_not_deleted
+      BEFORE DELETE ON draft_history
+      WHEN NOT EXISTS (SELECT 1 FROM orders o JOIN removals r ON r.project_id = o.project_id WHERE o.order_id = OLD.order_id)
+      BEGIN
+        SELECT RAISE(ABORT, 'a draft is kept as it was written');
+      END;
+
+      DROP TRIGGER call_runs_are_not_deleted;
+      CREATE TRIGGER call_runs_are_not_deleted
+      BEFORE DELETE ON call_runs
+      WHEN NOT EXISTS (SELECT 1 FROM orders o JOIN removals r ON r.project_id = o.project_id WHERE o.order_id = OLD.order_id)
+        AND NOT EXISTS (SELECT 1 FROM canary_runs c JOIN removals r ON r.project_id = c.project_id WHERE OLD.call_kind = 'canary' AND c.run_id = OLD.call_id)
+      BEGIN
+        SELECT RAISE(ABORT, 'a run of a call is kept: its way may be removed, the run is not deleted');
+      END;
+
+      DROP TRIGGER project_deliveries_are_not_deleted;
+      CREATE TRIGGER project_deliveries_are_not_deleted
+      BEFORE DELETE ON project_deliveries
+      WHEN NOT EXISTS (SELECT 1 FROM removals WHERE project_id = OLD.project_id)
+      BEGIN
+        SELECT RAISE(ABORT, 'a choice of where results go is kept as it was: a new choice adds a row');
+      END;
+
+      DROP TRIGGER order_trees_are_not_deleted;
+      CREATE TRIGGER order_trees_are_not_deleted
+      BEFORE DELETE ON order_trees
+      WHEN NOT EXISTS (SELECT 1 FROM orders o JOIN removals r ON r.project_id = o.project_id WHERE o.order_id = OLD.order_id)
+      BEGIN
+        SELECT RAISE(ABORT, 'where an order worked is kept with the order');
+      END;
+
+      DROP TRIGGER order_requests_are_not_deleted;
+      CREATE TRIGGER order_requests_are_not_deleted
+      BEFORE DELETE ON order_requests
+      WHEN NOT EXISTS (SELECT 1 FROM orders o JOIN removals r ON r.project_id = o.project_id WHERE o.order_id = OLD.order_id)
+      BEGIN
+        SELECT RAISE(ABORT, 'what became of a request is kept with the order');
+      END;
+
+      DROP TRIGGER series_are_not_deleted;
+      CREATE TRIGGER series_are_not_deleted
+      BEFORE DELETE ON series
+      WHEN NOT EXISTS (SELECT 1 FROM removals WHERE project_id = OLD.project_id)
+      BEGIN
+        SELECT RAISE(ABORT, 'a series is kept with its orders');
+      END;
+
+      DROP TRIGGER series_orders_are_not_deleted;
+      CREATE TRIGGER series_orders_are_not_deleted
+      BEFORE DELETE ON series_orders
+      WHEN NOT EXISTS (SELECT 1 FROM orders o JOIN removals r ON r.project_id = o.project_id WHERE o.order_id = OLD.order_id)
+      BEGIN
+        SELECT RAISE(ABORT, 'an order stays in its series');
+      END;
+
+      DROP TRIGGER series_after_is_not_deleted;
+      CREATE TRIGGER series_after_is_not_deleted
+      BEFORE DELETE ON series_after
+      WHEN NOT EXISTS (SELECT 1 FROM orders o JOIN removals r ON r.project_id = o.project_id WHERE o.order_id = OLD.order_id)
+      BEGIN
+        SELECT RAISE(ABORT, 'what an order depends on is kept as it was placed');
+      END;
+
+      DROP TRIGGER agreement_points_are_not_deleted;
+      CREATE TRIGGER agreement_points_are_not_deleted
+      BEFORE DELETE ON agreement_points
+      WHEN NOT EXISTS (SELECT 1 FROM orders o JOIN removals r ON r.project_id = o.project_id WHERE o.order_id = OLD.order_id)
+      BEGIN
+        SELECT RAISE(ABORT, 'what an agreement took over is kept as it was');
+      END;
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

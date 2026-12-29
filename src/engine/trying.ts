@@ -94,6 +94,14 @@ export class CheckTrying {
     return structuredClone(job.state);
   }
 
+  // The project is being removed.
+  async leave(projectId: ProjectId): Promise<void> {
+    const job = this.jobs.get(projectId);
+    job?.controller.abort();
+    await job?.done;
+    this.jobs.delete(projectId);
+  }
+
   async stopAll(): Promise<void> {
     for (const job of this.jobs.values()) job.controller.abort();
     await Promise.allSettled([...this.jobs.values()].map((job) => job.done));

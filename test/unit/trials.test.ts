@@ -28,7 +28,10 @@ interface Bench {
   says: (answer: (n: number) => JudgeResponse) => void;
   clock: { at: number };
   left: () => string[];
-  look: (over?: { effort?: string | null; acceptedAt?: string; answered?: string[]; account?: string }) => ReturnType<Trials['standing']>;
+  // What the trial waits for before a question is answered.
+  hold: { until: Promise<unknown> };
+  leaves: Set<string>;
+  look: (over?: { effort?: string | null; acceptedAt?: string; answered?: string[]; account?: string; project?: ProjectId }) => ReturnType<Trials['standing']>;
 }
 
 async function bench(): Promise<Bench> {
@@ -39,6 +42,8 @@ async function bench(): Promise<Bench> {
   const asked: JudgeRequest[] = [];
   let answer: (n: number) => JudgeResponse = () => verdict('fail');
   let account = 'acc_1';
+  const hold: Bench['hold'] = { until: Promise.resolve() };
+  const leaves = new Set<string>();
   const turns = new Turns();
   const workBase = join(dir, 'work');
   const trials = new Trials({
@@ -52,10 +57,12 @@ async function bench(): Promise<Bench> {
     prepared: async () => {},
     ask: async (_run, { request }) => {
       asked.push(request);
+      await hold.until;
       return { response: answer(asked.length), calls: [{ runId: 'run_1', outcome: 'completed', result: { exitCode: 0, timedOut: false } }] as never };
     },
     drop: () => {},
     tokens: (entry) => entry.totalTokens ?? null,
+    left: (projectId) => leaves.has(projectId),
   });
   const evaluator = { name: 'agent', version: '1', model: 'big', judge: async () => verdict('fail') } as unknown as Evaluator;
   return {
@@ -63,11 +70,13 @@ async function bench(): Promise<Bench> {
     trials,
     asked,
     clock,
+    hold,
+    leaves,
     says: (next) => void (answer = next),
     left: () => readdirSync(dir),
     look: (over = {}) => {
       account = over.account ?? 'acc_1';
-      return trials.standing(evaluator, over.effort ?? null, { projectId: PROJECT, policyDigest: 'sha256:p', acceptedAt: over.acceptedAt ?? '2026-12-23T09:00:00.000Z' }, over.answered ?? []);
+      return trials.standing(evaluator, over.effort ?? null, { projectId: over.project ?? PROJECT, policyDigest: 'sha256:p', acceptedAt: over.acceptedAt ?? '2026-12-23T09:00:00.000Z' }, over.answered ?? []);
     },
   };
 }
@@ -98,6 +107,27 @@ test('a clean trial is made once for each evaluator, and again where another mod
   b.says(() => verdict('fail', 'small-1'));
   assert.equal((await b.look({ answered: ['small-1'] })).kind, 'clean');
   assert.equal(b.asked.length, 30);
+});
+
+test('the trial of a project that is removed ends with it, and another project that waited for the same one has its own', async () => {
+  const b = await bench();
+  const OTHER = 'prj_o' as ProjectId;
+  insertProject(b.db, OTHER, '/there/other', '2026-12-23T00:00:00.000Z');
+  let go = (): void => {};
+  b.hold.until = new Promise<void>((resolve) => (go = resolve));
+  const its = b.look();
+  const waits = b.look({ project: OTHER });
+  const refused = assert.rejects(its);
+  await Bun.sleep(0);
+  b.leaves.add(PROJECT);
+  const left = b.trials.leave(PROJECT);
+  go();
+  await left;
+  await refused;
+  assert.equal((await waits).kind, 'clean');
+  assert.deepEqual(b.db.query('SELECT project_id, outcome FROM canary_runs ORDER BY rowid').all(), [{ project_id: PROJECT, outcome: null }, { project_id: OTHER, outcome: 'clean' }]);
+  // Nothing is begun for it any more.
+  await assert.rejects(b.look({ effort: 'high' }), /being removed/);
 });
 
 test('an agent that uses a small model beside its own is one evaluator, whichever of the two wrote more', async () => {

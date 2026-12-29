@@ -81,6 +81,7 @@ import {
   touchProject,
   type ProjectRow,
 } from '../store/projects.ts';
+import { isBeingRemoved } from '../store/removals.ts';
 import { findRequest, recordRequest } from '../store/requests.ts';
 import { withSeries } from '../store/series.ts';
 import { isWorkLoop } from '../engine/blocks.ts';
@@ -413,7 +414,7 @@ function registerProject(ctx: ServiceContext, params: InitParams, act: Act | nul
     const current = findProjectByRoot(db, root);
     const projectId = current?.projectId ?? newProjectId();
     const replaced = current ? getSources(db, projectId) : null;
-    if (current) touchProject(db, projectId, now);
+    if (current) touchProject(db, staying(db, current).projectId, now);
     else insertProject(db, projectId, root, now);
     // The place for the project's keys, made once the project is registered (in this transaction, which nothing else
     // runs beside): from then on every executor is kept out of it. It holds no key, and it never throws.
@@ -444,7 +445,7 @@ export function requireProject(db: Database, where: InProject): ProjectRow {
   if (where.projectId !== undefined) {
     const named = getProjectById(db, where.projectId);
     if (!named) throw new VigivelaError('project_not_registered', 'There is no such project here: it was removed, or never registered.', { projectId: where.projectId });
-    return named;
+    return staying(db, named);
   }
   const dir = canonicalDir(where.cwd);
   const project = findEnclosingProject(db, dir);
@@ -455,6 +456,12 @@ export function requireProject(db: Database, where: InProject): ProjectRow {
       { cwd: dir },
     );
   }
+  return staying(db, project);
+}
+
+// Nothing is asked of a project, or decided in it, once its removal has begun.
+function staying(db: Database, project: ProjectRow): ProjectRow {
+  if (isBeingRemoved(db, project.projectId)) throw new VigivelaError('project_not_registered', 'This project is being removed at this moment.', { projectId: project.projectId });
   return project;
 }
 

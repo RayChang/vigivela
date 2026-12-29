@@ -127,7 +127,7 @@ test('a browser that was let in reads what the CLI reads, until the port is anot
   assert.deepEqual(queryDb(d.sb, 'SELECT dashboard_port, changed_by IS NOT NULL AS told FROM machine_settings ORDER BY rowid'), [port, next, 0].map((dashboard_port) => ({ dashboard_port, told: 1 })));
 });
 
-test.skipIf(BROWSER === undefined)(`in a browser the owner answers what an order waits for, agrees to it, and sees it go on by itself${BROWSER === undefined ? ' (no browser on this machine; name one with VIGIVELA_TEST_BROWSER)' : ''}`, async () => {
+test.skipIf(BROWSER === undefined)(`in a browser the owner answers what an order waits for, agrees to it, sees it go on by itself, and removes the project${BROWSER === undefined ? ' (no browser on this machine; name one with VIGIVELA_TEST_BROWSER)' : ''}`, async () => {
   const d = await setup(
     script([
       {
@@ -172,4 +172,16 @@ test.skipIf(BROWSER === undefined)(`in a browser the owner answers what an order
   assert.deepEqual(queryDb(d.sb, "SELECT kind, interface FROM order_events WHERE actor LIKE 'person:%' AND kind IN ('clarification', 'approval') ORDER BY created_at"), [{ kind: 'clarification', interface: 'page' }, { kind: 'approval', interface: 'page' }]);
   // The switch told the service, so the agents are asked for it from now on.
   assert.equal((await cli<MachineSettingsView>(d.sb, ['config', 'language'])).language, 'zh-TW');
+  // The warning counts what goes, and only the slider at its end removes it.
+  await click('aside a', '所有專案');
+  await waitFor('the button that removes', async () => (await at.read<boolean>("Boolean(document.querySelector('button.remove'))")) || undefined);
+  await at.read("document.querySelector('button.remove').click()");
+  await there('[role=alertdialog]', '1 張訂單會全部清除');
+  await waitFor('the slider', async () => (await at.read<boolean>("Boolean(document.querySelector('[role=alertdialog] input[type=range]'))")) || undefined);
+  await at.read("document.querySelector('[role=alertdialog] input[type=range]').dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))");
+  await there('.removed', '連同 1 張訂單');
+  await there('.empty', 'vigivela init');
+  assert.deepEqual(at.errors, []);
+  assert.match((await runCli(d.sb, d.project, ['journal'])).stdout, /\(asked through the page of the service\) {2}project\.remove .*done/);
+  assert.ok(existsSync(`${d.project}/result.txt`));
 });

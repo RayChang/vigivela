@@ -5,7 +5,7 @@ import { STAGES, type OrderRowView, type ProjectOverview, type ProjectsPage } fr
 import { Link, orderAddress, projectAddress } from './address.tsx';
 import { CardFigures } from './figures/figures.tsx';
 import { colorsOf } from './colors.ts';
-import { Remove } from './removing/removing.tsx';
+import { Remove, Removed } from './removing/removing.tsx';
 import { barOf, needFirst, type Bar } from './orders.ts';
 import { AGENTS, Badge, Command, Icon, Mark, placeOf, Spin, useNow, type IconName, type Stands } from './parts.tsx';
 import { shownIn } from './waiting/moves.ts';
@@ -60,6 +60,7 @@ export function Projects({ list, machine, words, language }: { list: ProjectsPag
           </div>
         </section>
       )}
+      <Removed language={language} />
       <Strip all={projects.flatMap((p) => p.open.map((row) => ({ projectId: p.projectId, project: nameOf(p), row })))} language={language} />
       <InLanguage words={words} language={language} />
       {projects.length === 0 ? (

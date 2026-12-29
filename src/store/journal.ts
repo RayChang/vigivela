@@ -498,10 +498,12 @@ export interface ServiceNote {
 // Where the service tells its own entries: its errors, and the rest of its story. It never throws.
 export interface ServiceSink extends ErrorSink {
   noted(note: ServiceNote): void;
+  // A project was removed with its orders: nothing is written of them any more, by any of these IDs.
+  forget(ids: readonly string[]): void;
 }
 
 // What tells nobody (a test of something else).
-export const NO_SERVICE_SINK: ServiceSink = { failed: () => {}, noted: () => {} };
+export const NO_SERVICE_SINK: ServiceSink = { failed: () => {}, noted: () => {}, forget: () => {} };
 
 // An executor's program as a start or a look found it: its path and the version it reports (null where none was
 // found, or it was not asked), and why not.
@@ -779,6 +781,8 @@ export class JournalKeeper implements ServiceSink {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private repeatTimer: ReturnType<typeof setTimeout> | undefined;
   private stopped = false;
+  // What was removed while this service runs: an error counted before, or an act that ends only now, may still name it.
+  private readonly gone = new Set<string>();
 
   private readonly deps: KeeperDeps;
 
@@ -814,7 +818,16 @@ export class JournalKeeper implements ServiceSink {
     this.writeNote(note);
   }
 
+  forget(ids: readonly string[]): void {
+    for (const id of ids) this.gone.add(id);
+  }
+
+  private isGone({ projectId, orderId }: { projectId?: string | null; orderId?: string | null }): boolean {
+    return this.gone.has(projectId ?? '') || this.gone.has(orderId ?? '');
+  }
+
   private writeNote(note: ServiceNote): void {
+    if (this.isGone(note)) return;
     try {
       const db = this.deps.db;
       writeBeside(db, () => insertEntry(db, noteEntry(note, this.deps.now())));
@@ -824,6 +837,7 @@ export class JournalKeeper implements ServiceSink {
   }
 
   private writeError(error: ServiceError, since: Repeated | null): void {
+    if (this.isGone(error)) return;
     const parts = errorParts(error.error, error.code);
     const db = this.deps.db;
     writeBeside(db, () =>
@@ -890,7 +904,7 @@ export class JournalKeeper implements ServiceSink {
   // the act's own entry stands already (it was written before the act took effect, or when its run started), the
   // refusal is an entry of its own that names it. A refusal past the bound is counted. Never throws.
   refused(act: Act, error: unknown): void {
-    if (this.stopped) return;
+    if (this.stopped || this.isGone(act)) return;
     const known = error instanceof VigivelaError;
     const code = known ? error.code : 'internal';
     const message = known ? error.message : `Internal service error: ${(error as Error)?.message ?? String(error)}`;

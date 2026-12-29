@@ -89,6 +89,8 @@ export interface RequestsOptions {
   readCredential: CredentialReader;
   now: () => string;
   log: (message: string) => void;
+  // Whether the project of an order is being removed: then nothing more is sent, and nothing looked at.
+  left: (orderId: string) => boolean;
   // Shorter times between tries, for a drill.
   tryAgainMs?: number | undefined;
 }
@@ -114,6 +116,11 @@ export class Requests {
   async stop(): Promise<void> {
     this.stopping.abort();
     await Promise.allSettled([...this.turns.values()]);
+  }
+
+  // Ends once nothing is under way for these orders.
+  async settled(orderIds: readonly string[]): Promise<void> {
+    await Promise.allSettled(orderIds.map((id) => this.turns.get(id)));
   }
 
   private inTurn<T>(orderId: string, work: () => Promise<T>): Promise<T> {
@@ -307,6 +314,7 @@ export class Requests {
   // Send the commit offered to the owner, and have the request made or its page named. What came of it is written down.
   send(order: OrderRow): Promise<void> {
     return this.inTurn(order.orderId, async () => {
+      if (this.o.left(order.orderId)) throw new VigivelaError('project_not_registered', 'Nothing was sent: the project is being removed.');
       const row = orderRequestOf(this.db, order.orderId);
       let tip = this.treeOf(order.orderId).delivered;
       const { goesTo: branch, mainLine } = this.treeOf(order.orderId);
@@ -446,6 +454,7 @@ export class Requests {
   // Look at the remote for an order whose branch is there, or send a branch whose time has come again. Where the request
   // was merged, or closed without that, it is only told: the engine writes it down when it closes the order.
   async look(order: OrderRow): Promise<RequestNews | null> {
+    if (this.o.left(order.orderId)) return null;
     const row = orderRequestOf(this.db, order.orderId);
     if (row?.problem === 'unreachable') {
       if ((row.nextTry ?? '') <= this.o.now()) await this.send(order);
