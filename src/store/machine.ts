@@ -1,13 +1,13 @@
 // Storage for what is true of the machine: the executor new projects get by
 // default, the directories the wall shows besides the system's, the program
-// that tells the owner of a waiting order and the port of the page. Every change is a new row with who
-// made it and when; the latest row is in force and a row is never updated or
+// that tells the owner of a waiting order, the port of the page and the language the owner wants to be spoken to in. Every
+// change is a new row with who made it and when; the latest row is in force and a row is never updated or
 // removed. Each row carries every part, so a change of one part keeps the
 // others as they were.
 import type { Database } from './database.ts';
 import type { ChoiceSettings } from './executors.ts';
 
-export const MACHINE_PARTS = ['default_executor', 'wall_directories', 'notify_program', 'dashboard_port'] as const;
+export const MACHINE_PARTS = ['default_executor', 'wall_directories', 'notify_program', 'dashboard_port', 'language'] as const;
 export type MachinePart = (typeof MACHINE_PARTS)[number];
 
 export interface MachineSettingsRow {
@@ -21,6 +21,8 @@ export interface MachineSettingsRow {
   notify: string | null;
   // The port of the page (src/service/dashboard.ts); 0 when it is turned off, null for the default one.
   dashboard: number | null;
+  // By its tag (zh-TW); null where the owner said none.
+  language: string | null;
   // The parts this row changed (the others were kept from the row before).
   changed: MachinePart[];
   changedBy: string;
@@ -36,13 +38,14 @@ interface RawSetting {
   wall_read: string | null;
   notify: string | null;
   dashboard_port: number | null;
+  language: string | null;
   changed: string;
   changed_by: string;
   changed_at: string;
   tryout_id: string | null;
 }
 
-const COLUMNS = 'setting_id, executor, settings, wall_read, changed, changed_by, changed_at, tryout_id, notify, dashboard_port';
+const COLUMNS = 'setting_id, executor, settings, wall_read, changed, changed_by, changed_at, tryout_id, notify, dashboard_port, language';
 
 function toRow(raw: RawSetting): MachineSettingsRow {
   return {
@@ -52,6 +55,7 @@ function toRow(raw: RawSetting): MachineSettingsRow {
     wallRead: raw.wall_read === null ? null : (JSON.parse(raw.wall_read) as string[]),
     notify: raw.notify,
     dashboard: raw.dashboard_port,
+    language: raw.language,
     changed: JSON.parse(raw.changed) as MachinePart[],
     changedBy: raw.changed_by,
     changedAt: raw.changed_at,
@@ -78,7 +82,7 @@ export function listMachineSettings(db: Database): MachineSettingsRow[] {
 }
 
 export function insertMachineSettings(db: Database, row: MachineSettingsRow): void {
-  db.query(`INSERT INTO machine_settings (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+  db.query(`INSERT INTO machine_settings (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
     row.settingId,
     row.executor,
     row.settings === null ? null : JSON.stringify(row.settings),
@@ -89,5 +93,6 @@ export function insertMachineSettings(db: Database, row: MachineSettingsRow): vo
     row.tryoutId,
     row.notify,
     row.dashboard,
+    row.language,
   );
 }

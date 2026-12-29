@@ -4,9 +4,11 @@ import { STAGES, type OrderRowView, type ProjectPage } from '../core/page-views.
 import { Link, orderAddress, useQuery } from './address.tsx';
 import { Tabs } from './glass.tsx';
 import { barOf, choicesOf, countsOf, filtered, showOf } from './orders.ts';
-import { Badge, Icon } from './parts.tsx';
+import { Badge, Icon, Stale } from './parts.tsx';
 import { Facts, Gone, nameOf, Tile } from './projects.tsx';
 import { useAsked } from './service.ts';
+import { shownIn } from './waiting/moves.ts';
+import { Strip } from './waiting/strip.tsx';
 import { PROJECT_WORDS } from './words/project.ts';
 import { clock, STAGE_NAMES, STAGE_STATE_NAMES, standing, tokensSaid } from './words/standing.ts';
 import type { Language, Words } from './words.ts';
@@ -16,13 +18,14 @@ const EVERY_MS = 60_000;
 export function Project({ projectId, color, words, language }: { projectId: string; color: string | undefined; words: Words; language: Language }): ReactNode {
   const page = useAsked<ProjectPage>('project.page', { projectId }, EVERY_MS);
   const own = PROJECT_WORDS[language];
-  if (typeof page.trouble === 'object' && page.trouble !== null) {
+  const said = typeof page.trouble === 'object' ? page.trouble : null;
+  if (said !== null && (said.gone || page.data === null)) {
     return (
       <section className="empty">
         <span className="sign"><Icon name="folder" size={26} /></span>
-        <h1>{words.notThere}</h1>
-        <p>{own.removed}</p>
-        <p className="dim">{page.trouble.said}</p>
+        <h1>{said.gone ? words.notThere : words.notRead}</h1>
+        {said.gone && <p>{own.removed}</p>}
+        <p className="dim" lang="en">{said.said}</p>
         <Link to="/" className="onward">{own.toAll}<Icon name="arrow" size={15} /></Link>
       </section>
     );
@@ -31,6 +34,7 @@ export function Project({ projectId, color, words, language }: { projectId: stri
   const { project, orders } = page.data;
   return (
     <>
+      {said !== null && <Stale said={said.said} words={words} />}
       <header className="proj-head">
         <Tile color={color} />
         <div className="proj-name"><h1>{nameOf(project)}</h1><p>{project.root}</p></div>
@@ -40,6 +44,7 @@ export function Project({ projectId, color, words, language }: { projectId: stri
         </div>
       </header>
       {project.missing && <p className="proj-gone">{words.goneWhy}</p>}
+      <Strip all={orders.map((row) => ({ projectId, project: null, row }))} language={language} />
       {orders.length === 0 ? (
         <section className="empty">
           <span className="sign"><Icon name="draft" size={26} /></span>
@@ -92,11 +97,11 @@ function Row({ projectId, row, words, language }: { projectId: string; row: Orde
     <Link to={orderAddress(projectId, row.orderId)} className={`ord ${row.stands}`}>
       <span className="ord-state"><Badge stands={row.stands} words={words} /></span>
       <span className="ord-what">
-        <b>{row.called}</b>
+        <b>{shownIn(row.called, row.calledIn, language).shown}</b>
         <small>
           {why !== null && <span>{why}</span>}
           {row.series !== null && <span>{own.series(row.series.title, row.series.place, row.series.of)}</span>}
-          {row.after.length > 0 && <span>{own.after(row.after.map((before) => before.called))}</span>}
+          {row.after.length > 0 && <span>{own.after(row.after.map((before) => shownIn(before.called, before.calledIn, language).shown))}</span>}
           {row.goesOnAt !== null && <span>{own.goesOn(clock(row.goesOnAt, language))}</span>}
         </small>
       </span>

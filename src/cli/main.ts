@@ -230,6 +230,9 @@ Usage:
   vigivela config dashboard [port <number> | off] [--json]
       Show where the page of this machine is, give it another port than 8485,
       or turn it off. It takes effect at once.
+  vigivela config language [<tag> | none] [--json]
+      Show or set the language you want titles and questions in beside the
+      original, for every project of this machine: zh-TW, ja, fr and so on.
   vigivela doctor [--json]
       Show, without changing anything, what stands in the way of an order on
       this machine (the service, the wall, each coding agent) and, inside a
@@ -707,10 +710,16 @@ async function cmdConfig(args: string[]): Promise<number> {
     emit(json, dashboard, () => dashboardWords(dashboard));
     return EXIT.ok;
   }
+  if (sub === 'language') {
+    if (extra.length > 0 || settings.some((v) => v !== undefined)) throw new VigivelaError('usage', 'Usage: vigivela config language [<tag> | none], such as zh-TW, ja or fr.');
+    const { language } = name === undefined ? await call<MachineSettingsView>('machine.show', {}) : await call<MachineSettingsView>('machine.change', { language: name, requester: currentUser() });
+    emit(json, { language }, () => format.languageWords(language));
+    return EXIT.ok;
+  }
   if (sub !== 'executor' || name === undefined || extra.length > 0) {
     throw new VigivelaError(
       'usage',
-      'Usage: vigivela config [dashboard [port <number> | off] | delivery [git|gh|glab] [--credential <store>:<name>|none] | executor <name> [--billing <source>] [--credential <store>:<name>] [--model <model>] [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>]].',
+      'Usage: vigivela config [dashboard [port <number> | off] | delivery [git|gh|glab] [--credential <store>:<name>|none] | language [<tag> | none] | executor <name> [--billing <source>] [--credential <store>:<name>] [--model <model>] [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>]].',
     );
   }
   let billing = values.billing ?? null;

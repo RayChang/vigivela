@@ -10,6 +10,7 @@
 // checkWriteClaim() fences writes: only the active claim with the highest
 // fence, on a running order whose grant still stands, may publish.
 import type { Authorization, Budget, ContextVersion, DecisionCommand, OrderState } from '../core/contracts.ts';
+import type { WaitingCause } from '../core/causes.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { newId } from '../core/ids.ts';
 import { masked } from '../executor/masking.ts';
@@ -146,7 +147,7 @@ const STOPS_THE_LOOP: readonly string[] = ['no_progress', 'rounds', 'limits'];
 export function blockOrder(
   db: Database,
   row: OrderRow,
-  input: { kind: string; reason: string; step: string; commands: DecisionCommand[]; actor?: string; payload?: unknown; from?: OrderState[]; block?: BlockInput },
+  input: { kind: WaitingCause; reason: string; step: string; commands: DecisionCommand[]; actor?: string; payload?: unknown; from?: OrderState[]; block?: BlockInput },
   now: string,
 ): OrderRow {
   if (activeClaim(db, row.orderId)) {
@@ -214,7 +215,7 @@ export function claimStep(
       claimId: existing.claimId,
     });
   }
-  const block = (kind: string, reason: string, record?: BlockInput, commands: DecisionCommand[] = ['fail', 'cancel']): ClaimOutcome => ({
+  const block = (kind: WaitingCause, reason: string, record?: BlockInput, commands: DecisionCommand[] = ['fail', 'cancel']): ClaimOutcome => ({
     kind: 'blocked',
     row: blockOrder(db, row, { kind, reason, step: 'execute', commands, block: record }, now),
   });

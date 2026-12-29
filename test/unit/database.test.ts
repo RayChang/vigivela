@@ -12,6 +12,7 @@ import { VERSION } from '../../src/core/version.ts';
 import { getSources, insertProject, listSourceSets, replaceSources } from '../../src/store/projects.ts';
 import { activeHold } from '../../src/store/login-holds.ts';
 import { getTryout } from '../../src/store/tryouts.ts';
+import { insertQuestion, listQuestions } from '../../src/store/engine.ts';
 import { insertExecutorChoice, latestExecutorChoice } from '../../src/store/executors.ts';
 import { insertMachineSettings, lastChangeOf, latestMachineSettings } from '../../src/store/machine.ts';
 import { markInLine, placesOf } from '../../src/store/series.ts';
@@ -679,7 +680,7 @@ test('a version 21 database opens with its machine settings kept and no program 
   const db = openDatabase(path);
   assert.equal(userVersion(db), LATEST_MIGRATION);
   assert.ok(LATEST_MIGRATION >= 22);
-  const kept = { settingId: 'mst_1', executor: null, settings: null, wallRead: ['/opt/tools'], notify: null, dashboard: null, changed: ['wall_directories'], changedBy: 'person:ann', changedAt: at, tryoutId: null };
+  const kept = { settingId: 'mst_1', executor: null, settings: null, wallRead: ['/opt/tools'], notify: null, dashboard: null, changed: ['wall_directories'], changedBy: 'person:ann', changedAt: at, tryoutId: null, language: null };
   assert.deepEqual(latestMachineSettings(db), kept as never);
   assert.equal(lastChangeOf(db, 'notify_program'), undefined);
   insertMachineSettings(db, { ...kept, settingId: 'mst_2', notify: 'me', changed: ['notify_program'], changedBy: 'person:bob', wallRead: ['/opt/tools'] });
@@ -1021,5 +1022,21 @@ test('an order stopped with its attempts used up before more could be given is o
   const rows = db.query<{ p: string; state_version: number }, []>('SELECT pending_decision AS p, state_version FROM orders ORDER BY order_id').all();
   assert.deepEqual(rows.map((r) => [(JSON.parse(r.p) as { commands: string[] }).commands, r.state_version]), [[['retry', 'fail', 'cancel'], 7], [['fail', 'cancel'], 7], [['fail', 'cancel'], 7]]);
   assert.equal((JSON.parse(rows[0]?.p ?? '') as { reason: string }).reason, stopped[0]?.[1]);
+  db.close();
+});
+
+test('a question asked before answers could be offered has none, and one asked since keeps them and what it says in the owner\'s language', async () => {
+  const path = await dbPath();
+  const old = new Database(path);
+  for (const migration of MIGRATIONS.filter((m) => m.version <= 37)) old.run(migration.sql);
+  old.run("INSERT INTO projects (project_id, root, created_at, updated_at) VALUES ('prj_1', '/p', 't', 't')");
+  old.run("INSERT INTO orders (order_id, project_id, revision, state_version, state, source_kind, source_interface, original_request, created_at, updated_at) VALUES ('ord_1', 'prj_1', 1, 1, 'waiting_for_person', 'person', 'cli', 'x', 't', 't')");
+  old.run("INSERT INTO questions (question_id, order_id, revision, attempt_id, text, evidence, expected_decision, return_step, asked_at) VALUES ('que_1', 'ord_1', 1, 'att_1', 'Which?', '[]', 'One.', 'intake', 't')");
+  old.run('PRAGMA user_version = 37');
+  old.close();
+  const db = openDatabase(path);
+  const choices = [{ answer: 'a', recommended: true, answerIn: '甲' }, { answer: 'b', recommended: false }];
+  insertQuestion(db, { questionId: 'que_2', orderId: 'ord_1', revision: 1, attemptId: 'att_2', text: 'And?', evidence: [], expectedDecision: 'One.', choices, textIn: { language: 'zh-TW', text: '還有？' }, returnStep: 'intake', askedAt: 'u' });
+  assert.deepEqual(listQuestions(db, 'ord_1', 1).map((q) => [q.questionId, q.choices, q.textIn]), [['que_1', undefined, undefined], ['que_2', choices, { language: 'zh-TW', text: '還有？' }]]);
   db.close();
 });

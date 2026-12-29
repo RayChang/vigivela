@@ -1566,6 +1566,16 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE machine_settings ADD COLUMN dashboard_port INTEGER CHECK (dashboard_port IS NULL OR dashboard_port BETWEEN 0 AND 65535);
     `,
   },
+  {
+    // machine_settings.language: the language the owner wants to be spoken to in, by its tag; NULL for none.
+    // questions: the answers the agent offers (JSON), and the question in that language (JSON).
+    version: 38,
+    sql: `
+      ALTER TABLE machine_settings ADD COLUMN language TEXT;
+      ALTER TABLE questions ADD COLUMN choices TEXT CHECK (choices IS NULL OR json_valid(choices));
+      ALTER TABLE questions ADD COLUMN text_in TEXT CHECK (text_in IS NULL OR json_valid(text_in));
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

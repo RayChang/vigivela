@@ -549,7 +549,7 @@ export function handleDecision(ctx: ServiceContext, method: DecisionMethod, para
 
 // Work on a result that is at a remote goes on with what somebody else added to its branch there: that comes in first.
 function handleReturn(ctx: ServiceContext, params: DecisionParams, via: Interface, act: Act | null): DecisionResult | Promise<DecisionResult> {
-  const project = requireProject(ctx.db, params.cwd);
+  const project = requireProject(ctx.db, params);
   const row = getOrder(ctx.db, project.projectId, params.orderId);
   const request = row && orderRequestOf(ctx.db, row.orderId);
   const pending = row?.stateVersion === params.at ? row.pendingDecision : null;
@@ -589,7 +589,7 @@ export function leftThere(ctx: ServiceContext, orderId: string): string | undefi
 // again, git finds it there and the record follows. Where git does not do it,
 // nothing has changed, and the order goes on waiting.
 async function handleTake(ctx: ServiceContext, params: DecisionParams, via: Interface, act: Act | null): Promise<DecisionResult> {
-  const project = requireProject(ctx.db, params.cwd);
+  const project = requireProject(ctx.db, params);
   const row = getOrder(ctx.db, project.projectId, params.orderId);
   const pending = row?.stateVersion === params.at ? row.pendingDecision : null;
   // Repeated, seen at an older state, or not waiting for this: answered or refused as every decision is.
@@ -619,7 +619,7 @@ async function handleTake(ctx: ServiceContext, params: DecisionParams, via: Inte
 function decide(ctx: ServiceContext, method: DecisionMethod, params: DecisionParams, via: Interface, act: Act | null, taken: Taken | null): DecisionResult {
   const { db } = ctx;
   if (act) act.orderId = params.orderId;
-  const project = requireProject(db, params.cwd);
+  const project = requireProject(db, params);
   if (act) act.projectId = project.projectId;
   const paramsDigest = digest([method, params.orderId, params.at, params.text, ...(params.merged ? ['merged'] : []), ...(params.attempts === null ? [] : [params.attempts])]);
   const payload = { requestId: params.requestId, at: params.at, text: params.text !== null, ...(params.merged ? { merged: true } : {}), ...(params.attempts === null ? {} : { attempts: params.attempts }) };

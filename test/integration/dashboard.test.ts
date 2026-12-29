@@ -2,16 +2,25 @@
 // browser gets the key for it and reads with it what the CLI reads over the socket. The port is a setting of the
 // machine; another one, or none, takes effect at once and ends what was open.
 //
-// Who is let in, and every request that is refused: test/unit/dashboard.test.ts.
+// Behind a wall the owner decides there too, which one walk in a real browser shows.
+//
+// Who is let in, and every request that is refused: test/unit/dashboard.test.ts. What is offered to an owner whose order
+// waits: test/unit/web-waiting.test.ts.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { existsSync, rmSync } from 'node:fs';
-import type { DashboardTicket, DashboardView, DoctorView, ErrorRecord, ProjectList } from '../../src/core/contracts.ts';
+import type { DashboardTicket, DashboardView, DoctorView, ErrorRecord, MachineSettingsView, ProjectList } from '../../src/core/contracts.ts';
 import type { Changes, OrderPage, ProjectPage, ProjectsPage } from '../../src/core/page-views.ts';
-import { cleanup, queryDb, runCli, startService, type Sandbox } from '../helpers/harness.ts';
+import { BROWSER, openTab, type Tab } from '../helpers/browser.ts';
+import { cleanup, makeTempDir, queryDb, runCli, startService, waitFor, type Sandbox } from '../helpers/harness.ts';
 import { decideOk, pendingKind, proposal, script, serviceRpc, setup, submit, until } from '../helpers/orders.ts';
 
-afterEach(cleanup);
+let tab: Tab | null = null;
+afterEach(async () => {
+  await tab?.close();
+  tab = null;
+  await cleanup();
+});
 
 const freePort = (): number => {
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
@@ -72,7 +81,7 @@ test('a browser that was let in reads what the CLI reads, until the port is anot
   assert.deepEqual([last?.orderId, last?.stands], [cancelled, 'cancelled']);
   const read = async <T>(method: string, params: unknown = {}): Promise<T> => (await ask(ticket.address, method, key, params)).body.result as T;
   const [mine] = (await read<ProjectsPage>('projects.page')).projects;
-  const { open, ...summary } = mine as ProjectsPage['projects'][number];
+  const { open, lastIn: _, ...summary } = mine as ProjectsPage['projects'][number];
   assert.deepEqual(summary, projects[0]);
   assert.deepEqual(open.map((o) => [o.orderId, o.stands, o.cause, o.stages]), [[orderId, 'waiting', 'approval_pending', ['done', 'waiting', 'next', 'next', 'skipped', 'skipped']]]);
   const { projectId } = summary;
@@ -80,6 +89,11 @@ test('a browser that was let in reads what the CLI reads, until the port is anot
   // What changed is told by another mark, and nothing by the same.
   const { mark } = await read<Changes>('changes.since');
   assert.equal((await read<Changes>('changes.since')).mark, mark);
+  // Without a wall an agent could take the key out of the browser's files, so the page decides nothing.
+  assert.equal((await read<Changes>('changes.since')).mayAct, false);
+  const refused = await ask(ticket.address, 'order.approve', key, { projectId, orderId, requestId: 'r1', at: 1 });
+  assert.deepEqual([refused.status, (refused.body as unknown as ErrorRecord).error.code], [403, 'not_authorized']);
+  assert.equal((await ask(ticket.address, 'machine.change', key, { language: 'de' })).status, 403);
   await decideOk(d, 'approve', orderId, (await read<OrderPage>('order.page', { projectId, orderId })).status.stateVersion);
   await until(d, orderId, 'the end', (s) => s.state === 'closed');
   assert.notEqual((await read<Changes>('changes.since')).mark, mark);
@@ -111,4 +125,51 @@ test('a browser that was let in reads what the CLI reads, until the port is anot
   assert.ok(!existsSync(left.file));
   await assert.rejects(fetch(left.address));
   assert.deepEqual(queryDb(d.sb, 'SELECT dashboard_port, changed_by IS NOT NULL AS told FROM machine_settings ORDER BY rowid'), [port, next, 0].map((dashboard_port) => ({ dashboard_port, told: 1 })));
+});
+
+test.skipIf(BROWSER === undefined)(`in a browser the owner answers what an order waits for, agrees to it, and sees it go on by itself${BROWSER === undefined ? ' (no browser on this machine; name one with VIGIVELA_TEST_BROWSER)' : ''}`, async () => {
+  const d = await setup(
+    script([
+      {
+        match: 'prices',
+        intake: [
+          { respond: 'question', question: 'Which rate?', questionIn: { language: 'zh-TW', text: '哪一種匯率？' }, choices: [{ answer: 'Of the day', answerIn: '當天的', recommended: true }, { answer: 'A fixed one', answerIn: '固定的', recommended: false }] },
+          { respond: 'proposal', proposal: proposal({ title: 'Show the prices', titleIn: { language: 'zh-TW', text: '顯示價格' } }) },
+        ],
+        execute: [{ respond: 'artifacts', files: [{ path: 'result.txt', content: 'hello\n' }] }],
+      },
+    ]),
+    {},
+    'project',
+    { VIGIVELA_DASHBOARD: String(freePort()) },
+  );
+  const orderId = await submit(d, 'show the prices');
+  await until(d, orderId, 'the question', pendingKind('answer_question'));
+  const { address } = await cli<DashboardTicket>(d.sb, ['dashboard']);
+  tab = await openTab(BROWSER as string, await makeTempDir('browser-'));
+  const at = tab;
+  // The first element of this kind that holds the text.
+  const element = (kind: string, text: string): string => `[...document.querySelectorAll(${JSON.stringify(kind)})].find((e) => e.textContent.includes(${JSON.stringify(text)}))`;
+  const there = (kind: string, text: string) => waitFor(`"${text}" on the page`, async () => (await at.read<boolean>(`Boolean(${element(kind, text)})`)) || undefined);
+  const click = async (kind: string, text: string) => {
+    await there(kind, text);
+    await at.read(`${element(kind, text)}.click()`);
+  };
+  await at.go(address);
+  await click('.strip a', 'Go there');
+  await there('.next-step h2', 'answer the AI');
+  // The original on a page in English, and in Chinese what the agent wrote beside it. What is sent is the original.
+  await there('.next-step label', 'Of the day');
+  await click('aside button', '繁體中文');
+  await click('.next-step label', '當天的');
+  await click('.next-step button', '送出答案');
+  await click('.next-step button', '同意');
+  await there('.calm b', '已完成');
+  await there('h1', '顯示價格');
+  assert.deepEqual(at.errors, []);
+  assert.ok(existsSync(`${d.project}/result.txt`));
+  assert.deepEqual(queryDb(d.sb, 'SELECT answer FROM questions'), [{ answer: 'Of the day' }]);
+  assert.deepEqual(queryDb(d.sb, "SELECT kind, interface FROM order_events WHERE actor LIKE 'person:%' AND kind IN ('clarification', 'approval') ORDER BY created_at"), [{ kind: 'clarification', interface: 'page' }, { kind: 'approval', interface: 'page' }]);
+  // The switch told the service, so the agents are asked for it from now on.
+  assert.equal((await cli<MachineSettingsView>(d.sb, ['config', 'language'])).language, 'zh-TW');
 });

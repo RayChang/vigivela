@@ -93,7 +93,7 @@ export function useNow(everyMs = 1_000): number {
 }
 
 // What the owner calls an executor by.
-export const AGENTS: Record<string, string> = { 'claude-code': 'Claude Code', 'codex-cli': 'Codex CLI', 'model-api': 'Model API' };
+export { AGENTS } from './words.ts';
 
 export type Stands = keyof Words['stands'];
 const SIGNS: Record<Stands, IconName | null> = { waiting: 'hand', working: null, succeeded: 'ok', failed: 'x', cancelled: 'minus' };
@@ -126,3 +126,6 @@ export function Command({ text, words }: { text: string; words: Words }): ReactN
     </span>
   );
 }
+
+// What stands below it is from before.
+export const Stale = ({ said, words }: { said: string; words: Words }): ReactNode => <p className="stale" role="status"><Icon name="alert" size={16} /><span>{words.stale} <span lang="en">{said}</span></span></p>;

@@ -19,7 +19,7 @@ export const choicesOf = (counts: Record<Show, number>, chosen: Show): Show[] =>
 export function filtered(orders: readonly OrderRowView[], show: Show, find: string): OrderRowView[] {
   const sought = find.trim().toLowerCase();
   return orders.filter(
-    (order) => (show === 'all' || order.stands === show) && (sought === '' || [order.called, order.orderId, order.series?.title ?? ''].some((text) => text.toLowerCase().includes(sought))),
+    (order) => (show === 'all' || order.stands === show) && (sought === '' || [order.called, order.calledIn?.text ?? '', order.orderId, order.series?.title ?? ''].some((text) => text.toLowerCase().includes(sought))),
   );
 }
 

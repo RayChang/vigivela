@@ -20,6 +20,7 @@ const times = (n: number): string => (n === 1 ? 'once' : n === 2 ? 'twice' : `${
 
 const en = {
   toProject: 'Back to the project',
+  originalTitle: 'Original title',
   placed: (when: string, ago: string) => `Placed ${when}, ${ago}`,
 
   canvas: 'The way of the order',
@@ -155,6 +156,7 @@ const en = {
 
 const zh: typeof en = {
   toProject: '回到專案',
+  originalTitle: '原文標題',
   placed: (when, ago) => `${when} 下單，${ago}`,
 
   canvas: '訂單走到哪裡',

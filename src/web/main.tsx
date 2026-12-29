@@ -1,5 +1,5 @@
 // The page the service serves on this machine: a side bar, a head, and one page at a time by its address.
-import { StrictMode, useEffect, useState, type ReactNode } from 'react';
+import { Component, StrictMode, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { DoctorView, MachineSettingsView } from '../core/contracts.ts';
 import type { ProjectsPage } from '../core/page-views.ts';
@@ -9,8 +9,8 @@ import { Order } from './order/order.tsx';
 import { Command, Icon, type IconName } from './parts.tsx';
 import { Project } from './project.tsx';
 import { colorsOf, nameOf, Projects } from './projects.tsx';
-import { enter, useAsked } from './service.ts';
-import { WORDS, type Language } from './words.ts';
+import { act, enter, useAsked, useStanding } from './service.ts';
+import { TAGS, WORDS, type Language, type Words } from './words.ts';
 
 // What the service keeps is read anew as it changes; this often for a folder that is gone.
 const PROJECTS_EVERY_MS = 60_000;
@@ -27,6 +27,19 @@ function useKept<T extends string>(name: string, first: T): [T, (value: T) => vo
       setValue(next);
     },
   ];
+}
+
+// A fault in one page leaves the frame, and the way to another page, standing.
+class Held extends Component<{ words: Words; children: ReactNode }, { broke: boolean }> {
+  override state = { broke: false };
+  static getDerivedStateFromError(): { broke: boolean } {
+    return { broke: true };
+  }
+  override render(): ReactNode {
+    const { words, children } = this.props;
+    if (!this.state.broke) return children;
+    return <section className="empty" role="alert"><span className="sign"><Icon name="alert" size={26} /></span><h1>{words.broke}</h1><p>{words.brokeHow}</p><Command text="vigivela status" words={words} /></section>;
+  }
 }
 
 const Logo = (): ReactNode => (
@@ -46,6 +59,13 @@ function App({ letIn }: { letIn: boolean }): ReactNode {
   const place = placeAt(path);
   const words = WORDS[language];
   const onMachine = place.page === 'machine';
+  const standing = useStanding();
+  // The switch tells the agents too. A third language that the owner set by the command stays.
+  const turn = (): void => {
+    const next = language === 'zh' ? 'en' : 'zh';
+    setLanguage(next);
+    if (standing?.mayAct && (standing.language === null || Object.values(TAGS).includes(standing.language))) void act('machine.change', { language: TAGS[next] }).catch(() => {});
+  };
 
   const projects = useAsked<ProjectsPage>('projects.page', {}, PROJECTS_EVERY_MS);
   const machine = useAsked<MachineSettingsView>('machine.show', {}, MACHINE_EVERY_MS);
@@ -114,7 +134,7 @@ function App({ letIn }: { letIn: boolean }): ReactNode {
           </ul>
         </nav>
         <div className="low">
-          <button type="button" className="nav" onClick={() => setLanguage(language === 'zh' ? 'en' : 'zh')}><Icon name="words" /><span>{words.language}</span></button>
+          <button type="button" className="nav" onClick={turn}><Icon name="words" /><span>{words.language}</span></button>
           <button type="button" role="switch" aria-checked={look === 'dark'} aria-label={words.dark} className="nav" onClick={() => setLook(look === 'dark' ? 'light' : 'dark')}><Icon name="moon" /><span>{words.dark}</span><i className={`switch ${look === 'dark' ? 'on' : ''}`} /></button>
           <Link to="/machine" className={`service ${lost ? 'lost' : problems > 0 ? 'bad' : ''} ${onMachine ? 'on' : ''}`} current={onMachine} onGo={shut}>
             <i />
@@ -135,17 +155,19 @@ function App({ letIn }: { letIn: boolean }): ReactNode {
         </header>
         <main className={`body on-${place.page}`}>
           {lost && <section className="notice"><Icon name="alert" /><div><p>{words.lostHow}</p><Command text="vigivela dashboard" words={words} /></div></section>}
-          {place.page === 'machine' && <Machine doctor={doctor} machine={machine} words={words} language={language} />}
-          {place.page === 'projects' && <Projects list={projects.data} machine={machine.data} words={words} language={language} />}
-          {place.page === 'project' && <Project key={place.projectId} projectId={place.projectId} color={colors.get(place.projectId)} words={words} language={language} />}
-          {place.page === 'order' && <Order key={place.orderId} projectId={place.projectId} orderId={place.orderId} onCalled={setCalled} words={words} language={language} />}
+          <Held key={path} words={words}>
+            {place.page === 'machine' && <Machine doctor={doctor} machine={machine} words={words} language={language} />}
+            {place.page === 'projects' && <Projects list={projects.data} machine={machine.data} words={words} language={language} />}
+            {place.page === 'project' && <Project key={place.projectId} projectId={place.projectId} color={colors.get(place.projectId)} words={words} language={language} />}
+            {place.page === 'order' && <Order key={place.orderId} projectId={place.projectId} orderId={place.orderId} onCalled={setCalled} words={words} language={language} />}
+          </Held>
         </main>
       </div>
     </div>
   );
 }
 
-function Sync({ trouble, read, words }: { trouble: 'out' | 'lost' | { said: string } | null; read: boolean; words: (typeof WORDS)[Language] }): ReactNode {
+function Sync({ trouble, read, words }: { trouble: 'out' | 'lost' | { said: string; gone: boolean } | null; read: boolean; words: (typeof WORDS)[Language] }): ReactNode {
   if (trouble === null) return <span className="sync">{read ? <><Icon name="ok" size={14} />{words.synced}</> : words.loading}</span>;
   return <span className="sync bad"><Icon name="alert" size={15} />{typeof trouble === 'object' ? trouble.said : words.lost}</span>;
 }

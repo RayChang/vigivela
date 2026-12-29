@@ -58,7 +58,7 @@ import type {
 } from '../core/contracts.ts';
 import { goalIn } from '../core/order-form.ts';
 import type { HealthResult } from '../core/protocol.ts';
-import { briefRows, changeWords, executorName, isReady, placeWord, requestLabel, requestWord, staleWords, statusRow, waitsForOwner } from '../core/words.ts';
+import { briefRows, changeWords, executorName, isReady, languageName, placeWord, requestLabel, requestWord, staleWords, statusRow, waitsForOwner } from '../core/words.ts';
 
 // Text without the characters that steer a terminal or turn the order in which a line is read. An agent, a file of the
 // project and a server that answers can write some: whatever is shown to a person goes through here, so that they read what is there.
@@ -330,6 +330,13 @@ export function orderList(l: OrderList): string {
   return lines.join('\n');
 }
 
+// `vigivela config language`: what the setting does, too, as nothing else on a terminal shows it.
+export function languageWords(language: string | null): string {
+  return language === null
+    ? "No language is set: titles and questions come in the words of the AI alone. To have them in yours as well: vigivela config language <tag>, such as zh-TW."
+    : `The AI that does the work writes the title of an order and its questions in ${languageName(language)} (${language}) as well. The work goes by the original.`;
+}
+
 // What `vigivela wait` ended with: orders that wait for their owner, or the one named, closed.
 export function ordersFound(l: OrderList): string {
   return l.orders.map((o) => `${o.orderId}  ${o.state}${o.outcome ? ` (${o.outcome})` : ''}${markOf(o) === '' ? '' : `  ${markOf(o)}`}\n  ${o.nextAction.description}`).join('\n');
@@ -345,6 +352,8 @@ export function orderStatus(s: OrderStatus): string {
     ...(s.series ? ([['series', `${s.series.title} (${s.series.seriesId}), number ${s.series.place} of ${s.series.of}`]] as [string, string][]) : []),
     ['waiting', s.waiting ? `${s.waiting.cause}: ${s.waiting.detail}` : 'no'],
     ['question', s.pendingQuestion ? `${s.pendingQuestion.text} (expected: ${s.pendingQuestion.expectedDecision})` : 'none'],
+    ...(s.pendingQuestion?.textIn ? ([['in your language', s.pendingQuestion.textIn.text]] as [string, string][]) : []),
+    ...(s.pendingQuestion?.choices ?? []).map((c): [string, string] => ['possible answer', `${c.answer}${c.answerIn ? ` (${c.answerIn})` : ''}${c.recommended ? ', which the AI would take' : ''}`]),
     ['decision', s.pendingDecision ? `${s.pendingDecision.kind} (${s.pendingDecision.commands.join(', ')})` : 'none'],
     // What stops the order now, and how far up the ladder it went.
     // A service of an earlier version reports none.
@@ -353,7 +362,7 @@ export function orderStatus(s: OrderStatus): string {
     ...(s.outcome ? ([['outcome', s.outcome]] as [string, string][]) : []),
     ...(s.workOrder
       ? ([
-          ...(s.workOrder.title ? [['title', s.workOrder.title]] : []),
+          ...(s.workOrder.title ? [['title', `${s.workOrder.title}${s.workOrder.titleIn ? ` (${s.workOrder.titleIn.text})` : ''}`]] : []),
           ['goal', s.workOrder.goal ?? '(none yet)'],
           ...(s.workOrder.context ? [['context', s.workOrder.context]] : []),
           ...(s.workOrder.doNotTouch?.length ? [['not to touch', s.workOrder.doNotTouch.join(', ')]] : []),

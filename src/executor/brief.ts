@@ -2,7 +2,8 @@
 // is asked for, its translation into the service's response, and the parts
 // of a request that say what the service's records hold. How the model is
 // reached, and what it is told about its tools, is each adapter's own.
-import { WORK_ORDER_FIELDS, type Budget, type Criterion, type UsageEntry, type WorkOrder } from '../core/contracts.ts';
+import { MAX_CHOICES, MIN_CHOICES, WORK_ORDER_FIELDS, type Budget, type Criterion, type QuestionChoice, type UsageEntry, type WorkOrder } from '../core/contracts.ts';
+import { languageName } from '../core/words.ts';
 import { CHECK_NAME_PATTERN } from '../project/checks-file.ts';
 import type { ContextDocument, ExecutorRequest, ExecutorResponse, RunnableChecks } from './adapter.ts';
 import { ARBITER_VERDICTS, EVALUATOR_OUTPUT_CHARS, judgmentIds, MAX_JUDGE_COMMANDS, VERDICTS, type ArbitrateRequest, type CommandOutcome, type JudgeArtifact, type JudgeRequest, type NegotiateRequest, type ResolveRequest, type RoleRequest, type RoleRun } from './roles.ts';
@@ -44,12 +45,27 @@ function toCheck(criterion: Record<string, unknown>): unknown {
   }
 }
 
+// What the agent wrote a second time, in the language it was told (`ownersLanguage`). It is there to be read by, so where it is no text it is left out.
+const translated = (key: string, value: unknown, language: string | null): Record<string, unknown> => (language !== null && typeof value === 'string' && value.trim() !== '' ? { [key]: { language, text: value } } : {});
+
+// The answers a question offers: of use where there are two to four, and left out otherwise. One of them at most is proposed.
+function toChoices(value: unknown, language: string | null): QuestionChoice[] {
+  const given = list(value).flatMap((c): QuestionChoice[] => {
+    if (!isRecord(c) || typeof c.answer !== 'string' || c.answer.trim() === '') return [];
+    return [{ answer: c.answer, recommended: c.recommended === true, ...(language !== null && typeof c.answerTranslated === 'string' && c.answerTranslated.trim() !== '' ? { answerIn: c.answerTranslated } : {}) }];
+  });
+  if (given.length < MIN_CHOICES || given.length > MAX_CHOICES) return [];
+  const first = given.findIndex((c) => c.recommended);
+  return given.map((c, i) => ({ ...c, recommended: i === first }));
+}
+
 // The proposal as the service validates it. What the executor has no say in
 // is filled in here: the limits are the owner's, and the capabilities are
 // what its adapter can enforce.
-export function toProposal(proposal: Record<string, unknown>, limits: { budget: Budget; impactStudy: WorkOrder['impactStudy'] }, capabilities: readonly string[]): unknown {
+export function toProposal(proposal: Record<string, unknown>, limits: { budget: Budget; impactStudy: WorkOrder['impactStudy'] }, capabilities: readonly string[], language: string | null = null): unknown {
   return {
     ...(proposal.title === undefined ? {} : { title: proposal.title }),
+    ...translated('titleIn', proposal.titleTranslated, language),
     goal: proposal.goal,
     ...(proposal.context === undefined ? {} : { context: proposal.context }),
     scope: proposal.scope ?? null,
@@ -79,17 +95,21 @@ export function toResponse(answer: Record<string, unknown>, request: ExecutorReq
   // The limits a proposal carries: those of the agreement in force for a
   // change, and otherwise the ones the owner set for the project.
   const limits = { budget: request.workOrder?.budget ?? budget, impactStudy: request.workOrder?.impactStudy ?? null };
+  const language = request.language ?? null;
   const outcome = answer.outcome;
   const allowed = outcomesOf(request.purpose);
   if (typeof outcome !== 'string' || !allowed.includes(outcome)) throw new AnswerError(`the outcome "${String(outcome)}" is not one of ${allowed.join(', ')}`);
   switch (outcome) {
     case 'question': {
       const q = part(answer, 'question');
+      const choices = toChoices(q.choices, language);
       return {
         kind: 'needsDecision',
         question: q.question,
         evidence: list(q.evidence),
         expectedDecision: text(q.expectedDecision) ?? 'An answer to the question.',
+        ...(choices.length > 0 ? { choices } : {}),
+        ...translated('questionIn', q.questionTranslated, language),
         category: q.category ?? null,
         categoryGiven: null,
         usage: none,
@@ -102,7 +122,7 @@ export function toResponse(answer: Record<string, unknown>, request: ExecutorReq
     case 'proposal':
       return {
         kind: 'result',
-        proposal: toProposal(part(answer, 'proposal'), limits, capabilities),
+        proposal: toProposal(part(answer, 'proposal'), limits, capabilities, language),
         artifacts: [],
         summary: null,
         usage: none,
@@ -161,6 +181,11 @@ const QUESTION_SCHEMA = {
     evidence: { type: 'array', items: { type: 'string' } },
     expectedDecision: { type: 'string' },
     category: { type: 'string', enum: ['fact_about_project', 'choice_within_agreement', 'change_to_agreement', 'permission_or_cost', 'other'] },
+    choices: {
+      type: 'array',
+      items: { type: 'object', properties: { answer: { type: 'string' }, recommended: { type: 'boolean' }, answerTranslated: { type: 'string' } }, required: ['answer', 'recommended'], additionalProperties: false },
+    },
+    questionTranslated: { type: 'string' },
   },
   required: ['question', 'evidence', 'expectedDecision', 'category'],
   additionalProperties: false,
@@ -209,7 +234,7 @@ const PROPOSAL_SCHEMA = {
 // A draft says each part of the form, and gives the order its title. A change has no say in either nor in the context, and one that leaves out what is not to be touched leaves it as agreed.
 const DRAFT_SCHEMA = {
   ...PROPOSAL_SCHEMA,
-  properties: { title: { type: 'string' }, ...PROPOSAL_SCHEMA.properties, context: { type: ['string', 'null'] } },
+  properties: { title: { type: 'string' }, titleTranslated: { type: 'string' }, ...PROPOSAL_SCHEMA.properties, context: { type: ['string', 'null'] } },
   required: ['title', ...PROPOSAL_SCHEMA.required, 'context', 'doNotTouch'],
 } as const;
 
@@ -355,8 +380,23 @@ function describeCheck(criterion: Criterion): string {
 
 const RESOLVER_ANSWER_SENTENCE = "The owner's rules let a resolver answer a question of this kind in the person's place, and the service took each answer below under those rules: it stands for the person's answer to the question.";
 
-export function shared(request: Pick<ExecutorRequest, 'originalRequest' | 'answers'>): string[] {
-  const parts = [section('The request, as the person wrote it', request.originalRequest)];
+// How a question offers its answers, in every call that may ask one.
+export const CHOICES = 'Where the answer is one of a few, give them as "choices": two to four, each a short answer that stands by itself, with "recommended" true on the one you would take and false on the others. They can still answer in their own words. Leave "choices" out where the answer is open, or the question holds more than one thing.';
+
+// The owner reads another language than the one the order is written in. What the work goes by stays as it is.
+function ownersLanguage(language: string | null | undefined): string[] {
+  if (!language) return [];
+  const name = languageName(language);
+  return [
+    section(
+      'The language of the person',
+      `The person reads ${name} (${language}). Write everything as you are told elsewhere. Beside that, give what they read first a second time, in ${name} as it is written there every day: the "title" of a draft in "titleTranslated", a "question" in "questionTranslated", and the "answer" of each of its choices in "answerTranslated". Names of files, commands and what stands on the screen stay as they are. Leave these fields out where the text is in ${name} already.`,
+    ),
+  ];
+}
+
+export function shared(request: Pick<ExecutorRequest, 'originalRequest' | 'answers' | 'language'>): string[] {
+  const parts = [section('The request, as the person wrote it', request.originalRequest), ...ownersLanguage(request.language)];
   const people = request.answers.filter((a) => a.answeredBy === undefined);
   const resolver = request.answers.filter((a) => a.answeredBy !== undefined);
   if (people.length > 0) {
@@ -394,7 +434,7 @@ export function keptRequest<T extends object>(request: T): T {
 }
 
 // When the one who drafts asks, and how: afterwards nobody is there to be asked.
-export const INTAKE_ASKS = `Answer with a work order proposal. The person is there while you draft and not while the work is done, so ask now: answer with one question instead when something only they can say would change the result, or when the request cannot become a checkable work order without it. Put everything you need to know into that one question, in everyday words and in the language of the request; where it is more than one thing, each on a numbered line. Do not ask what you can find in the project, nor what you can well decide yourself: say in the constraints what you took for granted.`;
+export const INTAKE_ASKS = `Answer with a work order proposal. The person is there while you draft and not while the work is done, so ask now: answer with one question instead when something only they can say would change the result, or when the request cannot become a checkable work order without it. Put everything you need to know into that one question, in everyday words and in the language of the request; where it is more than one thing, each on a numbered line. Do not ask what you can find in the project, nor what you can well decide yourself: say in the constraints what you took for granted. ${CHOICES}`;
 
 // For a worker: how a request is made that can be granted at once.
 export const ASKING_FOR_MORE = 'To be given another file, propose the work order as it stands, word for word, with the file added to its deliverables, and with a criterion for it where none of those there covers it. The first three requests of an order use none of its attempts.';

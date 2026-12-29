@@ -45,14 +45,14 @@ import {
   type SourceSet,
   type SubmissionResult,
   type TriedDefault,
-  type WaitingReason,
   type WallLookResult,
   type WallStatus,
 } from '../core/contracts.ts';
+import type { Waits } from '../core/causes.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { newId, newOrderId, newProjectId, type OrderId, type ProjectId } from '../core/ids.ts';
 import { FormError, pathsNotToTouch, relationIn, type Relation } from '../core/order-form.ts';
-import type { AuditsDoneParams, CanariesParams, CanariesRemoveParams, ChecksAcceptParams, ConfigExecutorParams, ExecutorChoiceParams, HealthResult, InitParams, JournalParams, ListParams, MachineChangeParams, MachineKeyParams, ObserveParams, PolicyAcceptParams, StatusParams, SubmitParams } from '../core/protocol.ts';
+import type { AuditsDoneParams, CanariesParams, CanariesRemoveParams, ChecksAcceptParams, ConfigExecutorParams, ExecutorChoiceParams, HealthResult, InitParams, InProject, JournalParams, ListParams, MachineChangeParams, MachineKeyParams, ObserveParams, PolicyAcceptParams, StatusParams, SubmitParams } from '../core/protocol.ts';
 import { capitalized, executorName, notifyProgram, placeWord, startedWords, waitsForOwner } from '../core/words.ts';
 import { CHECKS_FILE, readChecksFile } from '../project/checks-file.ts';
 import { discoverSources } from '../project/discovery.ts';
@@ -207,7 +207,7 @@ export function policyView(ctx: ServiceContext, project: ProjectRow): PolicyView
 }
 
 export function handlePolicyShow(ctx: ServiceContext, params: ListParams): PolicyView {
-  return policyView(ctx, requireProject(ctx.db, params.cwd));
+  return policyView(ctx, requireProject(ctx.db, params));
 }
 
 // The project owner accepts a policy by the digest they reviewed: the policy
@@ -219,7 +219,7 @@ export function handlePolicyShow(ctx: ServiceContext, params: ListParams): Polic
 // request), and not an upgrade.
 export function handlePolicyAccept(ctx: ServiceContext, params: PolicyAcceptParams, act: Act | null = null): PolicyView {
   const { db } = ctx;
-  const project = requireProject(db, params.cwd);
+  const project = requireProject(db, params);
   if (act) act.projectId = project.projectId;
   const file = readPolicyFile(project.root);
   const shipped = basicPoliciesFor(deliveryOf(db, project.projectId).way);
@@ -412,8 +412,13 @@ function registerProject(ctx: ServiceContext, params: InitParams, act: Act | nul
   return result;
 }
 
-export function requireProject(db: Database, cwd: string): ProjectRow {
-  const dir = canonicalDir(cwd);
+export function requireProject(db: Database, where: InProject): ProjectRow {
+  if (where.projectId !== undefined) {
+    const named = getProjectById(db, where.projectId);
+    if (!named) throw new VigivelaError('project_not_registered', 'There is no such project here: it was removed, or never registered.', { projectId: where.projectId });
+    return named;
+  }
+  const dir = canonicalDir(where.cwd);
   const project = findEnclosingProject(db, dir);
   if (!project) {
     throw new VigivelaError(
@@ -445,12 +450,12 @@ export function checksView(db: Database, project: ProjectRow): ChecksView {
 }
 
 export function handleProjectShow(ctx: ServiceContext, params: ListParams): ProjectRecord {
-  const project = requireProject(ctx.db, params.cwd);
+  const project = requireProject(ctx.db, params);
   return projectRecord(ctx.db, project, getSources(ctx.db, project.projectId));
 }
 
 export function handleChecksShow(ctx: ServiceContext, params: ListParams): ChecksView {
-  return checksView(ctx.db, requireProject(ctx.db, params.cwd));
+  return checksView(ctx.db, requireProject(ctx.db, params));
 }
 
 // The project owner accepts the checks file by the digest they reviewed. From
@@ -460,7 +465,7 @@ export function handleChecksShow(ctx: ServiceContext, params: ListParams): Check
 // to run project content.
 export function handleChecksAccept(ctx: ServiceContext, params: ChecksAcceptParams, act: Act | null = null): ChecksView {
   const { db } = ctx;
-  const project = requireProject(db, params.cwd);
+  const project = requireProject(db, params);
   if (act) act.projectId = project.projectId;
   const file = readChecksFile(project.root);
   if (file.status === 'missing') {
@@ -496,7 +501,7 @@ export function handleChecksAccept(ctx: ServiceContext, params: ChecksAcceptPara
 // its text stays in the order.
 export function handleSubmit(ctx: ServiceContext, params: SubmitParams, via: Interface | null = null, act: Act | null = null): SubmissionResult | Promise<SubmissionResult> {
   const { db } = ctx;
-  const project = requireProject(db, params.cwd);
+  const project = requireProject(db, params);
   if (act) act.projectId = project.projectId;
   const delivery = deliveryOf(db, project.projectId);
   const orderId = newOrderId();
@@ -643,7 +648,8 @@ export function receiveOrder(db: Database, from: { orderId: OrderId; projectId: 
     stateVersion: 1,
     state: 'received',
     sourceKind: 'direct',
-    sourceInterface: from.via ?? 'cli',
+    // The page places no orders.
+    sourceInterface: from.via === 'plugin' ? 'plugin' : 'cli',
     requester: from.requester,
     originalRequest: from.request,
     continues: from.continues ?? null,
@@ -658,7 +664,7 @@ export function receiveOrder(db: Database, from: { orderId: OrderId; projectId: 
 export const notInProject = (root: string, request: string): string[] => pathsNotToTouch(request).filter((path) => !existsSync(join(root, path)));
 
 // The project's executor was taken away while the order was under way.
-function executorTakenAway(then: string): { waiting: WaitingReason | null; nextAction: NextAction } {
+function executorTakenAway(then: string): { waiting: Waits | null; nextAction: NextAction } {
   return {
     waiting: { cause: 'executor_not_chosen', detail: 'No executor is chosen for the project any more, so the order waits where it is.' },
     nextAction: { actor: 'person', description: `Choose an executor (vigivela config). ${then} as soon as one is chosen.` },
@@ -680,7 +686,7 @@ function roleDoes(ctx: StatusContext, row: OrderRow, purpose: RolePurpose, role:
 export function describeState(
   ctx: StatusContext,
   row: OrderRow,
-): { waiting: WaitingReason | null; nextAction: NextAction } {
+): { waiting: Waits | null; nextAction: NextAction } {
   const id = row.orderId;
   const at = `--at ${row.stateVersion}`;
   const pending = row.pendingDecision;
@@ -911,7 +917,7 @@ export function orderView(ctx: ServiceContext, row: OrderRow): OrderView {
     source: { kind: row.sourceKind, interface: row.sourceInterface, requester: row.requester },
     originalRequest: row.originalRequest,
     waiting,
-    pendingQuestion: question ? { questionId: question.questionId, text: question.text, expectedDecision: question.expectedDecision } : null,
+    pendingQuestion: question ? { questionId: question.questionId, text: question.text, expectedDecision: question.expectedDecision, ...(question.choices ? { choices: question.choices } : {}), ...(question.textIn ? { textIn: question.textIn } : {}) } : null,
     pendingDecision: pending,
     outcome: row.outcome,
     nextAction,
@@ -997,7 +1003,7 @@ export async function lookFirst(ctx: ServiceContext, params: ListParams & { orde
 }
 
 export function handleList(ctx: ServiceContext, params: ListParams): OrderList {
-  const project = requireProject(ctx.db, params.cwd);
+  const project = requireProject(ctx.db, params);
   return {
     schemaVersion: SCHEMA_VERSION,
     projectId: project.projectId,
@@ -1006,7 +1012,7 @@ export function handleList(ctx: ServiceContext, params: ListParams): OrderList {
 }
 
 export function handleStatus(ctx: ServiceContext, params: StatusParams): OrderStatus {
-  const project = requireProject(ctx.db, params.cwd);
+  const project = requireProject(ctx.db, params);
   const row = getOrder(ctx.db, project.projectId, params.orderId);
   if (!row) {
     throw new VigivelaError('order_not_found', `No order ${params.orderId} in this project.`, {
@@ -1016,8 +1022,8 @@ export function handleStatus(ctx: ServiceContext, params: StatusParams): OrderSt
   return statusOf(ctx, row);
 }
 
-export function requireOrder(ctx: ServiceContext, cwd: string, orderId: string): OrderRow {
-  const project = requireProject(ctx.db, cwd);
+export function requireOrder(ctx: ServiceContext, where: InProject, orderId: string): OrderRow {
+  const project = requireProject(ctx.db, where);
   const row = getOrder(ctx.db, project.projectId, orderId);
   if (!row) throw new VigivelaError('order_not_found', `No order ${orderId} in this project.`, { projectId: project.projectId });
   return row;
@@ -1042,7 +1048,7 @@ function remainingFor(ctx: ServiceContext, row: OrderRow): string[] {
 }
 
 export function handleReport(ctx: ServiceContext, params: StatusParams): ReportView {
-  const row = requireOrder(ctx, params.cwd, params.orderId);
+  const row = requireOrder(ctx, params, params.orderId);
   const stored = getReport(ctx.db, row.orderId) ?? null;
   // A report stored before the journal names no act on its interventions.
   const report = stored && { ...stored, interventions: { ...stored.interventions, events: stored.interventions.events.map((i) => ({ ...i, act: i.act ?? null, caller: i.caller ?? null })) } };
@@ -1065,7 +1071,7 @@ export function handleReport(ctx: ServiceContext, params: StatusParams): ReportV
 // time order, with the text it was sent (masked, each context document in place of its path and digest) or where the
 // bound of the store removed it, its way, and the steps past the call's bound. A read: no token, no journal entry.
 export function handleCalls(ctx: ServiceContext, params: StatusParams): OrderCallsView {
-  const row = requireOrder(ctx, params.cwd, params.orderId);
+  const row = requireOrder(ctx, params, params.orderId);
   return { schemaVersion: SCHEMA_VERSION, projectId: row.projectId, orderId: row.orderId, runs: readOrderCalls(ctx.db, row.orderId) };
 }
 
@@ -1080,7 +1086,7 @@ export function handleCalls(ctx: ServiceContext, params: StatusParams): OrderCal
 export function handleObserve(ctx: ServiceContext, params: ObserveParams, act: Act | null = null): ObservationResult {
   const { db } = ctx;
   if (act) act.orderId = params.orderId;
-  const project = requireProject(db, params.cwd);
+  const project = requireProject(db, params);
   if (act) act.projectId = project.projectId;
   const said = { requestId: params.requestId, kind: params.kind, reviewId: params.reviewId, criterionId: params.criterionId, value: params.value };
   const paramsDigest = digest(['order.observe', params.orderId, params.kind, params.reviewId, params.criterionId, params.value, params.note]);
@@ -1095,7 +1101,7 @@ export function handleObserve(ctx: ServiceContext, params: ObserveParams, act: A
       act?.record(db, { ...said, replayed: true });
       return { held: false, ...(JSON.parse(prior.response) as Observation) };
     }
-    const row = requireOrder(ctx, params.cwd, params.orderId);
+    const row = requireOrder(ctx, params, params.orderId);
     const invalid = (message: string): VigivelaError => new VigivelaError('invalid_request', message);
     let reviewId = params.reviewId;
     if (params.kind === 'impact_measurement') {
@@ -1213,8 +1219,8 @@ export function configView(ctx: ServiceContext, project: ProjectRow, connections
   return { schemaVersion: SCHEMA_VERSION, projectId: project.projectId, connections: connections.list, executor: choice, delivery: deliveryOf(ctx.db, project.projectId), page: project.page, containment: ctx.health.containment, notes };
 }
 
-export async function handleConfigShow(ctx: ServiceContext, params: ListParams): Promise<ConfigView> {
-  const project = requireProject(ctx.db, params.cwd);
+export async function handleConfigShow(ctx: ServiceContext, params: InProject): Promise<ConfigView> {
+  const project = requireProject(ctx.db, params);
   return configView(ctx, project, await ctx.executors.connections(project.projectId));
 }
 
@@ -1223,7 +1229,7 @@ export async function handleConfigShow(ctx: ServiceContext, params: ListParams):
 // started on another one. "none" takes the executor away; orders then wait
 // where they are.
 export async function handleConfigExecutor(ctx: ServiceContext, params: ConfigExecutorParams, act: Act | null = null): Promise<ConfigView> {
-  const project = requireProject(ctx.db, params.cwd);
+  const project = requireProject(ctx.db, params);
   if (act) act.projectId = project.projectId;
   const connections = await ctx.executors.connections(project.projectId);
   const chosenBy = `person:${params.requester ?? 'unknown'}`;
@@ -1423,6 +1429,7 @@ export function machineSettingsView(ctx: ServiceContext): MachineSettingsView {
     notify: latest?.notify != null ? { program: notifyProgram(latest.notify), setBy: (notifySet ?? latest).changedBy, setAt: (notifySet ?? latest).changedAt, ordersWaiting: ordersWaiting(ctx).length } : null,
     wallDirectories: latest?.wallRead != null ? { directories: latest.wallRead, setBy: (directoriesSet ?? latest).changedBy, setAt: (directoriesSet ?? latest).changedAt } : null,
     dashboard: ctx.dashboard.view(),
+    language: latest?.language ?? null,
     changedBy: latest?.changedBy ?? null,
     changedAt: latest?.changedAt ?? null,
     wall: wallStatus(ctx),
@@ -1471,7 +1478,10 @@ async function findingsForRecord(ctx: ServiceContext): Promise<unknown> {
 export async function handleMachineChange(ctx: ServiceContext, params: MachineChangeParams, act: Act | null = null): Promise<MachineSettingsView> {
   // Loaded here, not at the top: doctor.ts imports this module. The findings are a record of what was shown, never a
   // condition of the change: when doctor cannot give them, the entry says so and the change goes on.
-  const doctorFindings = act ? await findingsForRecord(ctx) : null;
+  const { language } = params;
+  // Of no use for the language, which rests on nothing of the machine and is one click on the page: the look asks each agent's program.
+  const aboutMachine = params.defaultExecutor !== null || params.wallRead !== null || params.notify !== null || params.dashboard !== null;
+  const doctorFindings = act && aboutMachine ? await findingsForRecord(ctx) : null;
   let chosen: { executor: string; settings: ChoiceSettings } | null | undefined;
   if (params.defaultExecutor !== null) {
     chosen = params.defaultExecutor.executor === 'none' ? null : await agreedChoice(ctx, params.defaultExecutor, null, await ctx.executors.connections(null));
@@ -1484,9 +1494,9 @@ export async function handleMachineChange(ctx: ServiceContext, params: MachineCh
   transaction(ctx.db, () => {
     if (notify != null && latestMachineSettings(ctx.db)?.notify == null) ctx.notices.leaveOut(notify);
     const was = latestMachineSettings(ctx.db)?.settingId ?? null;
-    writeMachineSettings(ctx, { chosen, wallRead: params.wallRead, notify, dashboard: params.dashboard, requester: params.requester, tryoutId: null });
+    writeMachineSettings(ctx, { chosen, wallRead: params.wallRead, notify, dashboard: params.dashboard, language, requester: params.requester, tryoutId: null });
     const written = latestMachineSettings(ctx.db);
-    act?.record(ctx.db, { defaultExecutor: params.defaultExecutor, wallRead: params.wallRead, notify: params.notify, dashboard: params.dashboard, changed: written && written.settingId !== was ? written.changed : [], doctorFindings });
+    act?.record(ctx.db, { defaultExecutor: params.defaultExecutor, wallRead: params.wallRead, notify: params.notify, dashboard: params.dashboard, language, changed: written && written.settingId !== was ? written.changed : [], doctorFindings });
   });
   if (params.dashboard !== null) await ctx.dashboard.settle();
   return machineSettingsView(ctx);
@@ -1494,10 +1504,10 @@ export async function handleMachineChange(ctx: ServiceContext, params: MachineCh
 
 // A new row of the machine's settings: the executor to keep as the default (undefined keeps it, null takes it
 // away), the wall's directories (null keeps them), the program that tells the owner (as the executor) and the port of the
-// page (null keeps it). A part that is not changed is carried over from the row in force. `tryoutId` names the try-out whose answer saved the default executor, when one did. Call inside a transaction.
+// page (null keeps it), and the language ("none" takes it away, null keeps it). A part that is not changed is carried over from the row in force. `tryoutId` names the try-out whose answer saved the default executor, when one did. Call inside a transaction.
 export function writeMachineSettings(
   ctx: ServiceContext,
-  change: { chosen: { executor: string; settings: ChoiceSettings } | null | undefined; wallRead: string[] | null; notify?: string | null | undefined; dashboard?: number | null; requester: string | null; tryoutId: string | null },
+  change: { chosen: { executor: string; settings: ChoiceSettings } | null | undefined; wallRead: string[] | null; notify?: string | null | undefined; dashboard?: number | null; language?: string | null; requester: string | null; tryoutId: string | null },
 ): void {
   const was = latestMachineSettings(ctx.db);
   const changed: MachinePart[] = [];
@@ -1524,6 +1534,11 @@ export function writeMachineSettings(
     dashboard = change.dashboard;
     changed.push('dashboard_port');
   }
+  let language = was?.language ?? null;
+  if (change.language != null && (change.language === 'none' ? null : change.language) !== language) {
+    language = change.language === 'none' ? null : change.language;
+    changed.push('language');
+  }
   if (changed.length === 0) return;
   insertMachineSettings(ctx.db, {
     settingId: newId('mst'),
@@ -1532,6 +1547,7 @@ export function writeMachineSettings(
     wallRead,
     notify,
     dashboard,
+    language,
     changed,
     changedBy: `person:${change.requester ?? 'unknown'}`,
     changedAt: ctx.now(),
@@ -1571,7 +1587,7 @@ export function handleMachineKey(ctx: ServiceContext, params: MachineKeyParams, 
 // The project the person means: the one named (by ID or root), else the one
 // that contains the directory they are in.
 function canaryProject(db: Database, params: CanariesParams): ProjectRow {
-  if (params.project === null) return requireProject(db, params.cwd);
+  if (params.project === null) return requireProject(db, params);
   const named = params.project.startsWith('/') ? findProjectByRoot(db, canonicalDir(params.project)) : getProjectById(db, params.project);
   if (!named) throw new VigivelaError('project_not_registered', `No vigivela project is registered as ${params.project}.`, { project: params.project });
   return named;

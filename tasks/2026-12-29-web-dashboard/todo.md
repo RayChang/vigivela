@@ -24,7 +24,7 @@ Asked for by the user on 2026-12-29: "dashboard 可以排成 0.8.0", with an out
 - [x] The user approved the dispatch table of slices 2 to 7 (2026-12-29)
 - [x] 2a: projects by ID, the reads of an order's page, `changes.since`; the way of an order through its stages compared with the twelve orders of a real database, read only
 - [x] 2b: the glass controls and Tailwind in the build, behind `src/web/glass.tsx`
-- [ ] Batch A (2c a project's page, 2d an order's page), a fresh verifier, a look in a browser
+- [x] Batch A (2c a project's page, 2d an order's page): refused by a fresh verifier with six faults, the worst that the card of the second reader left out what waits for the owner; worked in, and looked at again by the verifier of slice 3
 - [ ] 3: who may write, every cause of waiting, choices, the owner's language; a fresh verifier
 - [ ] Batch B (4 figures, 5 adding, 6 removing), a fresh verifier
 - [ ] 7: motion, phone, the documents and the skill
@@ -40,7 +40,15 @@ Dispatch: not split for the design. Whether the slices are is decided with the p
 - An order's stage comes from its events; which one it is at, and whether it waits, is the engine's word (`src/service/steps.ts`).
 - Dependencies of 2b: `@ui-sdk/core` and `@ui-sdk/react` 0.1.0-beta.13 (Apache-2.0) give the glass controls their keyboard and focus behaviour; `tailwindcss` 4.3.5 (MIT, only for the build) makes their classes. Of Tailwind only the plain JavaScript part is used: the build offers it every word of the glass files instead of its native reader. Compared with that reader on the same files: 261 of its 269 classes; the eight others are words of comments and code (`collapse`, `filter`, ...), not classes used. Eleven files of Liquid Glass are copied, of about forty; `README.md` beside them says from where and under which licences.
 
+- A cause of waiting is a name of a list (`src/core/causes.ts`), and the page has a sentence for each by its type: one without does not compile. The page's buttons are the commands the service allows for the order (`pendingDecision.commands`), and add none of their own (`src/web/waiting/moves.ts`).
+- A decision made on the page goes through the same handlers as the command, with the state version the page was drawn from: a decision about something that moved on is refused.
+- The page's language and the agents' are two things: the page follows the browser, the agents the machine's setting. The switch sets both; a page in Chinese on a machine without the setting offers it once. A third language set by the command is left alone by the switch.
+- The walk through the page needs a browser on the machine (`test/helpers/browser.ts`) and is skipped with a word where there is none.
+
 ## Open items
+
+- The instructions of a point the owner judges are not in their language: only the title, the question and its answers were agreed on.
+- An order added to a series, to have something changed before the rest goes on, is told of as something to ask the coding agent for: the page places no orders.
 
 - The sketch is drawn from one moment of a real project. The contents of six of the seven kinds of waiting are examples, not records.
 - A series, and an order that depends on another, are named in the rows of the design and not drawn in the sketch.

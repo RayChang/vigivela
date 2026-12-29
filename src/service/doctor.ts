@@ -229,7 +229,7 @@ function antFinding(ctx: ServiceContext): DoctorFinding | null {
 export async function handleDoctorShow(ctx: ServiceContext, params: ListParams): Promise<DoctorView> {
   let project: ProjectRow | null = null;
   try {
-    project = requireProject(ctx.db, params.cwd);
+    project = requireProject(ctx.db, params);
   } catch (error) {
     if (!(error instanceof VigivelaError) || error.code !== 'project_not_registered') throw error;
   }

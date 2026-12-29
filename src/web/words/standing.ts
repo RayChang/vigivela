@@ -1,5 +1,6 @@
 // The names of an order's six stages, and in a few words what an order waits for. The whole sentence, and what to do about
 // it, belong to the panel of the next step.
+import type { WaitingCause } from '../../core/causes.ts';
 import type { OrderRowView, Stage, StageState } from '../../core/page-views.ts';
 import type { Language } from '../words.ts';
 
@@ -24,8 +25,9 @@ export const STAGE_STATE_NAMES: Record<StageState, Both> = {
   next: { en: 'to come', zh: '還沒到' },
 };
 
-// By the service's name for it (`waiting.cause` of an order).
-const WAITS: Record<string, Both> = {
+// By the service's name for it (`waiting.cause` of an order). Null for one that has only not begun.
+const WAITS: Record<WaitingCause, Both | null> = {
+  intake_not_started: null,
   approval_pending: { en: 'your approval to start', zh: '等你同意開工' },
   change_pending: { en: 'your word on a change', zh: '等你決定要不要改約定' },
   question_pending: { en: 'your answer', zh: '等你回答' },
@@ -50,7 +52,6 @@ const WAITS: Record<string, Both> = {
   executor_not_installed: { en: 'the AI is not installed', zh: '這台機器沒裝 AI' },
   executor_billing: { en: 'who pays has changed', zh: '付費方式變了' },
   executor_confinement: { en: 'the wall does not hold the AI', zh: '隔離環境用不了' },
-  executor_temporary_failure: { en: 'the AI to be back', zh: '等 AI 恢復' },
   executor_other: { en: 'the AI to be back', zh: '等 AI 恢復' },
   temporary_failure: { en: 'another try', zh: '等一下再試' },
   limit_reached: { en: 'the attempts are used up', zh: '次數用完了' },
@@ -58,10 +59,22 @@ const WAITS: Record<string, Both> = {
   unverified: { en: 'something could not be checked', zh: '有一點沒辦法檢查' },
   delivery_failed: { en: 'the delivery failed', zh: '交付失敗' },
   executor_error: { en: 'the AI ended with an error', zh: 'AI 出錯了' },
+  blocked: { en: 'a way past what blocks it', zh: '卡住了，等你決定' },
+  rounds: { en: 'the rounds of review are used up', zh: '驗收次數用完了' },
+  out_of_scope: { en: 'it went beyond the order', zh: '做到訂單以外的地方了' },
+  protected: { en: 'it touched what is protected', zh: '動到受保護的檔案' },
+  unverifiable_criteria: { en: 'a point cannot be checked', zh: '有驗收項目沒辦法檢查' },
+  ambiguous_effect: { en: 'not known whether a step took effect', zh: '不確定某個步驟有沒有生效' },
+  stop_condition: { en: 'a condition to stop at was met', zh: '碰到要停下來的條件' },
+  not_authorized: { en: 'the permission does not cover it', zh: '授權不包含這件事' },
+  authorization_revoked: { en: 'the permission was taken back', zh: '授權收回了' },
+  capability_unavailable: { en: 'the AI may not do what it needs', zh: 'AI 缺少需要的能力' },
+  review_failed: { en: 'the review could not be done', zh: '沒辦法驗收' },
+  service_error: { en: 'the service itself failed', zh: '服務本身出錯' },
 };
 
 // Null for a cause that is none of those, such as an order that is only about to begin.
-export const waitsFor = (cause: string | null, language: Language): string | null => (cause !== null && Object.hasOwn(WAITS, cause) ? (WAITS[cause]?.[language] ?? null) : null);
+export const waitsFor = (cause: string | null, language: Language): string | null => (cause !== null && Object.hasOwn(WAITS, cause) ? (WAITS[cause as WaitingCause]?.[language] ?? null) : null);
 
 // Beside the label of a row's state: why it stands still, or the stage it is at.
 export function standing(row: Pick<OrderRowView, 'stands' | 'cause' | 'at' | 'state'>, language: Language): string | null {

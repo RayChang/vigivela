@@ -14,9 +14,9 @@
       "raisedLimits": []
     },
     "test/integration/dashboard.test.ts": {
-      "covers": "A browser let in by `vigivela dashboard` gets every file of the page out of the program and reads the projects and the state of the machine as the CLI does; another port or none, set by a command, ends what was open, and a taken port changes nothing.",
-      "whyNotUnit": "It needs the compiled program with the page's files in it, the control token over the socket, a restart that reads the stored port, and orders in the database.",
-      "services": 2,
+      "covers": "A browser let in by `vigivela dashboard` gets every file of the page out of the program and reads the projects and the state of the machine as the CLI does; another port or none, set by a command, ends what was open, and a taken port changes nothing. In a real browser the owner answers a waiting order and agrees to it, and it goes on; without a wall the page decides nothing.",
+      "whyNotUnit": "It needs the compiled program with the page's files in it, the control token over the socket, a restart that reads the stored port, orders in the database, and a wall in force for the decisions.",
+      "services": 3,
       "raisedLimits": []
     },
     "test/integration/doctor.test.ts": {

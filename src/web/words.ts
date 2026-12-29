@@ -5,6 +5,8 @@
 import type { MachineFinding } from '../core/contracts.ts';
 
 export type Language = 'en' | 'zh';
+// As the machine's setting names them (`vigivela config language`).
+export const TAGS: Record<Language, string> = { en: 'en', zh: 'zh-TW' };
 
 const en = {
   menu: 'Menu',
@@ -17,6 +19,13 @@ const en = {
   project: 'Project',
   order: 'Order',
   notThere: 'Not here any more',
+  notRead: 'This could not be read',
+  stale: 'This is from before. The latest could not be read:',
+  broke: 'This page has a fault and cannot be shown',
+  brokeHow: 'Your orders are not touched by it. Load the page again, or look at them in a terminal:',
+  inLanguage: 'Shall the AI give the titles of orders and its questions in your language as well?',
+  inLanguageYes: 'Yes',
+  inLanguageNo: 'No',
   projects: 'Projects',
   dark: 'Dark mode',
   language: '繁體中文',
@@ -74,6 +83,13 @@ const zh: typeof en = {
   project: '專案',
   order: '訂單',
   notThere: '這裡已經沒有它了',
+  notRead: '讀不到這一頁的內容',
+  stale: '畫面上是之前的內容，最新的讀不到：',
+  broke: '這一頁出錯了，顯示不出來',
+  brokeHow: '你的訂單沒有受影響。重新整理這一頁，或在終端機裡看：',
+  inLanguage: '訂單標題和 AI 的問題現在只有英文。要讓 AI 以後一起附上中文嗎？隨時可以看原文。',
+  inLanguageYes: '附上中文',
+  inLanguageNo: '不用',
   projects: '專案',
   dark: '深色模式',
   language: 'English',
@@ -127,6 +143,13 @@ function payer(source: string): string {
   const [kind, name = ''] = [source.split(':', 1)[0] ?? '', source.slice(source.indexOf(':') + 1)];
   if (kind === 'subscription') return `你的 ${name.charAt(0).toUpperCase()}${name.slice(1)} 訂閱`;
   return kind === 'api_key' ? `API 金鑰（${name}）` : '還不知道由誰';
+}
+
+// The same as a part of a sentence in either language.
+export function payerSaid(source: string, language: Language): string {
+  if (language === 'zh') return payer(source);
+  const [kind, name = ''] = [source.split(':', 1)[0] ?? '', source.slice(source.indexOf(':') + 1)];
+  return kind === 'subscription' ? `your ${name.charAt(0).toUpperCase()}${name.slice(1)} plan` : kind === 'api_key' ? `an API key (${name})` : source;
 }
 
 type Facts = Record<string, string>;
@@ -184,3 +207,6 @@ export function since(at: string, language: Language, now = Date.now()): string 
   }
   return language === 'zh' ? '剛剛' : 'just now';
 }
+
+// The AIs by the names their makers give them.
+export const AGENTS: Record<string, string> = { 'claude-code': 'Claude Code', 'codex-cli': 'Codex CLI', 'model-api': 'Model API' };

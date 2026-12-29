@@ -24,7 +24,7 @@ const MAKES_AT: Record<Exclude<RequestProgram, 'git'>, HostingService> = { gh: '
 // it is named: one that is refused is not saved.
 export async function handleConfigDelivery(ctx: ServiceContext, params: ConfigDeliveryParams, act: Act | null = null): Promise<ConfigView> {
   const { db, engine } = ctx;
-  const project = requireProject(db, params.cwd);
+  const project = requireProject(db, params);
   if (act) act.projectId = project.projectId;
   const now = deliveryOf(db, project.projectId);
   if (now.way !== 'request') {
@@ -69,7 +69,7 @@ export async function handleConfigDelivery(ctx: ServiceContext, params: ConfigDe
 export async function handlePush(ctx: ServiceContext, params: PushParams, act: Act | null = null): Promise<PushResult> {
   const { db, engine } = ctx;
   if (act) act.orderId = params.orderId;
-  const project = requireProject(db, params.cwd);
+  const project = requireProject(db, params);
   if (act) act.projectId = project.projectId;
   const order = (): OrderRow => {
     const row = getOrder(db, project.projectId, params.orderId);

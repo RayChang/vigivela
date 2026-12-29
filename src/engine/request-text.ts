@@ -4,7 +4,7 @@
 // try it, what was only read, what was confirmed and by what, how to have a look,
 // and the order's ID. A point stands in one of these groups, with what its check does not show.
 // No path of the machine, no usage and no account is in it.
-import type { ChangedScript, Criterion, DeliveryReport, FaultShare, VerifiedBy, WorkOrder } from '../core/contracts.ts';
+import type { ChangedScript, Criterion, DeliveryReport, FaultShare, TextIn, VerifiedBy, WorkOrder } from '../core/contracts.ts';
 import { EARLIER_PREFIX, earlierId, notSeenSince, passedIn } from './earlier.ts';
 import { halfSettled } from './judging.ts';
 
@@ -107,6 +107,12 @@ export const nameOf = (workOrder: Pick<WorkOrder, 'title' | 'goal'> | undefined,
 export function titled(said: string | undefined): { title?: string } {
   const title = titleOf(said ?? '');
   return title === '' ? {} : { title };
+}
+
+// The same title in the owner's language, which is there to be read and names nothing.
+export function titledIn(said: TextIn | undefined): { titleIn?: TextIn } {
+  const text = titleOf(said?.text ?? '');
+  return said === undefined || text === '' ? {} : { titleIn: { language: said.language, text } };
 }
 
 // What an order gave up of the earlier ones of its series.

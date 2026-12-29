@@ -69,7 +69,7 @@ function requireSeries(ctx: ServiceContext, project: ProjectRow, seriesId: strin
 }
 
 export function handleSeriesShow(ctx: ServiceContext, params: SeriesShowParams): SeriesList {
-  const project = requireProject(ctx.db, params.cwd);
+  const project = requireProject(ctx.db, params);
   const series = params.seriesId === null ? listSeries(ctx.db, project.projectId) : [requireSeries(ctx, project, params.seriesId)];
   return { schemaVersion: SCHEMA_VERSION, projectId: project.projectId, series: series.map((s) => seriesView(ctx, s)) };
 }
@@ -107,7 +107,7 @@ function onceFor<T>(ctx: ServiceContext, project: ProjectRow, asked: { operation
 // Place orders that are worked one after another, as they are named here: each depends on the one before.
 export async function handleSeriesSubmit(ctx: ServiceContext, params: SeriesSubmitParams, via: Interface | null = null, act: Act | null = null): Promise<SeriesResult> {
   const { db } = ctx;
-  const project = requireProject(db, params.cwd);
+  const project = requireProject(db, params);
   if (act) act.projectId = project.projectId;
   const delivery = deliveryOf(db, project.projectId);
   if (delivery.way === 'directory') throw needsBranches();
@@ -173,7 +173,7 @@ function putSeries(ctx: ServiceContext, project: ProjectRow, mainLine: string, s
 // as a series, every other one by itself. All of them or none.
 export async function handleOrdersSubmit(ctx: ServiceContext, params: OrdersSubmitParams, via: Interface | null = null, act: Act | null = null): Promise<OrdersPlaced> {
   const { db } = ctx;
-  const project = requireProject(db, params.cwd);
+  const project = requireProject(db, params);
   const { projectId } = project;
   if (act) act.projectId = projectId;
   const { requester, requestId } = params;
@@ -341,7 +341,7 @@ export async function handleSeriesCancel(ctx: ServiceContext, params: SeriesActP
 }
 
 function named(ctx: ServiceContext, params: SeriesActParams, act: Act | null): { project: ProjectRow; series: SeriesRow } {
-  const project = requireProject(ctx.db, params.cwd);
+  const project = requireProject(ctx.db, params);
   if (act) act.projectId = project.projectId;
   return { project, series: requireSeries(ctx, project, params.seriesId) };
 }

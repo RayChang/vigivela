@@ -7,7 +7,7 @@ import { connect } from 'node:net';
 import { join } from 'node:path';
 import { browserFor, fromElsewhere, macBrowserIn } from '../../src/cli/dashboard.ts';
 import { VigivelaError } from '../../src/core/errors.ts';
-import { PAGE_METHODS, type Answer } from '../../src/core/protocol.ts';
+import { PAGE_METHODS, parseDecisionParams, parsePageDecision, parsePageMachineChange, SOCKET_INTERFACES, type Answer } from '../../src/core/protocol.ts';
 import { Dashboard, dashboardPort, DEFAULT_PORT, KEY_HEADER } from '../../src/service/dashboard.ts';
 import { cleanup, makeTempDir, waitFor } from '../helpers/harness.ts';
 
@@ -80,12 +80,27 @@ test('without the key nothing is answered; with it only what the page needs, and
   await refused(await p.post('/api/ask/projects.page', {}), 401, 'not_authorized');
   await refused(await p.post('/api/ask/projects.page', {}, { [KEY_HEADER]: `${key}x` }), 401, 'not_authorized');
   await refused(await p.post('/api/ask/projects.page', {}, { cookie: `${KEY_HEADER}=${key}` }), 401, 'not_authorized');
-  for (const method of ['shutdown', 'dashboard.open', 'machine.change', 'order.decide', 'projects.page/', 'projects.list', 'order.list', 'constructor', '']) await refused(await p.post(`/api/ask/${method}`, {}, mine), 404, 'invalid_request');
+  for (const method of ['shutdown', 'dashboard.open', 'machine.key', 'orders.submit', 'project.init', 'order.decide', 'projects.page/', 'projects.list', 'order.list', 'constructor', '']) await refused(await p.post(`/api/ask/${method}`, {}, mine), 404, 'invalid_request');
   await refused(await p.at('/api/ask/projects.page', { method: 'POST', body: 'not json', headers: mine }), 400, 'invalid_request');
   assert.equal((await p.at('/api/ask/projects.page', { headers: mine })).status, 405);
   assert.deepEqual(p.asked, []);
   p.state.answer = { ok: false, error: { code: 'order_not_found', message: 'No.' } };
   await refused(await p.post(`/api/ask/${PAGE_METHODS[0]}`, {}, mine), 404, 'order_not_found');
+});
+
+test('the page changes the language of the machine and nothing else of it, decides by the ID of the project, and nobody speaks as it over the socket', () => {
+  assert.deepEqual(parsePageMachineChange({ language: 'zh-tw' }), { language: 'zh-TW' });
+  assert.deepEqual(parsePageMachineChange({ language: 'none' }), { language: 'none' });
+  for (const more of [{ wallRead: ['/'] }, { notify: 'x' }, { dashboard: 1 }, { defaultExecutor: null }, { requester: 'bob' }]) assert.throws(() => parsePageMachineChange({ language: 'de', ...more }), /The page does not change/);
+  for (const language of [undefined, 7, '', 'klingon', 'zh_TW; rm', 'x'.repeat(50)]) assert.throws(() => parsePageMachineChange({ language }), VigivelaError, String(language));
+
+  const mine = { projectId: 'prj_1', orderId: 'ord_1', at: 3, requestId: 'r' };
+  assert.deepEqual(parsePageDecision(mine), mine);
+  assert.throws(() => parsePageDecision({ ...mine, projectId: undefined, cwd: '/p' }), VigivelaError);
+  assert.throws(() => parsePageDecision({ ...mine, pushed: { ok: true } }), /does not tell of a push/);
+  const read = parseDecisionParams('order.cancel', { ...mine, text: 'no' });
+  assert.deepEqual([read.projectId, 'cwd' in read], ['prj_1', false]);
+  assert.ok(!(SOCKET_INTERFACES as readonly string[]).includes('page'));
 });
 
 test('a request in the name of another place, or from another page, is refused; one through a tunnel is not', async () => {

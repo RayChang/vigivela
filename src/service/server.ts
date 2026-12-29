@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { homedir, hostname, tmpdir } from 'node:os';
+import { homedir, hostname, tmpdir, userInfo } from 'node:os';
 import { accessSync, appendFileSync, chmodSync, constants, existsSync, lstatSync, readFileSync, statSync, unlinkSync } from 'node:fs';
 import { VERSION as SDK_VERSION } from '@anthropic-ai/sdk/version';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -31,7 +31,10 @@ import {
   parseLoginReplaceParams,
   parseLoginCancelParams,
   parseLoginReservationParams,
+  parseInProject,
   parseListParams,
+  parsePageDecision,
+  parsePageMachineChange,
   parseMachineChangeParams,
   parseMachineKeyParams,
   parseMachineShowParams,
@@ -52,6 +55,7 @@ import {
   type HealthResult,
   type Interface,
   type ListParams,
+  isPageAct,
   isPageOnly,
   type PageMethod,
   type RpcMethod,
@@ -272,6 +276,15 @@ function logoutFor(ctx: ServiceContext, agent?: string): LogoutRunner {
   return ctx.codex.logout;
 }
 
+// The account the service runs as, which is the owner's: whoever holds the page's key is let in as them.
+function accountName(): string | null {
+  try {
+    return userInfo().username;
+  } catch {
+    return null;
+  }
+}
+
 // `act` is the person's act in the journal (src/store/journal.ts), null for a
 // read: the handlers write its entry in the transaction of what it changes.
 function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, body: unknown, admit: () => Interface, via: Interface | null, act: Act | null, keeper: JournalKeeper): unknown {
@@ -320,7 +333,7 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
     case 'audits.done':
       return handleAuditsDone(ctx, parseAuditsDoneParams(body), act);
     case 'config.show':
-      return handleConfigShow(ctx, parseListParams(body));
+      return handleConfigShow(ctx, parseInProject(body));
     case 'doctor.show':
       return handleDoctorShow(ctx, parseListParams(body));
     case 'config.executor':
@@ -980,16 +993,27 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     boundMs: () => longestCallSeconds(db, CODEX_CLI) * 1000,
     lapseMs: (Number.isFinite(reservationSeconds) && reservationSeconds > 0 ? reservationSeconds : LOGIN_RESERVATION_SECONDS) * 1000,
   });
-  // What the page asks (src/service/dashboard.ts). It only reads so far, and nothing it asks is an act of a person.
+  // What the page asks (src/service/dashboard.ts): whoever asks holds the page's key. A decision made there is the owner's,
+  // through the interface `page`, and an entry of the journal as every act is. No process stands behind it that the kernel
+  // could name, so without a wall, where the agents could take the key out of the browser's files, the page only reads.
   const answerPage = async (method: PageMethod, params: unknown): Promise<Answer> => {
+    let act: Act | null = null;
     try {
       if (isPageOnly(method)) return { ok: true, result: await answerPageOnly(ctx, method, params) };
       const refuse = (): never => {
         throw new VigivelaError('not_authorized', `The page does not do this: ${method}.`);
       };
-      return { ok: true, result: await dispatch(ctx, method, params, refuse, null, null, keeper) };
+      if (!isPageAct(method)) return { ok: true, result: await dispatch(ctx, method, params, refuse, null, null, keeper) };
+      act = keeper.open(method, journalCaller(null, { unproven: 'asked through the page of the service' }));
+      act.admitted = true;
+      act.via = 'page';
+      const requester = (act.requester = accountName());
+      if (!engine.wallInForce()) throw new VigivelaError('not_authorized', 'No wall is in force, so the page only shows: without one the coding agents could decide here in your name. Decide with the command, or see "vigivela doctor" for the wall.');
+      const asked = method === 'machine.change' ? parsePageMachineChange(params) : parsePageDecision(params);
+      return { ok: true, result: await dispatch(ctx, method, { ...asked, requester }, refuse, 'page', act, keeper) };
     } catch (error) {
-      if (!(error instanceof VigivelaError)) keeper.failed({ kind: 'error.request', place: `page: ${method}`, error, projectId: null, orderId: null, payload: { method, act: null } });
+      if (act) keeper.refused(act, error);
+      if (!(error instanceof VigivelaError)) keeper.failed({ kind: 'error.request', place: `page: ${method}`, error, projectId: act?.projectId ?? null, orderId: act?.orderId ?? null, payload: { method, act: act?.entryId ?? null } });
       return errorAnswer(error, log);
     }
   };

@@ -7,6 +7,7 @@ import type { NamedForm } from './arrange.ts';
 import { REQUEST_PROGRAMS, type DeliveryChoice, type HostingService, type RequestProgram } from './contracts.ts';
 import { VigivelaError } from './errors.ts';
 import { isClientIdShape } from './ids.ts';
+import { languageName } from './words.ts';
 import { canonicalDigest } from './workspace.ts';
 
 export const PROTOCOL_VERSION = 2;
@@ -101,16 +102,22 @@ export const PAGE_ONLY_METHODS = ['changes.since', 'projects.page', 'project.pag
 export type PageOnlyMethod = (typeof PAGE_ONLY_METHODS)[number];
 
 // What the page may ask for (src/service/dashboard.ts), and nothing else: whatever is presented at its port, the rest of
-// the service is not there. Each only reads.
-const PAGE_SHARES = ['doctor.show', 'machine.show'] as const satisfies readonly RpcMethod[];
-export const PAGE_METHODS = [...PAGE_ONLY_METHODS, ...PAGE_SHARES] as const;
+// the service is not there. Of the machine's settings it changes the language alone.
+const PAGE_READS = ['doctor.show', 'machine.show', 'config.show'] as const satisfies readonly RpcMethod[];
+// Decisions of the owner's: only where a wall is in force (src/service/server.ts).
+export const PAGE_ACTS = ['order.reply', 'order.approve', 'order.return', 'order.cancel', 'order.retry', 'order.fail', 'order.take', 'order.push', 'series.go-on', 'series.cancel', 'config.executor', 'machine.change'] as const satisfies readonly RpcMethod[];
+export type PageAct = (typeof PAGE_ACTS)[number];
+export const PAGE_METHODS = [...PAGE_ONLY_METHODS, ...PAGE_READS, ...PAGE_ACTS] as const;
 export type PageMethod = (typeof PAGE_METHODS)[number];
+export const isPageAct = (method: PageMethod): method is PageAct => (PAGE_ACTS as readonly string[]).includes(method);
 export const isPageOnly = (method: PageMethod): method is PageOnlyMethod => (PAGE_ONLY_METHODS as readonly string[]).includes(method);
 
 // The interfaces that hold the control token. The label is recorded on each
 // decision; it is as trustworthy as the token that comes with it.
-export const INTERFACES = ['cli', 'plugin'] as const;
+export const INTERFACES = ['cli', 'plugin', 'page'] as const;
 export type Interface = (typeof INTERFACES)[number];
+// Those that ask over the socket. The page asks at its own port (src/service/dashboard.ts), and nobody else speaks as it.
+export const SOCKET_INTERFACES = ['cli', 'plugin'] as const satisfies readonly Interface[];
 
 // How a client of protocol 1 presented the token and named itself, in HTTP headers: what a client of protocol 2 sends a
 // service of protocol 1 to stop it (src/client/client.ts).
@@ -189,6 +196,10 @@ export interface HealthResult {
   wallReadFrom: 'environment' | 'machine' | 'none';
 }
 
+// The project a request is about: the registered one that a directory lies in, or the one of this ID, which is found
+// although its folder is gone.
+export type InProject = { cwd: string; projectId?: undefined } | { cwd?: undefined; projectId: string };
+
 export interface InitParams {
   cwd: string;
   path: string | null;
@@ -219,14 +230,13 @@ export interface ConfigDeliveryParams {
 
 // Send the branch of an order. `anyway` sends it though it holds what looks like a secret, as shown at the state
 // version `at`. `pushed` tells that the owner's own git sent `commit`, with what the server said.
-export interface PushParams {
-  cwd: string;
+export type PushParams = InProject & {
   orderId: string;
   anyway: boolean;
   at: number | null;
   pushed: { commit: string; said: string } | null;
   requester: string | null;
-}
+};
 
 export interface SubmitParams {
   cwd: string;
@@ -267,8 +277,7 @@ export interface SeriesShowParams {
 
 // What the owner does about a series. `text` is the request of an added order, or the reason of a cancellation; null for go-on.
 // `orderId`: which stop is meant, by the order the series has stopped at; null where there is one, or none.
-export interface SeriesActParams {
-  cwd: string;
+export type SeriesActParams = InProject & {
   seriesId: string;
   orderId: string | null;
   text: string | null;
@@ -276,7 +285,7 @@ export interface SeriesActParams {
   from: string | null;
   requestId: string;
   requester: string | null;
-}
+};
 
 export interface ListParams {
   cwd: string;
@@ -351,10 +360,7 @@ export interface ExecutorChoiceParams {
   callTimeoutSeconds: number | null;
 }
 
-export interface ConfigExecutorParams extends ExecutorChoiceParams {
-  cwd: string;
-  requester: string | null;
-}
+export type ConfigExecutorParams = InProject & ExecutorChoiceParams & { requester: string | null };
 
 // Change the machine's settings: the executor new projects get by default, the
 // directories the wall shows and the program that tells the owner of a waiting
@@ -371,6 +377,8 @@ export interface MachineChangeParams {
   notify: string | null;
   // The port of the page the service serves; 0 turns it off.
   dashboard: number | null;
+  // The language the owner wants to be spoken to in, by its tag; "none" takes it away.
+  language: string | null;
   requester: string | null;
 }
 
@@ -398,8 +406,7 @@ export interface ObserveParams {
 
 // A person's decision on an order. `at` is the state version the person
 // reviewed; a decision made on an older version is refused as stale.
-export interface DecisionParams {
-  cwd: string;
+export type DecisionParams = InProject & {
   orderId: string;
   at: number;
   requestId: string;
@@ -410,7 +417,7 @@ export interface DecisionParams {
   merged: boolean;
   // For retry of an order whose attempts are used up: how many more it is given (one, where null).
   attempts: number | null;
-}
+};
 
 // The most attempts an order is given at once.
 export const MAX_ATTEMPTS_GIVEN = 10;
@@ -437,6 +444,9 @@ function absPath(obj: Record<string, unknown>, key: string): string {
   if (!value.startsWith('/')) throw invalid(`"${key}" must be an absolute path.`);
   return value;
 }
+
+const inProject = (obj: Record<string, unknown>): InProject => (obj.projectId === undefined ? { cwd: absPath(obj, 'cwd') } : { projectId: clientId(obj, 'projectId') });
+export const parseInProject = (raw: unknown): InProject => inProject(asObject(raw));
 
 function optionalStr(obj: Record<string, unknown>, key: string): string | null {
   const value = obj[key];
@@ -539,7 +549,7 @@ export function parsePushParams(raw: unknown): PushParams {
     pushed = { commit, said };
   }
   if (anyway && pushed !== null) throw invalid('"anyway" and "pushed" do not go together.');
-  return { cwd: absPath(obj, 'cwd'), orderId: clientId(obj, 'orderId'), anyway, at, pushed, requester: requesterOf(obj) };
+  return { ...inProject(obj), orderId: clientId(obj, 'orderId'), anyway, at, pushed, requester: requesterOf(obj) };
 }
 
 function requestOf(obj: Record<string, unknown>, key: string): string {
@@ -595,7 +605,7 @@ export function parseSeriesActParams(method: 'series.go-on' | 'series.add' | 'se
   const obj = asObject(raw);
   if (method === 'series.cancel' && (optionalStr(obj, 'text') ?? '').trim() === '') throw invalid('The reason is empty.');
   return {
-    cwd: absPath(obj, 'cwd'),
+    ...inProject(obj),
     seriesId: clientId(obj, 'seriesId'),
     orderId: method === 'series.cancel' || (obj.orderId ?? null) === null ? null : clientId(obj, 'orderId'),
     text: method === 'series.go-on' ? null : requestOf(obj, 'text'),
@@ -735,7 +745,7 @@ export function parseDecisionParams(method: DecisionMethod, raw: unknown): Decis
   if (merged && method !== 'order.take') throw invalid('"merged" belongs to order.take.');
   const attempts = optionalCount(obj, 'attempts', 1, MAX_ATTEMPTS_GIVEN);
   if (attempts !== null && method !== 'order.retry') throw invalid('"attempts" belongs to order.retry.');
-  return { cwd: absPath(obj, 'cwd'), orderId: clientId(obj, 'orderId'), at, requestId: clientId(obj, 'requestId'), requester, text, merged, attempts };
+  return { ...inProject(obj), orderId: clientId(obj, 'orderId'), at, requestId: clientId(obj, 'requestId'), requester, text, merged, attempts };
 }
 
 function optionalCount(obj: Record<string, unknown>, key: string, min: number, max: number): number | null {
@@ -774,7 +784,7 @@ export function parseConfigExecutorParams(raw: unknown): ConfigExecutorParams {
   const obj = asObject(raw);
   const requester = optionalStr(obj, 'requester');
   if (requester !== null && (requester === '' || requester.length > 256)) throw invalid('"requester" must be 1-256 characters.');
-  return { cwd: absPath(obj, 'cwd'), ...parseExecutorChoice(obj), requester };
+  return { ...inProject(obj), ...parseExecutorChoice(obj), requester };
 }
 
 // The most directories the machine lists for the wall to show, and the longest path.
@@ -807,6 +817,35 @@ export function parseMachineShowParams(raw: unknown): Record<string, never> {
   return {};
 }
 
+// The page's switch sets the language, and nothing else of the machine: any other part is refused, and not left out in silence.
+export function parsePageMachineChange(raw: unknown): { language: string } {
+  const obj = asObject(raw);
+  const other = Object.keys(obj).find((key) => key !== 'language');
+  if (other !== undefined) throw invalid(`The page does not change "${other}" of the machine.`);
+  return { language: languageOf(str(obj, 'language')) };
+}
+
+// A decision made on the page names its project by ID. What the owner's own terminal did (`pushed`) is told by the command alone.
+export function parsePageDecision(raw: unknown): Record<string, unknown> {
+  const obj = asObject(raw);
+  clientId(obj, 'projectId');
+  if (obj.pushed !== undefined) throw invalid('The page does not tell of a push.');
+  return obj;
+}
+
+// A language as its tag (BCP 47), such as zh-TW, or "none".
+function languageOf(given: string): string {
+  if (given === 'none') return given;
+  try {
+    const [tag] = Intl.getCanonicalLocales(given);
+    // A tag nobody has a name for ("klingon") is a word, and the agents would be told it as one.
+    if (tag !== undefined && tag.length <= 35 && languageName(tag) !== tag) return tag;
+  } catch {
+    // Said below.
+  }
+  throw invalid(`"${given.slice(0, 40)}" is no language by its tag. Give one such as zh-TW, ja or de, or "none".`);
+}
+
 export function parseMachineChangeParams(raw: unknown): MachineChangeParams {
   const obj = asObject(raw);
   const requester = optionalStr(obj, 'requester');
@@ -832,10 +871,12 @@ export function parseMachineChangeParams(raw: unknown): MachineChangeParams {
   if (dashboard !== null && !(typeof dashboard === 'number' && Number.isInteger(dashboard) && (dashboard === 0 || (dashboard >= 1024 && dashboard <= 65535)))) {
     throw invalid('"dashboard" is the port of the page, a whole number from 1024 to 65535, or 0 to turn the page off.');
   }
-  if (defaultExecutor === null && wallRead === null && notify === null && dashboard === null) {
-    throw invalid('Nothing to change: give "defaultExecutor", "wallRead", "notify" or "dashboard" (a part that is left out is kept as it was).');
+  const said = optionalStr(obj, 'language');
+  const language = said === null ? null : languageOf(said);
+  if (defaultExecutor === null && wallRead === null && notify === null && dashboard === null && language === null) {
+    throw invalid('Nothing to change: give "defaultExecutor", "wallRead", "notify", "dashboard" or "language" (a part that is left out is kept as it was).');
   }
-  return { defaultExecutor, wallRead, notify, dashboard, requester };
+  return { defaultExecutor, wallRead, notify, dashboard, language, requester };
 }
 
 // The CLI wrote a key into the machine's key file (`setup`): it tells the service the reference and whether a key was

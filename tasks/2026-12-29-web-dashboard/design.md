@@ -176,7 +176,7 @@ From 360 px up. On a narrow screen the side bar becomes a drawer, an order's lin
 
 The canvas is about a hundred lines of our own. A graph library is not needed: the places of the cards are known, and nothing is edited.
 
-English and Traditional Chinese, by the browser's language, with a switch. The words of an order and of a question stay as they were written.
+English and Traditional Chinese, by the browser's language, with a switch. The words of an order stay as they were written, except that its title and the AI's questions with their answers are shown in the owner's language where the agent gave them (section 4).
 
 ## Dependencies
 

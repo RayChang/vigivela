@@ -3,8 +3,8 @@ import {
   type ClosureOutcome,
   type OrderState,
   type PendingDecision,
-  type WaitingReason,
 } from '../core/contracts.ts';
+import type { Waits } from '../core/causes.ts';
 import type { OrderId, ProjectId } from '../core/ids.ts';
 import type { Database } from './database.ts';
 
@@ -20,7 +20,7 @@ export interface OrderRow {
   requester: string | null;
   originalRequest: string;
   pendingDecision: PendingDecision | null;
-  waiting: WaitingReason | null;
+  waiting: Waits | null;
   step: string | null;
   outcome: ClosureOutcome | null;
   closedAt: string | null;
@@ -65,7 +65,7 @@ function toOrder(row: RawOrderRow): OrderRow {
     requester: row.requester,
     originalRequest: row.original_request,
     pendingDecision: row.pending_decision ? (JSON.parse(row.pending_decision) as PendingDecision) : null,
-    waiting: row.waiting ? (JSON.parse(row.waiting) as WaitingReason) : null,
+    waiting: row.waiting ? (JSON.parse(row.waiting) as Waits) : null,
     step: row.step,
     outcome: row.outcome as ClosureOutcome | null,
     closedAt: row.closed_at,
@@ -145,7 +145,7 @@ export function listOpenOrderIds(db: Database): string[] {
 export interface OrderChange {
   state: OrderState;
   pendingDecision: PendingDecision | null;
-  waiting: WaitingReason | null;
+  waiting: Waits | null;
   step: string | null;
   outcome?: ClosureOutcome | null;
   closedAt?: string | null;

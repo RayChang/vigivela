@@ -2,49 +2,52 @@
 // with all of its orders, one order with every step, and whether anything changed since. It only reads.
 import type { DeliveryReport, OrderStatus } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
-import type { Changes, OrderCall, OrderPage, OrderRowView, ProjectPage, ProjectsPage, Stage, WorkerCheck } from '../core/page-views.ts';
+import type { Changes, OrderCall, OrderPage, OrderRowView, ProjectPage, ProjectsPage, SeriesOnPage, Stage, WorkerCheck } from '../core/page-views.ts';
 import { parseMachineShowParams, parseOrderNamed, parseProjectNamed, type PageOnlyMethod } from '../core/protocol.ts';
+import { seriesOf, standingOf, toldAt } from '../engine/series.ts';
 import { summarizeUsage } from '../engine/usage.ts';
 import { listOpenBlocks } from '../store/blocks.ts';
 import { listCheckRuns } from '../store/checks.ts';
 import type { Database } from '../store/database.ts';
 import { orderTreeOf } from '../store/deliveries.ts';
-import { listEvents, listOrderAttempts, listUsage, tokensByOrder } from '../store/engine.ts';
+import { getQuestion, getRevision, listEvents, listOrderAttempts, listUsage, tokensByOrder } from '../store/engine.ts';
 import { getReport, listReviews } from '../store/execution.ts';
 import { getOrder, getOrderById, listOrders, type OrderRow } from '../store/orders.ts';
-import { getProjectById, listProjects, type ProjectRow } from '../store/projects.ts';
+import type { OrderId } from '../core/ids.ts';
+import { listProjects, type ProjectRow } from '../store/projects.ts';
+import { latestMachineSettings } from '../store/machine.ts';
 import { listRoleCalls } from '../store/roles.ts';
-import { placeInSeries, withSeries } from '../store/series.ts';
-import { calledOf, describeState, projectSummary, standsOf, statusOf, type ServiceContext } from './handlers.ts';
+import { placeInSeries, placesOf, withSeries } from '../store/series.ts';
+import { calledOf, describeState, projectSummary, requireProject, standsOf, statusOf, type ServiceContext } from './handlers.ts';
 import { wayOf, type Way } from './steps.ts';
 
 export function answerPageOnly(ctx: ServiceContext, method: PageOnlyMethod, body: unknown): Changes | ProjectsPage | ProjectPage | Promise<OrderPage> {
   switch (method) {
     case 'changes.since':
       parseMachineShowParams(body);
-      return { mark: markOf(ctx) };
+      return { mark: markOf(ctx), mayAct: ctx.engine.wallInForce(), language: latestMachineSettings(ctx.db)?.language ?? null };
     case 'projects.page':
       parseMachineShowParams(body);
-      return { projects: listProjects(ctx.db).map((project) => ({ ...projectSummary(ctx, project), open: rowsOf(ctx, project, (row) => row.state !== 'closed') })) };
+      return {
+        projects: listProjects(ctx.db).map((project) => {
+          const summary = projectSummary(ctx, project);
+          const last = summary.last === null ? undefined : getOrderById(ctx.db, summary.last.orderId);
+          return { ...summary, open: rowsOf(ctx, project, (row) => row.state !== 'closed'), lastIn: last ? calledInOf(ctx.db, last) : null };
+        }),
+      };
     case 'project.page': {
-      const project = projectNamed(ctx.db, parseProjectNamed(body).projectId);
+      const project = requireProject(ctx.db, parseProjectNamed(body));
       return { project: projectSummary(ctx, project), orders: rowsOf(ctx, project) };
     }
     case 'order.page': {
       const { projectId, orderId } = parseOrderNamed(body);
-      return orderPage(ctx, projectNamed(ctx.db, projectId), orderId);
+      return orderPage(ctx, requireProject(ctx.db, { projectId }), orderId);
     }
   }
 }
 
 // Every row the service writes goes through its one connection, which counts them. The count begins anew with the service.
 const markOf = (ctx: ServiceContext): string => `${ctx.health.pid}-${ctx.health.startedAt}-${ctx.db.query<{ n: number }, []>('SELECT total_changes() AS n').get()?.n ?? 0}`;
-
-export function projectNamed(db: Database, projectId: string): ProjectRow {
-  const project = getProjectById(db, projectId);
-  if (!project) throw new VigivelaError('project_not_registered', 'There is no such project here: it was removed, or never registered.', { projectId });
-  return project;
-}
 
 const rowsOf = (ctx: ServiceContext, project: ProjectRow, which: (row: OrderRow) => boolean = () => true): OrderRowView[] => {
   const tokens = tokensByOrder(ctx.db, project.projectId);
@@ -64,12 +67,31 @@ function wayFor(ctx: ServiceContext, row: OrderRow): Way {
   });
 }
 
+const calledInOf = (db: Database, row: OrderRow): OrderRowView['calledIn'] => getRevision(db, row.orderId, row.revision)?.workOrder.titleIn ?? null;
+
+// The series an order belongs to, with the stop that is told at this order.
+function seriesOnPage(ctx: ServiceContext, row: OrderRow): SeriesOnPage | null {
+  const found = seriesOf(ctx.db, row.orderId);
+  if (!found) return null;
+  const { seriesId, title } = found.series;
+  const { stops, last } = standingOf(ctx.db, seriesId);
+  const stop = stops.find((s) => toldAt(s, last)?.orderId === row.orderId);
+  const orders = placesOf(ctx.db, seriesId).flatMap((p) => {
+    const order = getOrderById(ctx.db, p.orderId);
+    return order ? [{ orderId: order.orderId, place: p.place, called: calledOf(ctx.db, order), calledIn: calledInOf(ctx.db, order), stands: standsOf(ctx, order), done: p.joinedAt !== null || order.outcome === 'succeeded' }] : [];
+  });
+  return { seriesId, title, orders: orders.sort((a, b) => a.place - b.place), stop: stop ? { orderId: stop.at.orderId as OrderId, place: stop.at.place, why: stop.why, holds: stop.holds.map((m) => m.place) } : null };
+}
+
 function rowView(ctx: ServiceContext, row: OrderRow, tokens: number, way: Way): OrderRowView {
   const place = placeInSeries(ctx.db, row.orderId);
   const review = listReviews(ctx.db, row.orderId, row.revision).at(-1);
+  const question = row.pendingDecision?.kind === 'answer_question' ? getQuestion(ctx.db, row.pendingDecision.questionId) : undefined;
   return {
     orderId: row.orderId,
     called: calledOf(ctx.db, row),
+    calledIn: calledInOf(ctx.db, row),
+    asks: question ? { text: question.text, textIn: question.textIn ?? null } : null,
     stands: standsOf(ctx, row),
     state: row.state,
     cause: row.state === 'closed' ? null : (describeState(ctx, row).waiting?.cause ?? null),
@@ -84,7 +106,7 @@ function rowView(ctx: ServiceContext, row: OrderRow, tokens: number, way: Way): 
     series: withSeries(ctx.db, row.orderId).series ?? null,
     after: (place?.after ?? []).flatMap((id) => {
       const before = getOrderById(ctx.db, id);
-      return before ? [{ orderId: before.orderId, called: calledOf(ctx.db, before), done: before.outcome === 'succeeded' || placeInSeries(ctx.db, id)?.joinedAt != null }] : [];
+      return before ? [{ orderId: before.orderId, called: calledOf(ctx.db, before), calledIn: calledInOf(ctx.db, before), done: before.outcome === 'succeeded' || placeInSeries(ctx.db, id)?.joinedAt != null }] : [];
     }),
   };
 }
@@ -104,6 +126,7 @@ async function orderPage(ctx: ServiceContext, project: ProjectRow, orderId: stri
     project: { projectId, root, missing, delivery },
     row: rowView(ctx, row, usage.knownTokens, way),
     status,
+    series: seriesOnPage(ctx, row),
     stages: way.stages,
     workingSince: way.workingSince,
     sentBack: way.sentBack,

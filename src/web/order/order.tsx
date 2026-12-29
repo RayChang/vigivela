@@ -2,9 +2,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { OrderPage, Stage } from '../../core/page-views.ts';
 import { Link, projectAddress } from '../address.tsx';
-import { Badge } from '../parts.tsx';
+import { Badge, Stale } from '../parts.tsx';
 import { useAsked } from '../service.ts';
 import type { Language, Words } from '../words.ts';
+import { shownIn } from '../waiting/moves.ts';
 import { ORDER_WORDS } from '../words/order.ts';
 import { clock, standing } from '../words/standing.ts';
 import { Ago } from './bits.tsx';
@@ -19,21 +20,22 @@ const EVERY_MS = 20_000;
 
 export function Order({ projectId, orderId, onCalled, words, language }: { projectId: string; orderId: string; onCalled: (is: { orderId: string; called: string }) => void; words: Words; language: Language }): ReactNode {
   const page = useAsked<OrderPage>('order.page', { projectId, orderId }, EVERY_MS);
-  const called = page.data?.row.called;
+  const called = page.data ? shownIn(page.data.row.called, page.data.row.calledIn, language).shown : undefined;
   useEffect(() => {
     if (called !== undefined) onCalled({ orderId, called });
   }, [orderId, called, onCalled]);
-  if (page.data === null) {
-    if (typeof page.trouble !== 'object' || page.trouble === null) return <p className="reading">{words.loading}</p>;
+  const said = typeof page.trouble === 'object' ? page.trouble : null;
+  if (page.data === null || said?.gone) {
+    if (said === null) return <p className="reading">{words.loading}</p>;
     return (
       <section className="empty">
-        <h1>{words.notThere}</h1>
-        <p>{page.trouble.said}</p>
+        <h1>{said.gone ? words.notThere : words.notRead}</h1>
+        <p lang="en">{said.said}</p>
         <Link to={projectAddress(projectId)} className="to-project">{ORDER_WORDS[language].toProject}</Link>
       </section>
     );
   }
-  return <Shown page={page.data} words={words} language={language} />;
+  return <>{said && <Stale said={said.said} words={words} />}<Shown page={page.data} words={words} language={language} /></>;
 }
 
 function Shown({ page, words, language }: { page: OrderPage; words: Words; language: Language }): ReactNode {
@@ -44,6 +46,7 @@ function Shown({ page, words, language }: { page: OrderPage; words: Words; langu
   const shown = picked ?? atStage(page.stages);
   const records = useRef<HTMLElement>(null);
   const why = standing(row, language);
+  const { shown: title, original } = shownIn(row.called, row.calledIn, language);
   const pick = (stage: Stage): void => {
     setPicked(stage);
     requestAnimationFrame(() => records.current?.scrollIntoView({ block: 'nearest' }));
@@ -51,7 +54,8 @@ function Shown({ page, words, language }: { page: OrderPage; words: Words; langu
   return (
     <div className="order">
       <header className="order-head">
-        <h1>{row.called}</h1>
+        <h1>{title}</h1>
+        {original !== null && <details className="original"><summary>{own.originalTitle}</summary><p>{original}</p></details>}
         <p>
           <Badge stands={row.stands} words={words} />
           {why !== null && <span className="why">{why}</span>}

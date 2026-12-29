@@ -7,8 +7,8 @@ import type {
   ClosureOutcome,
   OrderState,
   PendingDecision,
-  WaitingReason,
 } from '../core/contracts.ts';
+import type { Waits } from '../core/causes.ts';
 import { VigivelaError } from '../core/errors.ts';
 import type { Database } from '../store/database.ts';
 import { insertEvent } from '../store/engine.ts';
@@ -25,7 +25,7 @@ export interface TransitionInput {
   reason?: string | null;
   payload?: unknown;
   pendingDecision?: PendingDecision | null;
-  waiting?: WaitingReason | null;
+  waiting?: Waits | null;
   step?: string | null;
   outcome?: ClosureOutcome | null;
   // Make this revision the agreement in force (an approved change).

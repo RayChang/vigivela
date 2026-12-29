@@ -6,6 +6,7 @@ import { AGENTS, Icon, Spin } from '../parts.tsx';
 import type { Language, Words } from '../words.ts';
 import { ORDER_WORDS, kindSaid } from '../words/order.ts';
 import { clock, STAGE_NAMES, waitsFor } from '../words/standing.ts';
+import { shownIn } from '../waiting/moves.ts';
 import { NextStep } from '../waiting/next-step.tsx';
 import { Lasting } from './bits.tsx';
 import { stateSaid } from './canvas.tsx';
@@ -59,7 +60,7 @@ function Calm({ page, words, language }: Said): ReactNode {
         {page.workingSince === null && row.after.length > 0 && (
           <p>
             {own.after}
-            {row.after.filter((o) => !o.done).map((o) => <Link key={o.orderId} to={orderAddress(status.projectId, o.orderId)} className="before">{o.called}</Link>)}
+            {row.after.filter((o) => !o.done).map((o) => <Link key={o.orderId} to={orderAddress(status.projectId, o.orderId)} className="before">{shownIn(o.called, o.calledIn, language).shown}</Link>)}
           </p>
         )}
       </div>

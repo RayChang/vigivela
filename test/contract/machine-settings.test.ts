@@ -27,8 +27,8 @@ test('machine.show, machine.change and wall.look answer records of this shape, w
   // Nothing set: every part is absent and says so.
   const empty = (await serviceRpc<MachineSettingsView>(sb, 'machine.show', {})).body;
   assert.equal(empty.schemaVersion, SCHEMA_VERSION);
-  assert.deepEqual(keys(empty), ['changedAt', 'changedBy', 'dashboard', 'defaultExecutor', 'notify', 'projectsWithOtherChoice', 'schemaVersion', 'wall', 'wallDirectories']);
-  assert.deepEqual([empty.defaultExecutor, empty.wallDirectories, empty.notify, empty.changedBy, empty.changedAt], [null, null, null, null, null]);
+  assert.deepEqual(keys(empty), ['changedAt', 'changedBy', 'dashboard', 'defaultExecutor', 'language', 'notify', 'projectsWithOtherChoice', 'schemaVersion', 'wall', 'wallDirectories']);
+  assert.deepEqual([empty.defaultExecutor, empty.wallDirectories, empty.notify, empty.language, empty.changedBy, empty.changedAt], [null, null, null, null, null, null]);
   assert.deepEqual(keys(empty.wall), WALL);
   assert.deepEqual(empty.wall.containment.mode, 'off');
   assert.equal(typeof empty.wall.containment.detail, 'string');
@@ -39,12 +39,19 @@ test('machine.show, machine.change and wall.look answer records of this shape, w
   // The directories part, as a person sets it.
   const set = await serviceRpc<MachineSettingsView>(sb, 'machine.change', { wallRead: ['/opt/tools'], requester: 'ann' });
   assert.equal(set.status, 200);
-  assert.deepEqual(keys(set.body), ['changedAt', 'changedBy', 'dashboard', 'defaultExecutor', 'notify', 'projectsWithOtherChoice', 'schemaVersion', 'wall', 'wallDirectories']);
+  assert.deepEqual(keys(set.body), ['changedAt', 'changedBy', 'dashboard', 'defaultExecutor', 'language', 'notify', 'projectsWithOtherChoice', 'schemaVersion', 'wall', 'wallDirectories']);
   assert.deepEqual(keys(set.body.wallDirectories ?? {}), ['directories', 'setAt', 'setBy']);
   assert.deepEqual(set.body.wallDirectories?.directories, ['/opt/tools']);
   assert.equal(set.body.wallDirectories?.setBy, 'person:ann');
   assert.equal(set.body.changedBy, 'person:ann');
   assert.match(set.body.changedAt ?? '', /^\d{4}-\d\d-\d\dT/);
+
+  // The language by its tag, which leaves the rest as it was and is taken away again.
+  const spoken = (await serviceRpc<MachineSettingsView>(sb, 'machine.change', { language: 'zh-tw', requester: 'ann' })).body;
+  assert.deepEqual([spoken.language, spoken.wallDirectories?.directories], ['zh-TW', ['/opt/tools']]);
+  const wrong = await runCli(sb, sb.base, ['config', 'language', 'klingon', '--json']);
+  assert.deepEqual([wrong.code, wrong.json<ErrorRecord>().error.code], [2, 'invalid_request']);
+  assert.equal((await runCli(sb, sb.base, ['config', 'language', 'none', '--json'])).json<MachineSettingsView>().language, null);
 
   // The wall asked for again.
   const looked = await serviceRpc<WallLookResult>(sb, 'wall.look', {});

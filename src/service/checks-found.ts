@@ -64,7 +64,7 @@ export async function somethingToFind(ctx: Reads, project: ProjectRow): Promise<
 // The report of an order; that of a result that was taken in says too where there are checks to find.
 export async function handleReportShow(ctx: ServiceContext, params: StatusParams): Promise<ReportView> {
   const view = handleReport(ctx, params);
-  return { ...view, ...(await toFindAfter(ctx, requireProject(ctx.db, params.cwd), view)) };
+  return { ...view, ...(await toFindAfter(ctx, requireProject(ctx.db, params), view)) };
 }
 
 async function toFindAfter(ctx: Reads, project: ProjectRow, { report }: ReportView): Promise<Pick<ReportView, 'checksToFind'>> {
@@ -89,13 +89,13 @@ function refuseUnaccepted(db: Database, project: ProjectRow): void {
 }
 
 export async function handleChecksFind(ctx: ServiceContext, params: ListParams): Promise<ChecksFound> {
-  const project = requireProject(ctx.db, params.cwd);
+  const project = requireProject(ctx.db, params);
   refuseUnaccepted(ctx.db, project);
   return (await look(ctx, project, false)).view;
 }
 
 export async function handleChecksTry(ctx: ServiceContext, params: ChecksTryParams, act: Act | null = null): Promise<ChecksTried> {
-  const project = requireProject(ctx.db, params.cwd);
+  const project = requireProject(ctx.db, params);
   if (act) act.projectId = project.projectId;
   refuseUnaccepted(ctx.db, project);
   const { view, start } = await look(ctx, project, true);
@@ -110,11 +110,11 @@ export async function handleChecksTry(ctx: ServiceContext, params: ChecksTryPara
 }
 
 export function handleChecksTried(ctx: ServiceContext, params: ChecksTriedParams): ChecksTried {
-  return ctx.engine.triedChecks(requireProject(ctx.db, params.cwd).projectId, params.tryId);
+  return ctx.engine.triedChecks(requireProject(ctx.db, params).projectId, params.tryId);
 }
 
 export async function handleChecksStopTrying(ctx: ServiceContext, params: ChecksTriedParams, act: Act | null = null): Promise<ChecksTried> {
-  const project = requireProject(ctx.db, params.cwd);
+  const project = requireProject(ctx.db, params);
   if (act) act.projectId = project.projectId;
   act?.record(ctx.db, { tryId: params.tryId });
   return ctx.engine.stopTrying(project.projectId, params.tryId);

@@ -17,7 +17,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { closeSync, openSync, renameSync, unlinkSync, writeSync } from 'node:fs';
 import { VigivelaError } from '../core/errors.ts';
-import { INTERFACES, parseCallerHeader, type Interface, type ReportedCaller, type RequestLine, type RpcMethod } from '../core/protocol.ts';
+import { parseCallerHeader, SOCKET_INTERFACES, type Interface, type ReportedCaller, type RequestLine, type RpcMethod } from '../core/protocol.ts';
 import type { Peer } from './peer.ts';
 
 export interface ControlToken {
@@ -114,9 +114,9 @@ export function requirePerson(caller: Caller, method: RpcMethod): Interface {
       { fromService: true },
     );
   }
-  const via = INTERFACES.find((name) => name === caller.label);
+  const via = SOCKET_INTERFACES.find((name) => name === caller.label);
   if (!via) {
-    throw new VigivelaError('invalid_request', `${method} must name the interface it comes through (${INTERFACES.join(', ')}).`);
+    throw new VigivelaError('invalid_request', `${method} must name the interface it comes through (${SOCKET_INTERFACES.join(', ')}).`);
   }
   return via;
 }

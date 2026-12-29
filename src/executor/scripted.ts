@@ -26,7 +26,7 @@
 // The n-th intake (or execute) call for an order revision uses step n. The
 // attempt number comes from the service database, so a restarted service picks
 // the same step. Step is one of:
-//   { "respond": "question", "question", "expectedDecision", "evidence"?, "category"?, "usage"? }
+//   { "respond": "question", "question", "expectedDecision", "evidence"?, "category"?, "choices"?, "questionIn"?, "usage"? }
 //   { "respond": "stop", "condition", "evidence"?, "usage"? }
 //                             -- a stop condition of the agreement is met: `stopConditionMet`
 //   { "respond": "proposal", "proposal": WorkOrderProposal, "usage"?, "read"?, "list"? }  -- read, list and spawn as in "artifacts"
@@ -594,6 +594,8 @@ export class ScriptedExecutor implements ExecutorAdapter {
           question: String(step.question),
           evidence: Array.isArray(step.evidence) ? step.evidence.map(String) : [],
           expectedDecision: String(step.expectedDecision ?? 'An answer to the question.'),
+          ...(step.choices === undefined ? {} : { choices: step.choices as never }),
+          ...(step.questionIn === undefined ? {} : { questionIn: step.questionIn as never }),
           category: (typeof step.category === 'string' ? step.category : null) as never,
           categoryGiven: null,
           usage,

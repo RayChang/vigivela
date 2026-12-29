@@ -281,10 +281,31 @@ export interface NextAction {
   description: string;
 }
 
+// What an agent wrote, a second time in the language the owner wants to be spoken to in (`vigivela config language`), by
+// the same agent. `language` is the tag. The work goes by the original.
+export interface TextIn {
+  language: string;
+  text: string;
+}
+
+// An answer the agent that asks a question offers. A person answers with the words of `answer`, or with their own.
+export interface QuestionChoice {
+  answer: string;
+  // The one the agent would take; one of them at most.
+  recommended: boolean;
+  // In the language of the question's `textIn`.
+  answerIn?: string;
+}
+export const MIN_CHOICES = 2;
+export const MAX_CHOICES = 4;
+
 export interface PendingQuestion {
   questionId: string;
   text: string;
   expectedDecision: string;
+  // Absent where the agent offered none.
+  choices?: QuestionChoice[];
+  textIn?: TextIn;
 }
 
 // The result of a person's decision: the same shape as a submission.
@@ -693,6 +714,9 @@ export interface Question {
   text: string;
   evidence: string[];
   expectedDecision: string;
+  // Absent where the agent offered none.
+  choices?: QuestionChoice[];
+  textIn?: TextIn;
   askedAt: string;
   answer: string | null;
   answeredAt: string | null;
@@ -731,6 +755,7 @@ export interface WorkOrder {
   // What the order is called: its request and its commit are named by it. No part of the agreement, and absent where the
   // draft gave none, or was stored before it had one.
   title?: string;
+  titleIn?: TextIn;
   goal: string | null;
   // Why it is wanted and what is there already, as far as the owner said it. Absent on a revision stored before the form had it.
   context?: string | null;
@@ -1250,6 +1275,8 @@ export interface MachineSettingsView {
   notify: MachineNotify | null;
   // The page this service serves, as it stands now.
   dashboard: DashboardView;
+  // The language the owner wants to be spoken to in, by its tag; null where they said none.
+  language: string | null;
   // Who made the latest change of any part, and when; null when nothing was ever set.
   changedBy: string | null;
   changedAt: string | null;

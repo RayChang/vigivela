@@ -1,13 +1,22 @@
 // What the page asks of the service, and with which key (src/service/dashboard.ts).
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { ErrorCode } from '../core/errors.ts';
 import type { Changes } from '../core/page-views.ts';
-import type { PageMethod } from '../core/protocol.ts';
+import type { PageAct, PageMethod } from '../core/protocol.ts';
 
 const KEPT = 'vigivela-key';
 // This browser has no key, or one of a service that is gone.
 class NotLetIn extends Error {}
 // Nothing answers at the address of the page.
-class Lost extends Error {}
+export class Lost extends Error {}
+// The service said no, or failed. `code` is its own name for why.
+export class Refused extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
 
 const post = (path: string, body: unknown, headers: Record<string, string> = {}): Promise<Response> =>
   fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
@@ -31,23 +40,46 @@ export async function ask<T>(method: PageMethod, params: unknown): Promise<T> {
   });
   if (response.status === 401) throw new NotLetIn();
   if (!response.headers.get('content-type')?.startsWith('application/json')) throw new Error(`HTTP ${response.status}`);
-  const answer = (await response.json()) as { ok: true; result: T } | { ok: false; error: { message: string } };
-  if (!answer.ok) throw new Error(answer.error.message);
+  const answer = (await response.json()) as { ok: true; result: T } | { ok: false; error: { code: string; message: string } };
+  if (!answer.ok) throw new Refused(answer.error.code, answer.error.message);
   return answer.result;
 }
 
-const troubleOf = (error: unknown): Asked<never>['trouble'] => (error instanceof NotLetIn ? 'out' : error instanceof Lost ? 'lost' : { said: (error as Error).message });
+// What was asked for is not there, or not any more.
+const GONE: ReadonlySet<string> = new Set<ErrorCode>(['project_not_registered', 'order_not_found']);
+const troubleOf = (error: unknown): Asked<never>['trouble'] => (error instanceof NotLetIn ? 'out' : error instanceof Lost ? 'lost' : { said: (error as Error).message, gone: error instanceof Refused && GONE.has(error.code) });
 
 // One loop for the whole page asks whether anything the service keeps has changed, and only then is what is shown asked
 // for again. It rests while nobody sees the page.
 const LOOK_EVERY_MS = 2_000;
 const followers = new Set<() => void>();
 let mark: string | null = null;
+// The last word of the service on the page itself; null before the first.
+export type Standing = Pick<Changes, 'mayAct' | 'language'>;
+let standing: Standing | null = null;
+const readers = new Set<() => void>();
+export const useStanding = (): Standing | null =>
+  useSyncExternalStore(
+    (changed) => {
+      readers.add(changed);
+      return () => readers.delete(changed);
+    },
+    () => standing,
+  );
 let looking: ReturnType<typeof setTimeout> | null = null;
 async function look(): Promise<void> {
   looking = null;
   if (document.hidden || followers.size === 0) return;
-  const found = await ask<Changes>('changes.since', {}).then(({ mark: now }) => now, (error) => `trouble:${JSON.stringify(troubleOf(error))}`);
+  const found = await ask<Changes>('changes.since', {}).then(
+    ({ mark: now, mayAct, language }) => {
+      if (standing?.mayAct !== mayAct || standing.language !== language) {
+        standing = { mayAct, language };
+        for (const changed of [...readers]) changed();
+      }
+      return now;
+    },
+    (error) => `trouble:${JSON.stringify(troubleOf(error))}`,
+  );
   const before = mark;
   mark = found;
   if (before !== null && before !== found) for (const again of [...followers]) again();
@@ -63,11 +95,21 @@ function follow(again: () => void): () => void {
   return () => followers.delete(again);
 }
 
+// Have the service do something the owner decided. What the page shows is asked for again at once, also after a refusal:
+// it may show what was so before. The ID makes a request that was sent twice count once.
+export async function act<T>(method: PageAct, params: Record<string, unknown>): Promise<T> {
+  try {
+    return await ask<T>(method, method === 'machine.change' || method === 'config.executor' ? params : { requestId: crypto.randomUUID(), ...params });
+  } finally {
+    for (const again of [...followers]) again();
+  }
+}
+
 export interface Asked<T> {
   data: T | null;
   // `out`: this browser is not let in. `lost`: the service does not answer. Else what the service said went wrong.
   // The data of before stays.
-  trouble: 'out' | 'lost' | { said: string } | null;
+  trouble: 'out' | 'lost' | { said: string; gone: boolean } | null;
   busy: boolean;
   again: () => void;
 }

@@ -8,6 +8,8 @@ import type { ViewListing } from '../engine/projectview.ts';
 import type { ChildExit, ChildInput } from './process.ts';
 import type { RoleRun } from './roles.ts';
 import {
+  MAX_CHOICES,
+  MIN_CHOICES,
   NEEDS_DECISION_CATEGORIES,
   type ArtifactRef,
   type Budget,
@@ -16,8 +18,10 @@ import {
   type ImpactStudy,
   type NeedsDecisionCategory,
   type Passing,
+  type QuestionChoice,
   type RenewalOutcome,
   type Review,
+  type TextIn,
   type ToolCheck,
   type TryoutFailureKind,
   type UsageEntry,
@@ -95,6 +99,8 @@ export interface ExecutorRequest {
   // Null for an adapter whose writes the service mediates, and during intake.
   workDir: string | null;
   originalRequest: string;
+  // The language the owner wants to be spoken to in, by its tag; absent where they said none.
+  language?: string;
   // The current draft during intake; the approved revision during execution.
   workOrder: WorkOrder | null;
   answers: AnsweredQuestion[];
@@ -161,6 +167,7 @@ export interface ProposedCriterion {
 export interface WorkOrderProposal {
   // What the order is called, where a goal would be too long. A draft says it; a change has no say in it.
   title?: string;
+  titleIn?: TextIn;
   goal: string;
   // These two may be left out: then the proposal says nothing of them, and what was agreed stays.
   context?: string | null;
@@ -199,7 +206,7 @@ export type ExecutorResponse =
   // `category` says what kind of question it is, from a fixed list. It only
   // routes the question. A category the service does not know is kept as
   // `categoryGiven` and the question is treated as having none.
-  | ({ kind: 'needsDecision'; question: string; evidence: string[]; expectedDecision: string; category: NeedsDecisionCategory | null; categoryGiven: string | null; usage: UsageEntry[] } & Kept)
+  | ({ kind: 'needsDecision'; question: string; evidence: string[]; expectedDecision: string; choices?: QuestionChoice[]; questionIn?: TextIn; category: NeedsDecisionCategory | null; categoryGiven: string | null; usage: UsageEntry[] } & Kept)
   // The executor found a stop condition of the agreement to be met and did not
   // go on. `condition` repeats that condition word for word. This is a claim:
   // the service takes it only for a condition the agreement in force holds.
@@ -607,6 +614,7 @@ export function parseProposal(value: unknown): WorkOrderProposal {
   });
   return {
     ...(value.title === undefined || value.title === null ? {} : { title: str(value.title, 'proposal.title') }),
+    ...(value.titleIn === undefined ? {} : { titleIn: textIn(value.titleIn, 'proposal.titleIn') }),
     goal: str(value.goal, 'proposal.goal'),
     ...(value.context === undefined ? {} : { context: nullableStr(value.context, 'proposal.context') }),
     scope: nullableStr(value.scope, 'proposal.scope'),
@@ -620,6 +628,19 @@ export function parseProposal(value: unknown): WorkOrderProposal {
     stopConditions: strList(value.stopConditions, 'proposal.stopConditions'),
     impactStudy,
   };
+}
+
+function textIn(value: unknown, what: string): TextIn {
+  if (!isRecord(value)) fail(`${what} must be an object`);
+  return { language: str(value.language, `${what}.language`), text: str(value.text, `${what}.text`) };
+}
+
+function choiceList(value: unknown): QuestionChoice[] {
+  if (!Array.isArray(value) || value.length < MIN_CHOICES || value.length > MAX_CHOICES) fail(`choices must be ${MIN_CHOICES} to ${MAX_CHOICES} answers`);
+  return value.map((c, i) => {
+    if (!isRecord(c) || typeof c.recommended !== 'boolean') fail(`choices[${i}] must say whether it is recommended`);
+    return { answer: str(c.answer, `choices[${i}].answer`), recommended: c.recommended, ...(c.answerIn === undefined ? {} : { answerIn: str(c.answerIn, `choices[${i}].answerIn`) }) };
+  });
 }
 
 function rejectedList(value: unknown): Kept {
@@ -671,6 +692,8 @@ export function parseExecutorResponse(value: unknown): ExecutorResponse {
         question: str(value.question, 'question'),
         evidence: strList(value.evidence, 'evidence'),
         expectedDecision: str(value.expectedDecision, 'expectedDecision'),
+        ...(value.choices === undefined ? {} : { choices: choiceList(value.choices) }),
+        ...(value.questionIn === undefined ? {} : { questionIn: textIn(value.questionIn, 'questionIn') }),
         category,
         // What the executor wrote where no known category stands, shortened: it is shown to a person, never acted on.
         categoryGiven: given !== null && category === null ? given.slice(0, CATEGORY_GIVEN_CHARS) : null,

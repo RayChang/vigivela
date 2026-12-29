@@ -1,13 +1,16 @@
 // Every registered project: who needs a look comes first, and one with open orders takes the whole width.
-import type { CSSProperties, ReactNode } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
 import type { MachineSettingsView, ProjectSummary } from '../core/contracts.ts';
 import { STAGES, type OrderRowView, type ProjectOverview, type ProjectsPage } from '../core/page-views.ts';
 import { Link, orderAddress, projectAddress } from './address.tsx';
 import { barOf, needFirst, type Bar } from './orders.ts';
 import { AGENTS, Badge, Command, Icon, Mark, placeOf, Spin, useNow, type IconName, type Stands } from './parts.tsx';
+import { shownIn } from './waiting/moves.ts';
+import { Strip } from './waiting/strip.tsx';
 import { PROJECT_WORDS } from './words/project.ts';
 import { durationSaid, STAGE_NAMES, STAGE_STATE_NAMES, standing, tokensSaid } from './words/standing.ts';
-import { since, type Language, type Words } from './words.ts';
+import { act, useStanding } from './service.ts';
+import { since, TAGS, type Language, type Words } from './words.ts';
 
 export const nameOf = (project: ProjectSummary): string => project.root.split('/').at(-1) || project.root;
 
@@ -59,6 +62,8 @@ export function Projects({ list, machine, words, language }: { list: ProjectsPag
           </div>
         </section>
       )}
+      <Strip all={projects.flatMap((p) => p.open.map((row) => ({ projectId: p.projectId, project: nameOf(p), row })))} language={language} />
+      <InLanguage words={words} language={language} />
       {projects.length === 0 ? (
         <section className="empty">
           <span className="sign"><Icon name="folder" size={26} /></span>
@@ -73,6 +78,33 @@ export function Projects({ list, machine, words, language }: { list: ProjectsPag
         </>
       )}
     </>
+  );
+}
+
+// The page speaks the language of the browser, and the agents have not been told of it: whoever never touches the switch
+// would get English titles on a page of their own language.
+const NOT_WANTED = 'vigivela-titles-as-written';
+function InLanguage({ words, language }: { words: Words; language: Language }): ReactNode {
+  const standing = useStanding();
+  const [state, setState] = useState<'asks' | 'busy' | 'over' | { refused: string }>(() => (localStorage.getItem(NOT_WANTED) === null ? 'asks' : 'over'));
+  if (standing === null || standing.language !== null || TAGS[language] === 'en' || state === 'over') return null;
+  const no = (): void => {
+    localStorage.setItem(NOT_WANTED, 'yes');
+    setState('over');
+  };
+  const yes = async (): Promise<void> => {
+    setState('busy');
+    await act('machine.change', { language: TAGS[language] }).then(() => setState('over'), (error) => setState({ refused: (error as Error).message }));
+  };
+  return (
+    <section className="notice calm-notice">
+      <Icon name="words" />
+      <div>
+        <p>{words.inLanguage}</p>
+        {typeof state === 'object' && <p className="refused" role="alert" lang="en">{state.refused}</p>}
+        {standing.mayAct ? <p className="pair"><button type="button" className="act act-side" disabled={state === 'busy'} onClick={() => void yes()}>{words.inLanguageYes}</button><button type="button" className="act act-quiet" onClick={no}>{words.inLanguageNo}</button></p> : <Command text={`vigivela config language ${TAGS[language]}`} words={words} />}
+      </div>
+    </section>
   );
 }
 
@@ -109,7 +141,7 @@ function Project({ project, color, place, words, language }: { project: ProjectO
         <>
           <div className="last">
             <small>{words.last(since(last.closedAt ?? last.createdAt, language))}</small>
-            <b>{last.called}</b>
+            <b>{shownIn(last.called, project.lastIn, language).shown}</b>
             <span><Badge stands={last.stands} words={words} /><span className="dim">{words.of(orders.total)}</span></span>
           </div>
           {counted}
@@ -129,7 +161,7 @@ function Open({ projectId, row, words, language }: { projectId: string; row: Ord
     <li>
       <div className="live-head">
         <Badge stands={row.stands} words={words} />
-        <Link to={orderAddress(projectId, row.orderId)} className="live-title">{row.called}</Link>
+        <Link to={orderAddress(projectId, row.orderId)} className="live-title">{shownIn(row.called, row.calledIn, language).shown}</Link>
         <span className="dim"><Elapsed row={row} language={language} /><span>{PROJECT_WORDS[language].tokens(tokensSaid(row.tokens, language))}</span></span>
       </div>
       <ol className="line6" aria-label={PROJECT_WORDS[language].stages}>

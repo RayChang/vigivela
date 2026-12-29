@@ -8,7 +8,8 @@
 import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import type { DeliveryChoice, HostingService, ProjectRemote, RemoteTrial, WaitingReason } from '../core/contracts.ts';
+import type { DeliveryChoice, HostingService, ProjectRemote, RemoteTrial } from '../core/contracts.ts';
+import type { Waits } from '../core/causes.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { placeWord, requestLabel, requestWord } from '../core/words.ts';
 import { CredentialError, type CredentialReader } from '../executor/credentials.ts';
@@ -560,7 +561,7 @@ export function textOf(db: Database, order: OrderRow, now: string): RequestText 
 // --- In words -------------------------------------------------------------------------
 
 // Why an order waits whose result goes to a remote, from what is on record.
-export function requestWait(tree: OrderTreeRow, row: OrderRequestRow, files: string, passed = 'The result passed every criterion'): WaitingReason {
+export function requestWait(tree: OrderTreeRow, row: OrderRequestRow, files: string, passed = 'The result passed every criterion'): Waits {
   const { remote } = row;
   const word = requestWord(remote.service);
   const place = placeWord(remote);
@@ -570,7 +571,7 @@ export function requestWait(tree: OrderTreeRow, row: OrderRequestRow, files: str
   const ended = (text: string): string => text.replace(/[.\s]*$/, '');
   if (row.problem !== null) {
     const detail = ended(row.problemDetail ?? '');
-    const said: Record<NonNullable<OrderRequestRow['problem']>, WaitingReason> = {
+    const said: Record<NonNullable<OrderRequestRow['problem']>, Waits> = {
       login: { cause: 'push_needs_login', detail: `${here} It was not sent to ${place}, because the login there needs you: ${detail}.` },
       unreachable: { cause: 'push_waits', detail: `${here} ${place} could not be reached (${detail}); it is sent as soon as that works.` },
       moved: { cause: 'push_refused', detail: `${here} It was not sent to ${place}: ${detail}.` },

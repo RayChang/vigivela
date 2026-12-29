@@ -39,11 +39,11 @@ import type {
   RefusedWrite,
   Review,
   UsageEntry,
-  WaitingReason,
   WorkOrder,
   WorkOrderField,
   Passing,
 } from '../core/contracts.ts';
+import type { Waits, WaitingCause } from '../core/causes.ts';
 import { CANARY_VARIANTS, RENEWAL_EVENT_KIND, SCHEMA_VERSION, WORK_ORDER_FIELDS } from '../core/contracts.ts';
 import { isRunning, startChild, stopGroup, type ProcessRecord, type StartedChild } from '../executor/process.ts';
 import { VigivelaError } from '../core/errors.ts';
@@ -171,6 +171,7 @@ import { endCheckRun, insertCheckRun, latestCheckSet, listCheckRuns, listOpenChe
 import { deliveryOf, insertOrderRequest, insertOrderTree, orderRequestOf, orderTreeOf, recordDelivered, recordMove, recordTakenIn, updateOrderRequest, type OrderTreeRow } from '../store/deliveries.ts';
 import { markInLine, markUpto, placeInSeries } from '../store/series.ts';
 import { getOrderById, listOpenOrderIds, type OrderRow } from '../store/orders.ts';
+import { latestMachineSettings } from '../store/machine.ts';
 import { insertSystemDecision, latestPolicySet, ordersStartedSince, projectTokensSince, standingCommitment } from '../store/policy.ts';
 import { activeHold, liftHold, recordRenewalEvent, renewalEventPayload, setHold } from '../store/login-holds.ts';
 import { masked, short } from '../executor/claude-code.ts';
@@ -189,7 +190,7 @@ import { Turns } from './turns.ts';
 import { attemptsUsed, blockOrder, checkWriteClaim, claimStep, limitBeforeApproval, limitCommands, limitsBlock, limitUsedUp, remainingLimits, SERVICE_ACTOR, SERVICE_ERROR, serviceErrorReason, type ClaimOutcome, type LimitBeforeApproval, type Limits } from './claims.ts';
 import { callsAsMade, limitPlan, limitRow, limitSentence, limitWaitOf, passingOf, timerMs, usableUntil, usesNoAttempt, type LimitWait } from './limit-wait.ts';
 import { takeOverChecks } from './later-checks.ts';
-import { titled } from './request-text.ts';
+import { titled, titledIn } from './request-text.ts';
 import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause, withoutPlace } from './ladder.ts';
 import { additionsOf, admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
 import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS } from './arbiter.ts';
@@ -1991,6 +1992,7 @@ export class Engine {
       source: { kind: row.sourceKind, interface: row.sourceInterface, requester: row.requester },
       originalRequest: row.originalRequest,
       ...titled(current ? current.title : proposal.title),
+      ...titledIn(current ? current.titleIn : proposal.titleIn),
       goal: proposal.goal,
       context: current ? (current.context ?? null) : (proposal.context ?? null),
       scope: proposal.scope,
@@ -6866,8 +6868,10 @@ export class Engine {
     row: OrderRow,
     root: string,
     documents: ContextDocument[],
-  ): Pick<ExecutorRequest, 'projectId' | 'orderId' | 'revision' | 'projectRoot' | 'workspace' | 'originalRequest' | 'answers' | 'context' | 'checks'> {
+  ): Pick<ExecutorRequest, 'projectId' | 'orderId' | 'revision' | 'projectRoot' | 'workspace' | 'originalRequest' | 'language' | 'answers' | 'context' | 'checks'> {
+    const language = latestMachineSettings(this.db)?.language ?? null;
     return {
+      ...(language === null ? {} : { language }),
       checks: (latestCheckSet(this.db, row.projectId)?.checks ?? []).map((c) => ({ name: c.name, expected: c.expected, appliesTo: c.appliesTo })),
       projectId: row.projectId,
       orderId: row.orderId,
@@ -7020,6 +7024,8 @@ export class Engine {
       text: response.question,
       evidence: response.evidence,
       expectedDecision: response.expectedDecision,
+      choices: response.choices ?? null,
+      textIn: response.questionIn ?? null,
       returnStep,
       askedAt: now,
     });
@@ -7157,7 +7163,7 @@ export class Engine {
   private waitOnExecutor(
     row: OrderRow,
     attempt: RefusedCall,
-    wait: { to: 'waiting_for_executor' | 'waiting_for_retry'; kind: string; cause: UnavailableCause; waitingCause: string; detail: string; step: string; hold?: boolean; passes?: Passing | null },
+    wait: { to: 'waiting_for_executor' | 'waiting_for_retry'; kind: string; cause: UnavailableCause; waitingCause: WaitingCause; detail: string; step: string; hold?: boolean; passes?: Passing | null },
     now: string,
   ): void {
     const rules = this.rules(row.projectId);

@@ -13,11 +13,11 @@ import { getRevision } from '../store/engine.ts';
 import type { OrderRow } from '../store/orders.ts';
 import { orderView, requireOrder, requireProject, type ServiceContext } from './handlers.ts';
 
-export const handleNumbers = (ctx: ServiceContext, params: ListParams): NumbersView => numbersOf(ctx.db, requireProject(ctx.db, params.cwd).projectId, ctx.now());
+export const handleNumbers = (ctx: ServiceContext, params: ListParams): NumbersView => numbersOf(ctx.db, requireProject(ctx.db, params).projectId, ctx.now());
 
 export function handleOpen(ctx: ServiceContext, params: StatusParams): OpenView {
-  const project = requireProject(ctx.db, params.cwd);
-  const row = requireOrder(ctx, params.cwd, params.orderId);
+  const project = requireProject(ctx.db, params);
+  const row = requireOrder(ctx, params, params.orderId);
   const place = placeOf(ctx.db, row.orderId);
   const workOrder = getRevision(ctx.db, row.orderId, row.revision)?.workOrder;
   const no = (why: string): VigivelaError => new VigivelaError('invalid_request', `Nothing was opened: ${why}`, { orderId: row.orderId, state: row.state });

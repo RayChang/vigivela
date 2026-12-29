@@ -254,3 +254,35 @@ test('the pattern for a check name says what the service accepts, but for the le
   assert.equal(pattern.test(''), true);
   assert.match(CHECK_NAME_PATTERN, /^\^\((\[[a-z0-9._-]+\]\*?)+\)\?\$$/, 'anchors, a group, character classes, "*" and "?"');
 });
+
+test('an agent offers answers and says a title and a question in the owner\'s language as well; what is out of shape there is left out, and the answer stands', () => {
+  const limits = { maxTokens: null, maxAttempts: 2 };
+  const read = (value: Record<string, unknown>, language?: string) => {
+    const request = { purpose: 'intake', workOrder: null, ...(language === undefined ? {} : { language }) } as unknown as ExecutorRequest;
+    return parseExecutorResponse(toResponse(value, request, limits, ['workspace.write']));
+  };
+  const asks = (more: object) => ({ outcome: 'question', question: { question: 'Which rate?', evidence: [], expectedDecision: 'One.', category: 'other', ...more } });
+  const day = { answer: 'Of the day', recommended: true, answerTranslated: '當天的' };
+  const fixed = { answer: 'A fixed one', recommended: true, answerTranslated: ' ' };
+  const full = asks({ choices: [day, fixed], questionTranslated: '哪一種匯率？' });
+  assert.deepEqual(violations(INTAKE_SCHEMA, full), []);
+  assert.deepEqual(violations(WORK_SCHEMA, full), []);
+  const got = (value: Record<string, unknown>, language?: string) => {
+    const response = read(value, language);
+    assert.equal(response.kind, 'needsDecision');
+    return response.kind === 'needsDecision' ? [response.choices, response.questionIn] : [];
+  };
+  // One of them at most is recommended, and a translation that is empty is none.
+  assert.deepEqual(got(full, 'zh-TW'), [[{ answer: 'Of the day', recommended: true, answerIn: '當天的' }, { answer: 'A fixed one', recommended: false }], { language: 'zh-TW', text: '哪一種匯率？' }]);
+  // Without a language of the owner's nothing is taken for a translation.
+  assert.deepEqual(got(full), [[{ answer: 'Of the day', recommended: true }, { answer: 'A fixed one', recommended: false }], undefined]);
+  for (const choices of [[day], [day, fixed, day, fixed, day], [day, { answer: '' }], 'yes', null]) assert.deepEqual(got(asks({ choices, questionTranslated: 7 }), 'de'), [undefined, undefined], JSON.stringify(choices));
+
+  const drafted = (more: object) => ({ outcome: 'proposal', proposal: { ...EVERY_CHECK, ...DRAFTED, ...more } });
+  assert.deepEqual(violations(INTAKE_SCHEMA, drafted({ titleTranslated: '匯率' })), []);
+  const titled = (more: object, language?: string) => {
+    const response = read(drafted(more), language);
+    return response.kind === 'result' ? response.proposal?.titleIn : response.kind;
+  };
+  assert.deepEqual([titled({ titleTranslated: '匯率' }, 'zh-TW'), titled({ titleTranslated: '匯率' }), titled({}, 'zh-TW')], [{ language: 'zh-TW', text: '匯率' }, undefined, undefined]);
+});

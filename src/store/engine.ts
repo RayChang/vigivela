@@ -11,7 +11,9 @@ import type {
   LeftOutChange,
   OrderState,
   Question,
+  QuestionChoice,
   RefusedWrite,
+  TextIn,
   ModelUsage,
   UsageEntry,
   WorkOrder,
@@ -125,6 +127,8 @@ interface RawQuestion {
   text: string;
   evidence: string;
   expected_decision: string;
+  choices: string | null;
+  text_in: string | null;
   asked_at: string;
   answer: string | null;
   answered_at: string | null;
@@ -136,6 +140,8 @@ function toQuestion(r: RawQuestion): Question {
     text: r.text,
     evidence: JSON.parse(r.evidence) as string[],
     expectedDecision: r.expected_decision,
+    ...(r.choices === null ? {} : { choices: JSON.parse(r.choices) as QuestionChoice[] }),
+    ...(r.text_in === null ? {} : { textIn: JSON.parse(r.text_in) as TextIn }),
     askedAt: r.asked_at,
     answer: r.answer,
     answeredAt: r.answered_at,
@@ -152,14 +158,16 @@ export function insertQuestion(
     text: string;
     evidence: string[];
     expectedDecision: string;
+    choices: QuestionChoice[] | null;
+    textIn: TextIn | null;
     returnStep: 'intake' | 'execute';
     askedAt: string;
   },
 ): void {
   db.query(
-    `INSERT INTO questions (question_id, order_id, revision, attempt_id, text, evidence, expected_decision, return_step, asked_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(q.questionId, q.orderId, q.revision, q.attemptId, q.text, JSON.stringify(q.evidence), q.expectedDecision, q.returnStep, q.askedAt);
+    `INSERT INTO questions (question_id, order_id, revision, attempt_id, text, evidence, expected_decision, choices, text_in, return_step, asked_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(q.questionId, q.orderId, q.revision, q.attemptId, q.text, JSON.stringify(q.evidence), q.expectedDecision, q.choices === null ? null : JSON.stringify(q.choices), q.textIn === null ? null : JSON.stringify(q.textIn), q.returnStep, q.askedAt);
 }
 
 export function questionReturnStep(db: Database, questionId: string): 'intake' | 'execute' {

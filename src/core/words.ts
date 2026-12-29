@@ -13,6 +13,15 @@ export const placeWord = (remote: Pick<ProjectRemote, 'name' | 'host' | 'service
 
 export const capitalized = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
+// A language by its tag, as an English sentence names it: zh-TW is "Chinese (Taiwan)". The tag itself where it has no name.
+export const languageName = (tag: string): string => {
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'language', languageDisplay: 'standard' }).of(tag) ?? tag;
+  } catch {
+    return tag;
+  }
+};
+
 // When something started, as the time of day in UTC (as every time of a status is) and how long ago that was.
 export function startedWords(startedAt: string, now: string): string {
   const minutes = Math.floor((Date.parse(now) - Date.parse(startedAt)) / 60_000);

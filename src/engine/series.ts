@@ -8,7 +8,8 @@
 //
 // Where a series stands follows from its orders alone (`standing`). The engine asks for it after each run of one of them
 // and at the start of the service, and nothing about it is kept in memory.
-import type { ClosureCode, ClosureOutcome, OrderState, SeriesStanding, WaitingReason } from '../core/contracts.ts';
+import type { ClosureCode, ClosureOutcome, OrderState, SeriesStanding } from '../core/contracts.ts';
+import type { Waits } from '../core/causes.ts';
 import type { Database } from '../store/database.ts';
 import { orderRequestOf, orderTreeOf, recordTakenIn, updateOrderRequest } from '../store/deliveries.ts';
 import { getOrderById, type OrderRow } from '../store/orders.ts';
@@ -152,7 +153,7 @@ export const byPlace = (orders: readonly Pick<Member, 'place'>[]): string => lis
 
 // Why an order of a series that waits for nothing of its own does wait, and what the owner does about it; null where that
 // is not so. The words follow from where the series stands now, not from what was so when the order began to wait.
-export function seriesWait(db: Database, row: OrderRow): { waiting: WaitingReason; person: string | null; service: string } | null {
+export function seriesWait(db: Database, row: OrderRow): { waiting: Waits; person: string | null; service: string } | null {
   const found = seriesOf(db, row.orderId);
   if (!found) return null;
   const { series, place } = found;

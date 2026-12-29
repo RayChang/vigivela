@@ -1,6 +1,6 @@
 // What the page the service serves reads by requests only it makes (PAGE_ONLY_METHODS in protocol.ts). The page comes out
 // of the same program as the service, so these shapes have no version and no reader but src/web/.
-import type { ClosureOutcome, DeliveryReport, OrderState, OrderStatus, ProjectSummary, SeriesPlaceView, UsageSummary } from './contracts.ts';
+import type { ClosureOutcome, DeliveryReport, OrderState, OrderStatus, ProjectSummary, SeriesPlaceView, TextIn, UsageSummary } from './contracts.ts';
 import type { OrderId } from './ids.ts';
 
 // The way of an order, from left to right.
@@ -31,6 +31,10 @@ export type Stands = 'waiting' | 'working' | ClosureOutcome;
 export interface OrderRowView {
   orderId: OrderId;
   called: string;
+  // The same in the owner's language, where the agent gave it.
+  calledIn: TextIn | null;
+  // What it asks its owner, while it does.
+  asks: { text: string; textIn: TextIn | null } | null;
   stands: Stands;
   state: OrderState;
   // What it waits for, by the service's name for it; null where it does not wait.
@@ -49,10 +53,11 @@ export interface OrderRowView {
   closedAt: string | null;
   series: SeriesPlaceView | null;
   // The orders of its series that it begins after.
-  after: { orderId: OrderId; called: string; done: boolean }[];
+  after: { orderId: OrderId; called: string; calledIn: TextIn | null; done: boolean }[];
 }
 
-export type ProjectOverview = ProjectSummary & { open: OrderRowView[] };
+// `lastIn`: what its last order is called, in the owner's language.
+export type ProjectOverview = ProjectSummary & { open: OrderRowView[]; lastIn: TextIn | null };
 
 // `projects.page`: every registered project, with the orders under way.
 export interface ProjectsPage {
@@ -97,11 +102,22 @@ export interface WorkerCheck {
   endedAt: string | null;
 }
 
+// The series of an order as its page shows it.
+export interface SeriesOnPage {
+  seriesId: string;
+  title: string;
+  orders: { orderId: OrderId; place: number; called: string; calledIn: TextIn | null; stands: Stands; done: boolean }[];
+  // Where it waits for the owner's word, told at this order: the one to look at, or one that ended without a result; and
+  // the places of those that depend on it.
+  stop: { orderId: OrderId; place: number; why: 'look' | 'ended'; holds: number[] } | null;
+}
+
 // `order.page`: everything the page of one order shows.
 export interface OrderPage {
   project: Pick<ProjectSummary, 'projectId' | 'root' | 'missing' | 'delivery'>;
   row: OrderRowView;
   status: OrderStatus;
+  series: SeriesOnPage | null;
   stages: StageView[];
   // Since when somebody is at work on it, to be added to `workedMs` of the stage it is at; null while nobody is.
   workingSince: string | null;
@@ -120,4 +136,8 @@ export interface OrderPage {
 // `changes.since`: `mark` is another one as soon as anything the service keeps has changed.
 export interface Changes {
   mark: string;
+  // Whether the page takes the owner's decisions: only where a wall is in force, as else the agents could take the page's key.
+  mayAct: boolean;
+  // The language the owner wants to be spoken to in, by its tag; null where they said none.
+  language: string | null;
 }
