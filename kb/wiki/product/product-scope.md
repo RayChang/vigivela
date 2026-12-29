@@ -6,12 +6,14 @@ tags: [product, roadmap]
 status: seedling
 sources: [docs/vigivela-PRD.md, vigivela-PRD.md]
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-29
 ---
 
 # Product promise and release scope
 
 A requester can open the same order from the CLI or the coding agent plugin; a web interface is deferred beyond the first release. Work can proceed while the machine, inference channel, and tools are available. If it needs a person or a host, the order records why it is waiting. Deliverables vary by project and may include a data file, diagnosis, or code change. [PRD, sections 1–3](../../raw/sources/vigivela-PRD.md)
+
+> **Outdated in part since 0.8.0** ([[decisions/dashboard]]): the service serves a page on its own machine, which shows the orders and takes decisions. Orders are still placed from the CLI or a conversation.
 
 | Proposed stage | Release evidence |
 |---|---|

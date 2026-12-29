@@ -4,6 +4,10 @@
 
 ---
 
+## [2026-12-29] capture | The page in the browser
+- `decisions/dashboard.md` (new): who is let in, what the page may do, why removing deletes, and how open requests are counted.
+- `product/product-scope.md`: "a web interface is deferred" is outdated in part.
+
 ## [2026-12-29] capture | Finding a project's checks
 - `decisions/finding-checks.md` (new): why nothing is guessed from words, one question for two things, and the emptied script.
 - `decisions/command-checks.md`: "never part of `vigivela init`" is outdated in part.

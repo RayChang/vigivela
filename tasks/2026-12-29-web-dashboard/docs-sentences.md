@@ -21,6 +21,6 @@ Agreed by the user on 2026-12-29 ("前三項照建議定案", then "訂單標題
 
 Not yet agreed, to be asked at the end:
 
-10. **Commands, `vigivela open`.** "Have a look at a result that waits to be taken in" becomes "Have a look at a result that waits to be judged or to be taken in". The page tells an owner who has to judge a result to try it first, and the command refused at that moment; it opens it since slice 3's check.
+10. **Commands, `vigivela open`.** "Have a look at a result that waits to be taken in" becomes "Have a look at a result that waits to be judged or to be taken in". The page tells an owner who has to judge a result to try it first, and the command refused at that moment; it opens it since slice 3's check. Agreed with the release (2026-12-29).
 
 `AGENTS.md` stays as it is: "Preserve existing IDs, authorizations, evidence and reports" is about migrations, and the migration deletes nothing.

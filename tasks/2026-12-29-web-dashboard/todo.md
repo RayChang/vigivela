@@ -33,7 +33,7 @@ Asked for by the user on 2026-12-29: "dashboard 可以排成 0.8.0", with an out
 - [x] A third look (2026-12-29): the request that a series shares was still told of as open once it was closed, then once it was closed and replaced; a request is known by its address now, and the verifier passed it
 - [x] By hand on the Mac with the real program: `init`, `dashboard`, the way in through the file that is opened there, the list of projects; with Bun 1.3.14 the build, every unit and contract test, and six of the touched drill files
 - [x] `bun run build`, `bun run typecheck` and `bun run test` on Linux and on the Mac (below)
-- [ ] The user's word on the merge, the release 0.8.0 (version numbers in `package.json` and the README with it) and on sentence 10 of `docs-sentences.md`
+- [x] The user's word on the merge, the release 0.8.0 and sentence 10 of `docs-sentences.md` (2026-12-29, "發布 0.8.0 吧"): version numbers in `package.json` and the README, the sentence in the specification, a page in `kb/`
 
 Dispatch: not split for the design. Whether the slices are is decided with the plan: 4 to 6 may be independent of each other once 1 to 3 stand.
 
@@ -70,7 +70,7 @@ Dispatch: not split for the design. Whether the slices are is decided with the p
 
 ## Results
 
-Built on `feature/web-dashboard` from `6b52726` (0.7.0), not pushed; `origin/develop` was still there when it ended. Slices 2 to 7 went out by `dispatch.md`: workers built, fresh verifiers refused every batch at least once, and passed the last state.
+Built on `feature/web-dashboard` from `6b52726` (0.7.0); `origin/develop` was still there when it ended. Slices 2 to 7 went out by `dispatch.md`: workers built, fresh verifiers refused every batch at least once, and passed the last state.
 
 | Check at `a25a4f7`, Bun 1.4.5 | Linux (linux-4) | Mac (darwin-10) |
 |---|---|---|
