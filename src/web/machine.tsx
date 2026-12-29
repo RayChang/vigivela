@@ -30,7 +30,8 @@ export function Machine({ doctor, machine, words, language }: { doctor: Asked<Do
         <p>{words.machineHow}</p>
         <button type="button" className="again" disabled={doctor.busy} onClick={again}>{doctor.busy ? <><Spin />{words.looking}</> : words.again}</button>
       </div>
-      {view === null ? <p className="reading">{words.looking}</p> : (
+      {typeof doctor.trouble === 'object' && doctor.trouble !== null && <section className="notice"><Icon name="alert" /><div><p lang="en">{doctor.trouble.said}</p></div></section>}
+      {view === null ? doctor.trouble === null && <p className="reading">{words.looking}</p> : (
         <div className="groups">
           {GROUPS.map(({ name, icon, checks }) => (
             <section key={name} className="group">
@@ -63,7 +64,7 @@ function Chosen({ machine, words, language }: { machine: MachineSettingsView; wo
 function Finding({ finding, words, language }: { finding: DoctorFinding; words: Words; language: Language }): ReactNode {
   const { code, facts, level, summary, remedy } = finding;
   const own = language === 'zh' && code !== undefined ? FINDINGS_ZH[code]?.(facts ?? {}, (at) => since(at, language)) : undefined;
-  const command = level !== 'ok' && code !== undefined ? COMMANDS[code] : undefined;
+  const command = level !== 'ok' && code !== undefined ? COMMANDS[code]?.(facts ?? {}) : undefined;
   return (
     <li className={level}>
       <span className="sign"><Icon name={SIGNS[level]} size={14} /></span>

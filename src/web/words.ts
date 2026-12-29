@@ -128,14 +128,14 @@ type When = (at: string) => string;
 export const FINDINGS_ZH: Record<MachineFinding, (f: Facts, when: When) => string> = {
   service_runs: (f) => `服務正在執行（${f.version} 版）。`,
   wall_on: () => 'AI 做事時被關在隔離的環境裡，只碰得到它該碰的檔案。',
-  wall_off: () => '隔離被關掉了，所以每張訂單的每個決定都要你自己來。',
+  wall_off: () => '隔離被關掉了，所以每張訂單的每個決定都要你自己來。要打開它，啟動服務時就不要設 VIGIVELA_WALL=off。',
   wall_missing: () => '建不起隔離的環境，所以服務不會啟動任何 AI，也不會執行檢查。',
   ant_sign_in: () => '隔離關掉時，Claude Code 自己的登入失效後會改用 ant 的登入，費用算在那個組織上。',
   test_executor: () => '服務用的是測試用的 AI，不會做真的工作。',
   agent_ready: (f) => `${f.agent} ${f.version} 可以用，費用由${payer(f.payer ?? '')}付。`,
-  agent_missing: (f) => `這台機器上找不到 ${f.agent}。`,
-  agent_login: (f) => `${f.agent} 裝好了，還沒登入。`,
-  agent_unusable: (f) => `${f.agent} 裝好了，但現在不能用。`,
+  agent_missing: (f) => `這台機器上找不到 ${f.agent}。要用它的話，先把它裝起來。`,
+  agent_login: (f) => `${f.agent} 還沒登入。`,
+  agent_unusable: (f) => `${f.agent} 現在不能用。`,
   agent_walled_out: (f) => `${f.agent} 在隔離的環境裡不能用。`,
   login_place: () => 'Vigivela 放 Claude Code 登入資料的地方不能用。',
   login_missing: () => 'Vigivela 還沒有自己的 Claude Code 登入。',
@@ -146,25 +146,24 @@ export const FINDINGS_ZH: Record<MachineFinding, (f: Facts, when: When) => strin
   model_api_no_key: () => '直接呼叫模型的方式還沒有金鑰。只用 Claude Code 或 Codex CLI 的話，不用理它。',
   model_api_key_lost: () => '直接呼叫模型要用的金鑰讀不到。',
   model_api_unusable: () => '直接呼叫模型的方式現在不能用。',
-  notify_none: () => '訂單等你的時候，不會有任何東西通知你。這一頁開著就看得到。',
-  notify_gone: (f) => `找不到通知程式 ${f.program}，所以訂單等你時不會通知。`,
+  notify_none: () => '訂單等你的時候，不會有任何東西通知你。這一頁開著就看得到。想收到通知，要先準備一個通知程式，做法在 README。',
+  notify_gone: (f) => `找不到通知程式 ${f.program}，所以訂單等你時不會通知。把它放回去，或改用另一個。`,
   notify_tried: (f, when) => `訂單等你時由 ${f.program} 通知。設定時（${when(f.at ?? '')}）試過，之後還沒有訂單等過你。`,
   notify_sent: (f, when) => `訂單等你時由 ${f.program} 通知。最近一次：${when(f.at ?? '')}。`,
   notify_failed: (f, when) => `${f.program} 上一次通知失敗了（${when(f.at ?? '')}）。`,
   page_open: (f) => `這一頁在 ${f.address}，只有這台機器打得開。`,
   page_off: () => '這一頁被關掉了。',
-  page_closed: (f) => `這一頁打不開，連接埠 ${f.port} 有問題。`,
+  page_closed: (f) => `這一頁打不開。${f.port ? `連接埠 ${f.port} 有問題。` : '啟動服務時設定的連接埠不對。'}`,
 };
 
-// The command that puts a finding right, where one does.
-export const COMMANDS: Partial<Record<MachineFinding, string>> = {
-  agent_login: 'vigivela login',
-  login_missing: 'vigivela login',
-  login_place: 'vigivela login',
-  login_held: 'vigivela setup',
-  notify_gone: 'vigivela setup',
-  notify_failed: 'vigivela setup',
-  page_closed: 'vigivela config dashboard port 8486',
+// The command that puts a finding right, where one does. Not for a page that is closed: nobody reads this then.
+export const COMMANDS: Partial<Record<MachineFinding, (f: Facts) => string>> = {
+  wall_missing: () => 'vigivela setup',
+  agent_login: () => 'vigivela login',
+  login_missing: () => 'vigivela login',
+  login_place: () => 'vigivela login',
+  login_held: () => 'vigivela setup',
+  notify_failed: (f) => `vigivela setup --notify ${f.program?.replace(/^vigivela-notify-/, '')}`,
 };
 
 // How long ago, in the words of the language.

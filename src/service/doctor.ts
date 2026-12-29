@@ -11,7 +11,7 @@ import { SCHEMA_VERSION, type DoctorFinding, type DoctorView, type ExecutorChoic
 import { VigivelaError } from '../core/errors.ts';
 import { USAGE_CREDITS_NOTE, USAGE_CREDITS_REMEDY, type ListParams, type LoginShowResult } from '../core/protocol.ts';
 import { VERSION } from '../core/version.ts';
-import { capitalized, notifyProgram, staleWords } from '../core/words.ts';
+import { capitalized, notifyProgram, pageRemedy, staleWords } from '../core/words.ts';
 import { findProgram } from '../engine/wall.ts';
 import { CLAUDE_CODE, CLAUDE_CODE_HOSTS } from '../executor/claude-code.ts';
 import { checkClaudeLogin } from '../executor/claude-login.ts';
@@ -160,11 +160,11 @@ function noticeFinding(ctx: ServiceContext): DoctorFinding {
 
 // The page of this service (src/service/dashboard.ts). Never a problem: orders run without it.
 function dashboardFinding(ctx: ServiceContext): DoctorFinding {
-  const { status, port, address, from, detail } = ctx.dashboard.view();
+  const view = ctx.dashboard.view();
+  const { status, port, address, detail } = view;
   if (status === 'open') return named('page_open', { address: address ?? '' }, ok('dashboard', null, `The page is at ${address}. To open it: vigivela dashboard.`));
   if (status === 'off') return named('page_off', {}, ok('dashboard', null, 'The page is turned off.'));
-  const remedy = from === 'environment' ? 'Name another port in VIGIVELA_DASHBOARD of the environment the service is started with.' : 'Give the page another port: vigivela config dashboard port <number>.';
-  return named('page_closed', { port: String(port) }, found('dashboard', null, 'attention', `The page is not open. ${detail}`, remedy));
+  return named('page_closed', port === null ? {} : { port: String(port) }, found('dashboard', null, 'attention', `The page is not open. ${detail}`, pageRemedy(view)));
 }
 
 const inForce = (ctx: ServiceContext): boolean => ctx.health.containment.mode === 'bwrap' || ctx.health.containment.mode === 'srt';

@@ -5,6 +5,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { homedir, hostname, userInfo } from 'node:os';
 import { join } from 'node:path';
 import type { DashboardTicket, DashboardView } from '../core/contracts.ts';
+import { pageRemedy } from '../core/words.ts';
 
 // How long a program that opens a browser may take before it counts as started.
 const STARTED_MS = 3_000;
@@ -83,8 +84,7 @@ export function ticketWords(ticket: DashboardTicket, opened: boolean): string {
 }
 
 export function dashboardWords(view: DashboardView): string {
-  const by = view.from === 'environment' ? ' VIGIVELA_DASHBOARD in the environment of the service says so, and wins over what is set here.' : '';
-  if (view.status === 'open') return `The page is at ${view.address}.${by}\nTo open it: vigivela dashboard`;
-  if (view.status === 'off') return `The page is turned off.${by}${by ? '' : '\nTo turn it on: vigivela config dashboard port 8485'}`;
-  return `The page is not open. ${view.detail}${by}`;
+  const wins = view.from === 'environment' ? '\nThat wins over what is set here.' : '';
+  if (view.status === 'open') return `The page is at ${view.address}.\nTo open it: vigivela dashboard${view.from === 'environment' ? '\nVIGIVELA_DASHBOARD in the environment of the service names the port, and wins over what is set here.' : ''}`;
+  return `${view.status === 'off' ? 'The page is turned off.' : `The page is not open. ${view.detail}`}\n${pageRemedy(view)}${wins}`;
 }

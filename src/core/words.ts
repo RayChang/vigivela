@@ -1,5 +1,5 @@
 // Words a person reads for what the records hold: the service's sentences and the command line use the same ones.
-import type { Brief, ChangedScript, HostingService, OrderView, ProjectRemote, StalePackages } from './contracts.ts';
+import type { Brief, ChangedScript, DashboardView, HostingService, OrderView, ProjectRemote, StalePackages } from './contracts.ts';
 
 // An executor by the name a person knows it by. Where a person is to type the name, it stays as it is stored.
 export const executorName = (executor: string): string => (executor === 'claude-code' ? 'Claude Code' : executor === 'model-api' ? 'the model API' : executor === 'codex-cli' ? 'Codex CLI' : executor);
@@ -59,3 +59,9 @@ export function changeWords({ path, name, before, after }: ChangedScript): strin
   const now = after === null ? 'is gone' : `is now ${JSON.stringify(after)}`;
   return `${path}, script ${name}: ${before === null ? 'is new' : `was ${JSON.stringify(before)}`}, ${before === null ? `and ${now}` : now}`;
 }
+
+// What puts the page of the service right where it is not open, or opens it where it was turned off.
+export const pageRemedy = ({ status, from }: Pick<DashboardView, 'status' | 'from'>): string =>
+  from === 'environment'
+    ? 'VIGIVELA_DASHBOARD in the environment the service was started with says so: change it there, then vigivela service stop; the next command starts it.'
+    : `To ${status === 'off' ? 'turn it on' : 'give it another port'}: vigivela config dashboard port <number>.`;

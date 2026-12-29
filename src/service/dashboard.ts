@@ -16,6 +16,7 @@ import type { Server } from 'bun';
 import { SCHEMA_VERSION, type DashboardTicket, type DashboardView } from '../core/contracts.ts';
 import { httpStatusFor, isErrorCode, VigivelaError } from '../core/errors.ts';
 import { PAGE_METHODS, type Answer, type PageMethod } from '../core/protocol.ts';
+import { pageRemedy } from '../core/words.ts';
 
 // "VGVL" on the keys of a phone.
 export const DEFAULT_PORT = 8485;
@@ -25,13 +26,16 @@ const MAX_BYTES = 1024 * 1024;
 // Bun ends a connection that is silent for ten seconds, and some answers ask the agents' programs first.
 const SILENT_SECONDS = 120;
 const SENT_MS = 200;
+// How long the answers under way are waited for when the port is given up. Those that take longer do not arrive.
+const GRACE_MS = 1_000;
 const LAUNCH = /^dashboard-[\w-]+\.html$/;
 export const KEY_HEADER = 'vigivela-key';
 
-// The port the page is to have, 0 for none, and who says so.
+// The port the page is to have, 0 for none, and who says so. `wrong`: what was said is no port.
 export interface DashboardPort {
   port: number;
   from: DashboardView['from'];
+  wrong?: string;
 }
 
 // The service's environment wins whenever it is set, as it does for the wall's directories; then the machine's settings.
@@ -39,7 +43,7 @@ export function dashboardPort(env: NodeJS.ProcessEnv, set: number | null): Dashb
   const named = env.VIGIVELA_DASHBOARD;
   if (named !== undefined && named !== '') {
     const port = named === 'off' ? 0 : /^\d{4,5}$/.test(named) ? Number(named) : NaN;
-    if (!(port === 0 || (port >= 1024 && port <= 65535))) throw new VigivelaError('invalid_request', `VIGIVELA_DASHBOARD is "off" or the port of the page, from 1024 to 65535, not "${named}".`);
+    if (!(port === 0 || (port >= 1024 && port <= 65535))) return { port: 0, from: 'environment', wrong: `VIGIVELA_DASHBOARD is "off" or a port from 1024 to 65535, not "${named}".` };
     return { port, from: 'environment' };
   }
   return set === null ? { port: DEFAULT_PORT, from: 'default' } : { port: set, from: 'machine' };
@@ -93,7 +97,11 @@ export class Dashboard {
   private failed: { status: 'taken' | 'failed'; detail: string } | null = null;
   // By the digest of the ticket.
   private readonly tickets = new Map<string, { expires: number; file: string; timer: ReturnType<typeof setTimeout> }>();
+  // What the service is asked for now. A request that is still being sent is not among them: whoever sends it decides
+  // how long that takes, and needs no key for it.
   private readonly underWay = new Set<Promise<unknown>>();
+  // One change of the port after the other: each finds the one before it done.
+  private turn: Promise<void> = Promise.resolve();
   private stopped = false;
 
   constructor(o: DashboardOptions) {
@@ -104,12 +112,20 @@ export class Dashboard {
 
   // Open the page at the port it is to have now; nothing changes where it has it already. Never throws: a port that is
   // taken does not stop the service, and the page does not move to another, as nobody would find it there.
-  async settle(): Promise<void> {
+  settle(): Promise<void> {
+    this.turn = this.turn.then(() => this.reach());
+    return this.turn;
+  }
+
+  private async reach(): Promise<void> {
     if (this.stopped) return;
-    const { port } = this.o.port();
-    if (this.open?.port === port) return;
+    if (this.open !== null && this.open.port === this.o.port().port) return;
     await this.close();
+    if (this.stopped) return;
+    // Asked again: it may have been changed while the old port was given up.
+    const { port, wrong } = this.o.port();
     this.failed = null;
+    if (wrong !== undefined) return this.o.log(`dashboard: not opened: ${wrong}`);
     if (port === 0) return this.o.log('dashboard: turned off');
     try {
       this.open = { server: this.listen(port), port, key: secret() };
@@ -131,18 +147,18 @@ export class Dashboard {
   }
 
   view(): DashboardView {
-    const { port, from } = this.o.port();
+    const { port, from, wrong } = this.o.port();
     const at = { schemaVersion: SCHEMA_VERSION, port: port === 0 ? null : port, from } as const;
+    if (wrong !== undefined) return { ...at, status: 'failed', address: null, detail: wrong };
     if (port === 0) return { ...at, status: 'off', address: null, detail: null };
-    if (this.open) return { ...at, status: 'open', address: `http://${ADDRESS}:${port}/`, detail: null };
+    if (this.open?.port === port) return { ...at, status: 'open', address: `http://${ADDRESS}:${port}/`, detail: null };
     return { ...at, status: this.failed?.status ?? 'failed', address: null, detail: this.failed?.detail ?? 'The page is not open.' };
   }
 
   ticket(): DashboardTicket {
     if (this.open === null) {
-      const { status, port, from, detail } = this.view();
-      const change = from === 'environment' ? 'The environment of the service says so (VIGIVELA_DASHBOARD).' : `To ${status === 'off' ? 'turn it on' : 'give it another port'}: vigivela config dashboard port <number>.`;
-      throw new VigivelaError('dashboard_unavailable', `${status === 'off' ? 'The page is turned off.' : `The page is not open. ${detail}`} ${change}`, { status, port });
+      const view = this.view();
+      throw new VigivelaError('dashboard_unavailable', `${view.status === 'off' ? 'The page is turned off.' : `The page is not open. ${view.detail}`} ${pageRemedy(view)}`, { status: view.status, port: view.port });
     }
     const { port } = this.open;
     const value = secret();
@@ -157,10 +173,12 @@ export class Dashboard {
     return { schemaVersion: SCHEMA_VERSION, address, file, port, expiresAt: new Date(expires).toISOString() };
   }
 
-  // No request is taken any more; those under way get their answer first.
+  // No request is taken any more. It ends when nothing asks the service for anything here, as its database is closed next.
   async stop(): Promise<void> {
     this.stopped = true;
+    await this.turn;
     await this.close();
+    await Promise.allSettled([...this.underWay]);
   }
 
   private now(): number {
@@ -173,7 +191,7 @@ export class Dashboard {
     this.open = null;
     for (const id of [...this.tickets.keys()]) this.take(id);
     if (!was) return;
-    await Promise.allSettled([...this.underWay]);
+    if (this.underWay.size > 0) await Promise.race([Promise.allSettled([...this.underWay]), Bun.sleep(GRACE_MS)]);
     // Their answers are on their way; a browser that does not read them does not hold the port.
     for (let waited = 0; was.server.pendingRequests > 0 && waited < SENT_MS; waited += 10) await Bun.sleep(10);
     // At once, not by a plain stop() first: after one, Bun 1.3.14 goes on answering the connections that are open.
@@ -197,11 +215,7 @@ export class Dashboard {
       development: false,
       idleTimeout: SILENT_SECONDS,
       maxRequestBodySize: MAX_BYTES,
-      fetch: (request) => {
-        const answer = this.respond(request);
-        this.underWay.add(answer);
-        return answer.finally(() => this.underWay.delete(answer));
-      },
+      fetch: (request) => this.respond(request),
       error: () => json(refusal('invalid_request', 'The request could not be read.'), 400),
     });
   }
@@ -229,7 +243,11 @@ export class Dashboard {
     if (method === undefined) return json(refusal('invalid_request', 'The page cannot ask for this.'), 404);
     const params = await body(request);
     if (params === undefined) return json(refusal('invalid_request', 'The request must be JSON.'), 400);
-    const answer = await this.o.answer(method, params);
+    // The key was good when the request began; its body may have taken until after the port was given up.
+    if (this.open !== open) return json(refusal('service_unavailable', 'The page is being closed.'), 503);
+    const asked = this.o.answer(method, params);
+    this.underWay.add(asked);
+    const answer = await asked.finally(() => this.underWay.delete(asked));
     return json(answer, answer.ok ? 200 : isErrorCode(answer.error.code) ? httpStatusFor(answer.error.code) : 500);
   }
 

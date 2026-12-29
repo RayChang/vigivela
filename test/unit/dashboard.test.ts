@@ -3,6 +3,7 @@
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
 import { join } from 'node:path';
 import { browserFor, fromElsewhere, macBrowserIn } from '../../src/cli/dashboard.ts';
 import { VigivelaError } from '../../src/core/errors.ts';
@@ -28,12 +29,12 @@ async function page(port = freePort()) {
   writeFileSync(join(dir, 'index'), '<p>the page');
   writeFileSync(join(dir, 'js'), 'let x');
   const asked: [string, unknown][] = [];
-  const state = { port, now: Date.now(), answer: { ok: true, result: { is: 'answered' } } as Answer | Promise<Answer> };
+  const state = { port, wrong: null as string | null, now: Date.now(), answer: { ok: true, result: { is: 'answered' } } as Answer | Promise<Answer> };
   const files = { '/': { path: join(dir, 'index'), type: 'text/html' }, '/page.js': { path: join(dir, 'js'), type: 'text/javascript' } };
   const dashboard = new Dashboard({
     files,
     dir,
-    port: () => ({ port: state.port, from: 'machine' }),
+    port: () => ({ port: state.port, from: 'machine', ...(state.wrong === null ? {} : { wrong: state.wrong }) }),
     answer: async (method, params) => (asked.push([method, params]), state.answer),
     log: () => {},
     now: () => state.now,
@@ -163,6 +164,60 @@ test('a port another program has is named, tried before it is kept, and taken on
   assert.equal(p.dashboard.view().status, 'open');
 });
 
+test('whoever sends a request without ever ending it holds neither a change of the port nor the stop', async () => {
+  const p = await page();
+  const from = p.state.port;
+  const key = await p.enter();
+  const half = async (path: string): Promise<void> => {
+    const socket = connect(p.state.port, '127.0.0.1');
+    socket.on('error', () => {});
+    await new Promise<void>((done) => socket.write(`POST ${path} HTTP/1.1\r\nHost: 127.0.0.1:${p.state.port}\r\n${KEY_HEADER}: ${key}\r\nContent-Length: 100\r\n\r\n{`, () => done()));
+    const more = setInterval(() => socket.write(' '), 20);
+    socket.on('close', () => clearInterval(more));
+  };
+  await half('/api/enter');
+  await half('/api/ask/projects.list');
+  const begun = performance.now();
+  p.state.port = freePort();
+  await p.dashboard.settle();
+  await assert.rejects(fetch(`http://127.0.0.1:${from}/`));
+  await half('/api/enter');
+  await p.dashboard.stop();
+  assert.ok(performance.now() - begun < 2_000);
+  assert.deepEqual(p.asked, []);
+});
+
+test('of two changes at once the last one holds, and none opens a port after the stop', async () => {
+  const p = await page();
+  let give = (_: Answer): void => {};
+  p.state.answer = new Promise((done) => (give = done));
+  const underWay = p.post('/api/ask/projects.list', {}, { [KEY_HEADER]: await p.enter() });
+  await waitFor('the request to arrive', async () => p.asked.length === 1 || undefined);
+  const [second, third] = [freePort(), freePort()];
+  p.state.port = second;
+  const one = p.dashboard.settle();
+  p.state.port = 0;
+  const two = p.dashboard.settle();
+  give({ ok: true, result: null });
+  await Promise.all([underWay, one, two]);
+  assert.equal(p.dashboard.view().status, 'off');
+  await assert.rejects(fetch(`http://127.0.0.1:${second}/`));
+
+  p.state.port = third;
+  const late = p.dashboard.settle();
+  await Promise.all([p.dashboard.stop(), late]);
+  await assert.rejects(fetch(`http://127.0.0.1:${third}/`));
+});
+
+test('a value that is no port keeps the page closed and says so, and stops nothing', async () => {
+  const p = await page();
+  p.state.port = 0;
+  p.state.wrong = 'VIGIVELA_DASHBOARD is "off" or a port from 1024 to 65535, not "80".';
+  await p.dashboard.settle();
+  assert.deepEqual([p.dashboard.view().status, p.dashboard.view().port, p.dashboard.view().detail], ['failed', null, p.state.wrong]);
+  assert.throws(() => p.dashboard.ticket(), /The page is not open\. VIGIVELA_DASHBOARD is "off" or a port/);
+});
+
 test('files a killed service left to lead a browser here are removed, and nothing else', async () => {
   const dir = await makeTempDir('page-');
   for (const name of ['dashboard-abc_-1.html', 'vigivela.sock', 'dashboard.html', 'other-dashboard-a.html']) writeFileSync(join(dir, name), '');
@@ -170,13 +225,13 @@ test('files a killed service left to lead a browser here are removed, and nothin
   assert.deepEqual(readdirSync(dir).sort(), ['dashboard.html', 'other-dashboard-a.html', 'vigivela.sock']);
 });
 
-test('the environment of the service names the port before the machine does, and a value that is none is refused', () => {
+test('the environment of the service names the port before the machine does, and a value that is none is named', () => {
   assert.deepEqual(dashboardPort({}, null), { port: DEFAULT_PORT, from: 'default' });
   assert.deepEqual(dashboardPort({ VIGIVELA_DASHBOARD: '' }, 9000), { port: 9000, from: 'machine' });
   assert.deepEqual(dashboardPort({}, 0), { port: 0, from: 'machine' });
   assert.deepEqual(dashboardPort({ VIGIVELA_DASHBOARD: 'off' }, 9000), { port: 0, from: 'environment' });
   assert.deepEqual(dashboardPort({ VIGIVELA_DASHBOARD: '9001' }, 9000), { port: 9001, from: 'environment' });
-  for (const value of ['on', '80', '0', '65536', '9001x', '-9001']) assert.throws(() => dashboardPort({ VIGIVELA_DASHBOARD: value }, null), /VIGIVELA_DASHBOARD/, value);
+  for (const value of ['on', '80', '0', '65536', '9001x', '-9001']) assert.match(dashboardPort({ VIGIVELA_DASHBOARD: value }, 9000).wrong ?? '', /VIGIVELA_DASHBOARD is "off" or a port/, value);
 });
 
 test('the browser is opened only where the person sits, and on a Mac the one they chose', () => {

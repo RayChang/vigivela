@@ -155,6 +155,11 @@ function Sync({ trouble, read, words }: { trouble: 'out' | 'lost' | { said: stri
   return <span className="sync bad"><Icon name="alert" size={15} />{typeof trouble === 'object' ? trouble.said : words.lost}</span>;
 }
 
+// A new ticket pasted into a tab that is open already changes nothing but the end of its address, which loads nothing.
+addEventListener('hashchange', () => {
+  if (location.hash.startsWith('#ticket=')) location.reload();
+});
+
 void enter()
   .catch(() => false)
   .then((letIn) => createRoot(document.getElementById('root') as HTMLElement).render(<StrictMode><App letIn={letIn} /></StrictMode>));
