@@ -12,17 +12,19 @@ const MANAGERS: [string, string][] = [
   ['yarn.lock', 'yarn'],
   ['package-lock.json', 'npm'],
 ];
-// A package that asks for one of these draws a page; one that only answers requests has a `dev` as well.
-const DRAWS = ['react-dom', 'preact', 'vue', 'svelte', 'solid-js', 'lit', '@angular/core', 'astro', 'next', 'nuxt'];
+// Programs that serve a page. A package that only answers requests or is only compiled has a `dev` as well, so what it
+// starts tells them apart, as far as a proposal needs.
+const SERVES = /(?:^|[\s/"'])(?:vite(?!\s+(?:build|optimize))|next|nuxi?t?|astro|react-router|remix|svelte-kit|vinxi|gatsby|parcel|rsbuild|react-scripts|vue-cli-service|webpack-dev-server|webpack\s+serve|rspack\s+serve|ng\s+serve|eleventy|storybook)(?=$|[\s"':])/;
 
-// How far the folders are looked through.
-const MOST_DEEP = 4;
+// How far the folders are looked through; what is built or fetched is passed over.
+const DEEP = { named: 4, unnamed: 2 };
 const MOST_FOLDERS = 2_000;
+const PASSED_OVER = new Set(['node_modules', 'dist', 'build', 'out', 'coverage', 'vendor', 'target']);
 
 export interface PageCommands {
-  // The project's own, else the only one there is, else the only one of a package that draws a page.
+  // The project's own, else the only one that serves a page as far as its script tells.
   proposed: string | null;
-  // The project's own first, then those of packages that draw a page.
+  // All of them: the project's own first, then those that serve a page, then the others.
   found: string[];
 }
 
@@ -45,23 +47,32 @@ function parsed(text: string | null, parse: (text: string) => unknown): Record<s
 
 const packageAt = (dir: string): Record<string, unknown> => parsed(readAt(join(dir, 'package.json')), JSON.parse);
 const managerOf = (dir: string): string | undefined => MANAGERS.find(([lock]) => existsSync(join(dir, lock)))?.[1];
-const quoted = (path: string): string => (/^[\w./@+-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`);
+// As a shell takes it; `cd` would read a leading dash as an option.
+const placed = (dir: string): string => {
+  const path = dir.startsWith('-') ? `./${dir}` : dir;
+  return /^[\w./@+-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`;
+};
 
-function scriptOf({ scripts }: Record<string, unknown>): string | undefined {
-  return isRecord(scripts) ? SCRIPTS.find((name) => typeof scripts[name] === 'string') : undefined;
+function scriptOf({ scripts }: Record<string, unknown>): { name: string; runs: string } | undefined {
+  if (!isRecord(scripts)) return undefined;
+  for (const name of SCRIPTS) {
+    const runs = scripts[name];
+    if (typeof runs === 'string') return { name, runs };
+  }
+  return undefined;
 }
 
-// The folders with a package.json, relative to the project; what is installed and what is hidden is passed over.
-function packagesIn(root: string): string[] {
+// The folders with a package.json, relative to the project. One whose name holds what no terminal shows is passed over.
+function packagesIn(root: string, most: number): string[] {
   const packages: string[] = [];
   let seen = 0;
   let level = [''];
-  for (let deep = 0; deep < MOST_DEEP; deep += 1) {
+  for (let deep = 0; deep < most; deep += 1) {
     const next: string[] = [];
     for (const at of level) {
       let entries: string[] = [];
       try {
-        entries = readdirSync(join(root, at), { withFileTypes: true }).filter((e) => e.isDirectory() && e.name !== 'node_modules' && !e.name.startsWith('.')).map((e) => e.name);
+        entries = readdirSync(join(root, at), { withFileTypes: true }).filter((e) => e.isDirectory() && !PASSED_OVER.has(e.name) && !e.name.startsWith('.') && !/\p{C}/u.test(e.name)).map((e) => e.name);
       } catch {
         // One that may not be read has nothing to propose.
       }
@@ -77,31 +88,33 @@ function packagesIn(root: string): string[] {
   return packages;
 }
 
-// The packages the project names as its own; where it names none, those in the folders directly in it.
-function memberOf(root: string, own: Record<string, unknown>): (dir: string) => boolean {
+// What the project names as its packages. Its tools hold a pattern against the path of a package.json, and strip a leading
+// slash.
+function patternsOf(root: string, own: Record<string, unknown>): string[] {
   const { workspaces } = own;
   const named = [isRecord(workspaces) ? workspaces.packages : workspaces, parsed(readAt(join(root, 'pnpm-workspace.yaml')), Bun.YAML.parse).packages];
-  const patterns = named.flatMap((list) => (Array.isArray(list) ? list.filter((p): p is string => typeof p === 'string') : [])).map((p) => p.replace(/^(!?)(?:\.\/)+/, '$1').replace(/\/+$/, ''));
-  if (patterns.length === 0) return (dir) => !dir.includes('/');
+  return named.flatMap((list) => (Array.isArray(list) ? list.filter((p): p is string => typeof p === 'string') : [])).map((p) => `${p.replace(/^(!?)\.?\/+/, '$1').replace(/\/+$/, '')}/package.json`);
+}
+
+// The packages of the project: those it names, else every one in the folders near its root.
+function membersOf(root: string, own: Record<string, unknown>): string[] {
+  const patterns = patternsOf(root, own);
+  if (patterns.length === 0) return packagesIn(root, DEEP.unnamed);
   const globs = (out: boolean): Bun.Glob[] => patterns.filter((p) => p.startsWith('!') === out).map((p) => new Bun.Glob(p.replace(/^!/, '')));
   const [into, out] = [globs(false), globs(true)];
-  return (dir) => into.some((g) => g.match(dir)) && !out.some((g) => g.match(dir));
+  return packagesIn(root, DEEP.named).filter((dir) => into.some((g) => g.match(`${dir}/package.json`)) && !out.some((g) => g.match(`${dir}/package.json`)));
 }
 
 export function pageCommandsOf(root: string): PageCommands {
   const own = packageAt(root);
   const manager = managerOf(root) ?? 'npm';
   const script = scriptOf(own);
-  const first = script === undefined ? [] : [`${manager} run ${script}`];
-  const packages = packagesIn(root).filter(memberOf(root, own)).flatMap((dir) => {
-    const has = packageAt(join(root, dir));
-    const name = scriptOf(has);
-    if (name === undefined) return [];
-    const draws = [has.dependencies, has.devDependencies].some((asks) => isRecord(asks) && DRAWS.some((library) => Object.hasOwn(asks, library)));
-    return [{ command: `cd ${quoted(dir)} && ${managerOf(join(root, dir)) ?? manager} run ${name}`, draws }];
+  const first = script === undefined ? [] : [`${manager} run ${script.name}`];
+  const members = membersOf(root, own).flatMap((dir) => {
+    const has = scriptOf(packageAt(join(root, dir)));
+    return has === undefined ? [] : [{ command: `cd ${placed(dir)} && ${managerOf(join(root, dir)) ?? manager} run ${has.name}`, serves: SERVES.test(has.runs) }];
   });
-  const drawing = packages.filter((p) => p.draws).map((p) => p.command);
-  const others = packages.filter((p) => !p.draws).map((p) => p.command);
-  const found = [...first, ...drawing, ...others];
-  return { proposed: first[0] ?? (found.length === 1 ? found[0] : drawing.length === 1 ? drawing[0] : null) ?? null, found };
+  const serving = members.filter((m) => m.serves).map((m) => m.command);
+  const others = members.filter((m) => !m.serves).map((m) => m.command);
+  return { proposed: first[0] ?? (serving.length === 1 ? serving[0] : null) ?? null, found: [...first, ...serving, ...others] };
 }

@@ -3,7 +3,7 @@ import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import type { ChecksTried, FoundCheck, MachineConnection, ProgramFound, TriedCheck } from '../../src/core/contracts.ts';
 import type { AddingLook } from '../../src/core/page-views.ts';
-import { executorSent, initCommand, initSent, NOTHING_PICKED, planOf, policySent, stepsTo, waysOf } from '../../src/web/adding/plan.ts';
+import { executorSent, initCommand, initSent, isAnswered, NOTHING_PICKED, planOf, policySent, stepsTo, waysOf } from '../../src/web/adding/plan.ts';
 import { checkRows } from '../../src/web/adding/trying.ts';
 
 const connection = (executor: MachineConnection['executor'], status: MachineConnection['status'], billingSource: string | null): MachineConnection => ({ executor, status, billingSource, program: executor, version: '1', detail: null });
@@ -56,6 +56,17 @@ test('the branches to choose from are there wherever results have one of their o
   assert.deepEqual(planOf(look(), NOTHING_PICKED).branches, ['feature/basket', 'main']);
   assert.deepEqual(planOf(look({ offer: { repository: { status: 'unusable', reason: 'The main line was not found.' }, remotes: [] } }), NOTHING_PICKED).branches, ['feature/basket', 'main']);
   assert.deepEqual(planOf(look(), { ...NOTHING_PICKED, way: 'directory' }).branches, []);
+});
+
+test('nothing is added while the chosen main line has no answer or cannot be used', () => {
+  const [seen, unusable] = [look(), look({ offer: { repository: { status: 'unusable', reason: 'x' }, remotes: [] } })];
+  const plan = planOf(seen, NOTHING_PICKED);
+  assert.deepEqual([isAnswered(seen, null, plan), isAnswered(seen, 'main', plan)], [true, true]);
+  // What is shown is of the branch before.
+  assert.equal(isAnswered(null, 'gone', plan), false);
+  assert.equal(isAnswered(unusable, 'old', planOf(unusable, NOTHING_PICKED)), false);
+  // None was chosen: the project can be added as it is, as `vigivela init` does.
+  assert.equal(isAnswered(unusable, null, planOf(unusable, NOTHING_PICKED)), true);
 });
 
 test('straight into the folder there is no page, no main line and no working by itself', () => {

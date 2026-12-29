@@ -495,6 +495,9 @@ export function parseInitParams(raw: unknown): InitParams {
 
 const MAX_PAGE_CHARS = 500;
 
+// A name git would take for an option, or for more than a branch, is no branch.
+export const isBranchName = (name: string): boolean => /^[^-\s~^:?*[\\][^\s~^:?*[\\]*$/.test(name) && name.length <= 255;
+
 // Where results are to go, as an init asks for it. A client that knows nothing of it leaves both out.
 function parseDeliver(obj: Record<string, unknown>): Pick<InitParams, 'deliver' | 'mainLine' | 'remote' | 'service' | 'makeRepository' | 'page' | 'with'> {
   const deliver = obj.deliver ?? null;
@@ -502,8 +505,7 @@ function parseDeliver(obj: Record<string, unknown>): Pick<InitParams, 'deliver' 
   const mainLine = optionalStr(obj, 'mainLine');
   // A preview may name one, to be told what there is to choose from with it.
   if (mainLine !== null && obj.mode !== 'preview' && deliver !== 'branch' && deliver !== 'request') throw invalid('"mainLine" belongs to "deliver": "branch" or "request".');
-  // A name git would take for an option, or for more than a branch, is no branch.
-  const named = (name: string | null): boolean => name === null || (/^[^-\s~^:?*[\\][^\s~^:?*[\\]*$/.test(name) && name.length <= 255);
+  const named = (name: string | null): boolean => name === null || isBranchName(name);
   if (!named(mainLine)) throw invalid('"mainLine" must be the name of a branch.');
   const remote = optionalStr(obj, 'remote');
   if (!named(remote)) throw invalid('"remote" must be the name of a remote.');

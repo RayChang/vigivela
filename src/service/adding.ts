@@ -8,6 +8,7 @@ import { VigivelaError } from '../core/errors.ts';
 import { guessedService } from '../core/hosting.ts';
 import type { ProjectId } from '../core/ids.ts';
 import type { AddingLook, FolderList, FolderView } from '../core/page-views.ts';
+import { isBranchName } from '../core/protocol.ts';
 import { digestOf } from '../core/workspace.ts';
 import { parseRemoteUrl, serviceOf, sshHost } from '../engine/remote.ts';
 import { branchesHere, git } from '../engine/repository.ts';
@@ -178,7 +179,7 @@ export async function lookAtFolder(ctx: ServiceContext, asked: { path: string; m
     asking && readPolicyFile(root).status === 'missing'
       ? { byItself: { digest: byItself.digest, rules: byItself.rules }, asking: { digest: asking.digest, rules: asking.rules } }
       : null;
-  return { preview, branches: await branchesHere(root), connections: list, machineDefault: handleMachineShow(ctx).defaultExecutor, wallInForce: ctx.engine.wallInForce(), rules };
+  return { preview, branches: (await branchesHere(root)).filter(isBranchName), connections: list, machineDefault: handleMachineShow(ctx).defaultExecutor, wallInForce: ctx.engine.wallInForce(), rules };
 }
 
 // --- The checks that passed -------------------------------------------------------

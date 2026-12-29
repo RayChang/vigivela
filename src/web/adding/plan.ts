@@ -134,6 +134,10 @@ export function planOf(look: AddingLook, picked: Picked): Plan {
   };
 }
 
+// Whether the main line that was chosen is what the page shows. The answer about it may not be there, or never come, while
+// the one about the branch before stays in sight; and a branch that cannot be used leaves no way to choose.
+export const isAnswered = (answer: AddingLook | null, mainLine: string | null, plan: Plan | null): boolean => answer !== null && (mainLine === null || plan?.way != null);
+
 // The parameters of `project.init`, of the folder that was looked at.
 export function initSent(look: AddingLook, plan: Plan, picked: Picked): Record<string, unknown> {
   const { way } = plan;

@@ -73,7 +73,7 @@ const en = {
   notInstalled: (name: string) => `${name} is not installed on this machine.`,
   trouble: (name: string) => `${name} is here and did not do what is needed:`,
   shut: (name: string) => `${name} is logged in, and the service cannot read the login`,
-  unreadable: 'That is so where Vigivela’s service was started over SSH: the system keeps its keychain shut then. Start it again from a terminal on the machine itself, while no order is at work. This page then opens anew:',
+  unreadable: 'The system’s keychain is shut to the service, as on a Mac where the service was started over SSH. Start it again from a terminal on the machine itself, while no order is at work. This page then opens anew:',
   adds: {
     gh: 'With it, each pull request is opened for you (with git alone you send it from a page that is filled in already), one closed there is noticed, and that of a cancelled order is closed.',
     glab: 'With it, a merge request closed there is noticed, and that of a cancelled order is closed. Git alone opens them by the push.',
@@ -89,7 +89,7 @@ const en = {
   pageAsk: 'Which command starts it, so that you can look at a result?',
   pageLabel: 'Command',
   pageHint: 'Leave it empty for a project without a page.',
-  pageNotFound: 'No package.json here, those of its packages included, has a script named dev, start, preview or serve. Write the command yourself, or leave it empty for a project without a page.',
+  pageNotFound: 'No command was found: the package.json here and those of its packages were looked through for a script named dev, start, preview or serve. Write it yourself, or leave it empty for a project without a page.',
   // Who
   who: 'Who does the work',
   whoAsk: 'Which AI, and who pays?',
@@ -227,7 +227,7 @@ const zh: typeof en = {
   notInstalled: (name) => `這台機器沒有安裝 ${name}。`,
   trouble: (name) => `${name} 在這台機器上，但沒有做到需要的事：`,
   shut: (name) => `${name} 有登入帳號，但 Vigivela 的服務讀不到登入資料`,
-  unreadable: '如果服務是從遠端（SSH）啟動的，就會這樣：系統的鑰匙圈那時是鎖著的。請在沒有訂單進行時，到這台機器自己的終端機重新啟動服務，這個頁面會重新打開：',
+  unreadable: '系統的鑰匙圈對服務是鎖著的，例如 Mac 上的服務是從遠端（SSH）啟動時。請在沒有訂單進行時，到這台機器自己的終端機重新啟動服務，這個頁面會重新打開：',
   adds: {
     gh: '有了它，合併請求會自動幫你開好（只用 Git 時，要從填好內容的網頁自己送出）、在那裡被關掉會知道，取消訂單時也會一併關掉。',
     glab: '有了它，合併請求在那裡被關掉會知道，取消訂單時也會一併關掉。只用 Git 時，推送就會開好合併請求。',
@@ -242,7 +242,7 @@ const zh: typeof en = {
   pageAsk: '用哪個指令啟動它，好讓你查看成果？',
   pageLabel: '指令',
   pageHint: '專案沒有網頁就留空。',
-  pageNotFound: '這裡的 package.json（包含各個子專案的）都沒有 dev、start、preview 或 serve 這幾個腳本。可以自己寫指令；專案沒有網頁就留空。',
+  pageNotFound: '沒有找到指令：看過這裡和各個子專案的 package.json，找的是 dev、start、preview 和 serve 這幾個腳本。可以自己寫；專案沒有網頁就留空。',
   who: '誰來做',
   whoAsk: '由哪個 AI 做，誰付錢？',
   paidBy: (payer) => `由${payer}付費`,

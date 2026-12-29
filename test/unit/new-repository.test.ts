@@ -109,22 +109,23 @@ test('the command that starts a page is read from package.json and the file of t
   assert.deepEqual(pageCommandsOf(await project({ 'package.json': '{' })), { proposed: null, found: [] });
 });
 
-test('the page of a project with several packages is found in them: the one that draws a page is proposed, and all are named', async () => {
+test('the page of a project with several packages is found in them: the one that serves a page is proposed, and all are named', async () => {
   const of = (scripts: object, more: object = {}): string => JSON.stringify({ scripts, ...more });
-  const apps = { 'apps/api/package.json': of({ dev: 'x' }), 'apps/web/package.json': of({ build: 'x', dev: 'y' }, { dependencies: { 'react-dom': '1' } }), 'packages/ui/package.json': of({ start: 'x' }), 'tools/own/package.json': of({ dev: 'x' }) };
+  const apps = { 'apps/api/package.json': of({ dev: 'x' }), 'apps/web/package.json': of({ build: 'x', dev: 'vite --port 3000' }), 'packages/ui/package.json': of({ start: 'tsc -w' }, { devDependencies: { 'react-dom': '1', vite: '1' } }), 'tools/own/package.json': of({ dev: 'vite build --watch' }) };
   const found = async (files: Record<string, string>) => pageCommandsOf(await project(files));
 
   assert.deepEqual(await found({ ...apps, 'package.json': of({ test: 'x' }, { workspaces: ['apps/*', './packages/*/'] }), 'bun.lock': '' }), {
     proposed: 'cd apps/web && bun run dev',
     found: ['cd apps/web && bun run dev', 'cd apps/api && bun run dev', 'cd packages/ui && bun run start'],
   });
-  assert.deepEqual((await found({ ...apps, 'package.json': of({}, { workspaces: { packages: ['apps/*', '!apps/web'] } }) })), { proposed: 'cd apps/api && npm run dev', found: ['cd apps/api && npm run dev'] });
+  assert.deepEqual((await found({ ...apps, 'package.json': of({}, { workspaces: { packages: ['/apps/**', '!**/web/**'] } }) })), { proposed: null, found: ['cd apps/api && npm run dev'] });
   assert.deepEqual((await found({ ...apps, 'package.json': of({}), 'pnpm-workspace.yaml': 'packages:\n  - "tools/**"\n', 'pnpm-lock.yaml': '' })).found, ['cd tools/own && pnpm run dev']);
   // The project's own command goes first, as it may start them all.
   assert.deepEqual(await found({ ...apps, 'package.json': of({ dev: 'x' }, { workspaces: ['apps/*'] }) }), { proposed: 'npm run dev', found: ['npm run dev', 'cd apps/web && npm run dev', 'cd apps/api && npm run dev'] });
-  // Two that could be it and nothing that tells them apart: none is proposed.
-  const two = { 'one/package.json': of({ dev: 'x' }), 'the other/package.json': of({ dev: 'x' }), 'the other/yarn.lock': '', 'node_modules/a/package.json': of({ dev: 'x' }), '.hidden/package.json': of({ dev: 'x' }) };
-  assert.deepEqual(await found(two), { proposed: null, found: ['cd one && npm run dev', "cd 'the other' && yarn run dev"] });
+  // It names no packages: those near its root. Two that serve a page, and nothing that tells them apart: none is proposed.
+  const near = { '-P/package.json': of({ dev: 'next dev' }), 'my apps/web/package.json': of({ dev: 'bunx astro dev' }), 'my apps/web/yarn.lock': '' };
+  const passed = Object.fromEntries(['node_modules/a', '.hidden', 'dist', 'one/two/three', 'a\u001b[2Jb'].map((dir) => [`${dir}/package.json`, of({ dev: 'vite' })]));
+  assert.deepEqual(await found({ ...near, ...passed }), { proposed: null, found: ['cd ./-P && npm run dev', "cd 'my apps/web' && yarn run dev"] });
 });
 
 test('init proposes what was chosen before, else the first remote, else this machine', () => {

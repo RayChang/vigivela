@@ -10,7 +10,7 @@ import { AGENTS, type Language, type Words } from '../words.ts';
 import { ADDING_WORDS, type AddingWords } from '../words/adding.ts';
 import { After, type Part } from './after.tsx';
 import { Chooser } from './chooser.tsx';
-import { executorCommand, executorSent, folderName, initCommand, initSent, NOTHING_PICKED, planOf, policySent, type Picked, type Plan } from './plan.ts';
+import { executorCommand, executorSent, folderName, initCommand, initSent, isAnswered, NOTHING_PICKED, type Picked, type Plan, planOf, policySent } from './plan.ts';
 import { Alone, Checks, Documents, PageCommand, Program, Results, Row, Who } from './rows.tsx';
 
 interface Looked extends Asked<AddingLook> {
@@ -119,7 +119,7 @@ export function Adding({ words, language }: { projects: ProjectOverview[]; words
           </>
         )}
       </div>
-      <Side look={look} looking={asked?.data == null && trouble === null} plan={plan} picked={picked} added={added} root={root} own={own} words={words} onAdded={setAdded} />
+      <Side look={look} looking={asked?.data == null && trouble === null} answered={isAnswered(asked?.data ?? null, mainLine, plan)} plan={plan} picked={picked} added={added} root={root} own={own} words={words} onAdded={setAdded} />
       <Chooser open={choosing} from={root === null ? null : root} own={own} onClose={() => setChoosing(false)} onChoose={choose} />
     </div>
   );
@@ -143,7 +143,7 @@ function summary(plan: Plan, root: string, own: AddingWords): [string, string][]
   return rows;
 }
 
-function Side({ look, looking, plan, picked, added, root, own, words, onAdded }: { look: AddingLook | null; looking: boolean; plan: Plan | null; picked: Picked; added: Added | null; root: string | null; own: AddingWords; words: Words; onAdded: (added: Added) => void }): ReactNode {
+function Side({ look, looking, answered, plan, picked, added, root, own, words, onAdded }: { look: AddingLook | null; looking: boolean; answered: boolean; plan: Plan | null; picked: Picked; added: Added | null; root: string | null; own: AddingWords; words: Words; onAdded: (added: Added) => void }): ReactNode {
   const mayAct = useStanding()?.mayAct !== false;
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<{ root: string; said: string } | null>(null);
@@ -188,7 +188,7 @@ function Side({ look, looking, plan, picked, added, root, own, words, onAdded }:
           <p className="dim">{ready ? own.unchanged : own.thenProposed}</p>
           {ready && <dl>{summary(plan, look.preview.root, own).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
           {mayAct ? (
-            <button type="button" className="act act-main" disabled={!ready || behind || busy} onClick={() => void submit()}>{busy ? <><Spin />{own.adding}</> : behind ? <><Spin />{own.reading}</> : own.submit}</button>
+            <button type="button" className="act act-main" disabled={!ready || !answered || busy} onClick={() => void submit()}>{busy ? <><Spin />{own.adding}</> : behind ? <><Spin />{own.reading}</> : own.submit}</button>
           ) : (
             <>
               <p>{own.onlyShows}</p>

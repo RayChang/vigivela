@@ -118,8 +118,8 @@ export function Results(props: RowProps & { mainLine: string | null; onMainLine:
         <label className="picker">
           <b>{own.mainLine}</b>
           <span>
-            <select value={line ?? ''} onChange={(e) => onMainLine(e.target.value)}>
-              {line === null && <option value="" disabled>{own.mainLineChoose}</option>}
+            <select value={line ?? ''} onChange={(e) => onMainLine(e.target.value || null)}>
+              {plan.mainLine === null && <option value="">{own.mainLineChoose}</option>}
               {plan.branches.map((name) => <option key={name} value={name}>{name === offer?.otherBranch?.name ? own.whereYouAre(name) : name}</option>)}
             </select>
             <Icon name="next" size={15} />
@@ -185,11 +185,13 @@ export function Program({ plan, pick, own, words, onAgain, busy }: RowProps & { 
   );
 }
 
-export function PageCommand({ plan, pick, own }: RowProps): ReactNode {
+export function PageCommand({ look, plan, pick, own }: RowProps): ReactNode {
   if (plan.page === null) return null;
+  // A single one that is proposed stands in the field already.
+  const choose = plan.pages.some((command) => command !== look.preview.offer?.pageFound);
   return (
     <Row icon="screen" title={own.page} ask={own.pageAsk}>
-      {plan.pages.length > 1 && (
+      {choose && (
         <fieldset className="choices">
           <legend className="sr">{own.pageAsk}</legend>
           {plan.pages.map((command) => <Choice key={command} name="page" on={plan.page === command} onPick={() => pick({ page: command })}><code>{command}</code></Choice>)}
