@@ -1,0 +1,19 @@
+@import "tailwindcss" source(none);
+@source "./app.tsx"; @source "./components";
+@custom-variant dark (&:where(.dark, .dark *));
+@theme { --font-sans: "Geist","Noto Sans TC",system-ui,sans-serif; --font-mono: "Geist Mono",ui-monospace,monospace;
+ --color-ground:#090b0f; --color-panel:#111419; --color-line:#242933; --color-ink:#f1f3f6; --color-mute:#a2abb9; --color-flow:#338ced; --color-call:#ff8a3d; --color-ok:#2fbf4a; --color-bad:#eb6263; }
+html{background:#090b0f;color-scheme:dark;overflow-x:clip} body{margin:0;background:#090b0f;color:#f1f3f6;font-family:var(--font-sans);font-size:15px;line-height:1.55;overflow-x:clip}
+@layer base{*{min-width:0}} .num{font-variant-numeric:tabular-nums} :focus-visible{outline:2px solid #ff8a3d;outline-offset:3px;border-radius:6px}
+.dots{background-image:radial-gradient(#2a303b 1px,transparent 1px);background-size:22px 22px}
+@keyframes ring{0%{transform:scale(1);opacity:.7}100%{transform:scale(2.3);opacity:0}}
+@keyframes flow{to{stroke-dashoffset:-28}}
+@keyframes up{from{opacity:0;transform:translateY(10px)}}
+@keyframes grow{from{transform:scaleY(0)}} @keyframes growx{from{transform:scaleX(0)}}
+@keyframes sweep{from{transform:translateX(-100%)}to{transform:translateX(400%)}}
+@keyframes nudge{0%,100%{transform:translateX(0)}50%{transform:translateX(5px)}}
+.ring{animation:ring 1.8s ease-out infinite;transform-box:fill-box;transform-origin:center}
+.flow{stroke-dasharray:6 8;animation:flow .9s linear infinite}
+.up{animation:up .5s cubic-bezier(.2,.8,.2,1) both} .bar{animation:grow .7s cubic-bezier(.2,.8,.2,1) both;transform-origin:bottom} .barx{animation:growx .7s cubic-bezier(.2,.8,.2,1) both;transform-origin:left}
+.sweep{animation:sweep 2.2s ease-in-out infinite} .nudge{animation:nudge 1.4s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.mover{display:none}}

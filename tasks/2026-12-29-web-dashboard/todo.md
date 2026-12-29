@@ -1,0 +1,22 @@
+# A web dashboard (0.8.0)
+
+Asked for by the user on 2026-12-29: "dashboard 可以排成 0.8.0", with an outline of ten points. The design is `design.md`, the trials behind it `trials/results.md`.
+
+- [x] Read what was decided before (15 of `tasks/2026-12-23-direction/todo.md`, E4 of the plan of 2026-12-18, PRD R03) and the code of `init`, the service's requests, the control token and the database
+- [x] Try: React and Liquid Glass inside one executable, a key, strict rules
+- [x] A clickable sketch with the figures of a real project, looked at in a browser at three widths; a private page
+- [x] Write the design; enter 0.8.0 in `tasks/open-items.md`, the rows below moved by one
+- [ ] The user looks at the sketch and says what to change
+- [ ] The user agrees to the departures: what a removal deletes, a third interface, the cost figure, the dependencies
+- [ ] A fresh agent checks the design against the user's words and the code; corrected by what it finds
+- [ ] The sentences of the PRD and the specification, agreed by the user
+- [ ] The slices of `design.md`, each with its tests
+- [ ] By hand on the Mac, and with Bun 1.3.14
+- [ ] A fresh `dispatch-verifier`, then `bun run build`, `bun run typecheck` and `bun run test` once on Linux and once on the Mac
+
+Dispatch: not split for the design. Whether the slices are is decided with the plan: 4 to 6 may be independent of each other once 1 to 3 stand.
+
+## Open items
+
+- The sketch is drawn from one moment of a real project. Six of the seven kinds of waiting are described in the design and not drawn.
+- What the page shows on a machine without any project: the adding dialog, open. Not drawn.
