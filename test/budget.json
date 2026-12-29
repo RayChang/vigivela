@@ -40,8 +40,8 @@
           "ceiling": 19.5
         },
         "test/integration/dashboard.test.ts": {
-          "measured": 1.2,
-          "ceiling": 6.2
+          "measured": 5.08,
+          "ceiling": 10.1
         },
         "test/integration/doctor.test.ts": {
           "measured": 12.22,
@@ -233,6 +233,10 @@
           "measured": 2.23,
           "ceiling": 7.3
         },
+        "test/integration/drill-remove.test.ts": {
+          "measured": 1.85,
+          "ceiling": 6.9
+        },
         "test/integration/drill-resolver.test.ts": {
           "measured": 25.59,
           "ceiling": 38.4
@@ -337,6 +341,10 @@
           "measured": 24.81,
           "ceiling": 37.3
         },
+        "test/unit/adding.test.ts": {
+          "measured": 0.77,
+          "ceiling": 5.8
+        },
         "test/unit/agent-tools.test.ts": {
           "measured": 0.02,
           "ceiling": 5.1
@@ -389,6 +397,10 @@
           "measured": 2.63,
           "ceiling": 7.7
         },
+        "test/unit/cli-project.test.ts": {
+          "measured": 0.03,
+          "ceiling": 5.0
+        },
         "test/unit/client-reach.test.ts": {
           "measured": 0.1,
           "ceiling": 5.1
@@ -418,7 +430,7 @@
           "ceiling": 5.2
         },
         "test/unit/dashboard.test.ts": {
-          "measured": 0.4,
+          "measured": 0.37,
           "ceiling": 5.4
         },
         "test/unit/database.test.ts": {
@@ -444,6 +456,10 @@
         "test/unit/fake-claude.test.ts": {
           "measured": 2.5,
           "ceiling": 7.5
+        },
+        "test/unit/figures.test.ts": {
+          "measured": 0.19,
+          "ceiling": 5.2
         },
         "test/unit/find-checks.test.ts": {
           "measured": 0.03,
@@ -577,6 +593,10 @@
           "measured": 3.28,
           "ceiling": 8.3
         },
+        "test/unit/prices.test.ts": {
+          "measured": 0.01,
+          "ceiling": 5.0
+        },
         "test/unit/process.test.ts": {
           "measured": 1.07,
           "ceiling": 6.1
@@ -596,6 +616,10 @@
         "test/unit/remote.test.ts": {
           "measured": 2.18,
           "ceiling": 7.2
+        },
+        "test/unit/removals.test.ts": {
+          "measured": 0.66,
+          "ceiling": 5.7
         },
         "test/unit/repository.test.ts": {
           "measured": 2.24,
@@ -649,6 +673,10 @@
           "measured": 0.41,
           "ceiling": 5.5
         },
+        "test/unit/steps.test.ts": {
+          "measured": 0.01,
+          "ceiling": 5.0
+        },
         "test/unit/test-budget.test.ts": {
           "measured": 0.01,
           "ceiling": 5.1
@@ -684,6 +712,26 @@
         "test/unit/wall.test.ts": {
           "measured": 0.13,
           "ceiling": 5.2
+        },
+        "test/unit/web-adding.test.ts": {
+          "measured": 0.01,
+          "ceiling": 5.0
+        },
+        "test/unit/web-canvas.test.ts": {
+          "measured": 0.01,
+          "ceiling": 5.0
+        },
+        "test/unit/web-figures.test.ts": {
+          "measured": 0.01,
+          "ceiling": 5.0
+        },
+        "test/unit/web-project.test.ts": {
+          "measured": 0.01,
+          "ceiling": 5.0
+        },
+        "test/unit/web-waiting.test.ts": {
+          "measured": 0.02,
+          "ceiling": 5.0
         },
         "test/unit/why-failed.test.ts": {
           "measured": 0.03,
@@ -745,6 +793,10 @@
         "test/integration/contract-executors.test.ts": {
           "measured": 14.52,
           "ceiling": 21.8
+        },
+        "test/integration/dashboard.test.ts": {
+          "measured": 3.33,
+          "ceiling": 8.3
         },
         "test/integration/doctor.test.ts": {
           "measured": 16.6,
@@ -935,6 +987,10 @@
           "measured": 2.34,
           "ceiling": 7.4
         },
+        "test/integration/drill-remove.test.ts": {
+          "measured": 3.13,
+          "ceiling": 8.1
+        },
         "test/integration/drill-resolver.test.ts": {
           "measured": 20.68,
           "ceiling": 31.1
@@ -1039,6 +1095,10 @@
           "measured": 26.65,
           "ceiling": 40
         },
+        "test/unit/adding.test.ts": {
+          "measured": 2.86,
+          "ceiling": 7.9
+        },
         "test/unit/agent-tools.test.ts": {
           "measured": 0.01,
           "ceiling": 5.1
@@ -1091,6 +1151,10 @@
           "measured": 5.43,
           "ceiling": 10.5
         },
+        "test/unit/cli-project.test.ts": {
+          "measured": 0.03,
+          "ceiling": 5.0
+        },
         "test/unit/client-reach.test.ts": {
           "measured": 0.08,
           "ceiling": 5.1
@@ -1119,6 +1183,10 @@
           "measured": 4.07,
           "ceiling": 9.1
         },
+        "test/unit/dashboard.test.ts": {
+          "measured": 0.39,
+          "ceiling": 5.4
+        },
         "test/unit/database.test.ts": {
           "measured": 1.78,
           "ceiling": 6.8
@@ -1142,6 +1210,10 @@
         "test/unit/fake-claude.test.ts": {
           "measured": 1.95,
           "ceiling": 7
+        },
+        "test/unit/figures.test.ts": {
+          "measured": 0.1,
+          "ceiling": 5.1
         },
         "test/unit/find-checks.test.ts": {
           "measured": 0.01,
@@ -1275,6 +1347,10 @@
           "measured": 1.14,
           "ceiling": 6.2
         },
+        "test/unit/prices.test.ts": {
+          "measured": 0.01,
+          "ceiling": 5.0
+        },
         "test/unit/process.test.ts": {
           "measured": 1.08,
           "ceiling": 6.1
@@ -1294,6 +1370,10 @@
         "test/unit/remote.test.ts": {
           "measured": 8.8,
           "ceiling": 13.8
+        },
+        "test/unit/removals.test.ts": {
+          "measured": 0.19,
+          "ceiling": 5.2
         },
         "test/unit/repository.test.ts": {
           "measured": 11.15,
@@ -1347,6 +1427,10 @@
           "measured": 0.65,
           "ceiling": 5.7
         },
+        "test/unit/steps.test.ts": {
+          "measured": 0.01,
+          "ceiling": 5.0
+        },
         "test/unit/test-budget.test.ts": {
           "measured": 0.01,
           "ceiling": 5.1
@@ -1382,6 +1466,26 @@
         "test/unit/wall.test.ts": {
           "measured": 0.1,
           "ceiling": 5.1
+        },
+        "test/unit/web-adding.test.ts": {
+          "measured": 0.01,
+          "ceiling": 5.0
+        },
+        "test/unit/web-canvas.test.ts": {
+          "measured": 0.01,
+          "ceiling": 5.0
+        },
+        "test/unit/web-figures.test.ts": {
+          "measured": 0.01,
+          "ceiling": 5.0
+        },
+        "test/unit/web-project.test.ts": {
+          "measured": 0.01,
+          "ceiling": 5.0
+        },
+        "test/unit/web-waiting.test.ts": {
+          "measured": 0.01,
+          "ceiling": 5.0
         },
         "test/unit/why-failed.test.ts": {
           "measured": 0.05,
