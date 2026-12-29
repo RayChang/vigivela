@@ -62,8 +62,8 @@ test('a browser gets the key for a ticket, once and within ten minutes, and the 
   const entered = await p.post('/api/enter', { ticket });
   const { key } = ((await entered.json()) as { result: { key: string } }).result;
   assert.ok(!existsSync(file));
-  assert.deepEqual(await (await p.post('/api/ask/projects.list', { a: 1 }, { [KEY_HEADER]: key })).json(), { ok: true, result: { is: 'answered' } });
-  assert.deepEqual(p.asked, [['projects.list', { a: 1 }]]);
+  assert.deepEqual(await (await p.post('/api/ask/projects.page', { a: 1 }, { [KEY_HEADER]: key })).json(), { ok: true, result: { is: 'answered' } });
+  assert.deepEqual(p.asked, [['projects.page', { a: 1 }]]);
   await refused(await p.post('/api/enter', { ticket }), 401, 'not_authorized');
   for (const nothing of [{}, { ticket: 7 }, { ticket: '' }, null, [ticket]]) await refused(await p.post('/api/enter', nothing), 401, 'not_authorized');
 
@@ -77,12 +77,12 @@ test('without the key nothing is answered; with it only what the page needs, and
   const p = await page();
   const key = await p.enter();
   const mine = { [KEY_HEADER]: key };
-  await refused(await p.post('/api/ask/projects.list', {}), 401, 'not_authorized');
-  await refused(await p.post('/api/ask/projects.list', {}, { [KEY_HEADER]: `${key}x` }), 401, 'not_authorized');
-  await refused(await p.post('/api/ask/projects.list', {}, { cookie: `${KEY_HEADER}=${key}` }), 401, 'not_authorized');
-  for (const method of ['shutdown', 'dashboard.open', 'machine.change', 'order.decide', 'projects.list/', 'constructor', '']) await refused(await p.post(`/api/ask/${method}`, {}, mine), 404, 'invalid_request');
-  await refused(await p.at('/api/ask/projects.list', { method: 'POST', body: 'not json', headers: mine }), 400, 'invalid_request');
-  assert.equal((await p.at('/api/ask/projects.list', { headers: mine })).status, 405);
+  await refused(await p.post('/api/ask/projects.page', {}), 401, 'not_authorized');
+  await refused(await p.post('/api/ask/projects.page', {}, { [KEY_HEADER]: `${key}x` }), 401, 'not_authorized');
+  await refused(await p.post('/api/ask/projects.page', {}, { cookie: `${KEY_HEADER}=${key}` }), 401, 'not_authorized');
+  for (const method of ['shutdown', 'dashboard.open', 'machine.change', 'order.decide', 'projects.page/', 'projects.list', 'order.list', 'constructor', '']) await refused(await p.post(`/api/ask/${method}`, {}, mine), 404, 'invalid_request');
+  await refused(await p.at('/api/ask/projects.page', { method: 'POST', body: 'not json', headers: mine }), 400, 'invalid_request');
+  assert.equal((await p.at('/api/ask/projects.page', { headers: mine })).status, 405);
   assert.deepEqual(p.asked, []);
   p.state.answer = { ok: false, error: { code: 'order_not_found', message: 'No.' } };
   await refused(await p.post(`/api/ask/${PAGE_METHODS[0]}`, {}, mine), 404, 'order_not_found');
@@ -92,9 +92,9 @@ test('a request in the name of another place, or from another page, is refused; 
   const p = await page();
   const mine = { [KEY_HEADER]: await p.enter() };
   for (const host of ['evil.example', `evil.example:${p.state.port}`, `127.0.0.1.evil.example:${p.state.port}`, 'localhost.evil.example']) assert.equal((await p.at('/', { headers: { host } })).status, 421, host);
-  for (const origin of ['http://evil.example', 'null', 'http://127.0.0.1:1', `http://localhost:${p.state.port}`, `https://127.0.0.1:${p.state.port}`]) await refused(await p.post('/api/ask/projects.list', {}, { ...mine, origin }), 403, 'not_authorized');
+  for (const origin of ['http://evil.example', 'null', 'http://127.0.0.1:1', `http://localhost:${p.state.port}`, `https://127.0.0.1:${p.state.port}`]) await refused(await p.post('/api/ask/projects.page', {}, { ...mine, origin }), 403, 'not_authorized');
   assert.deepEqual(p.asked, []);
-  for (const host of [`127.0.0.1:${p.state.port}`, 'localhost:18485', '[::1]:9999']) assert.equal((await p.post('/api/ask/projects.list', {}, { ...mine, host, origin: `http://${host}` })).status, 200, host);
+  for (const host of [`127.0.0.1:${p.state.port}`, 'localhost:18485', '[::1]:9999']) assert.equal((await p.post('/api/ask/projects.page', {}, { ...mine, host, origin: `http://${host}` })).status, 200, host);
 });
 
 test('the page is given at every address but one that names a file, never framed, never kept', async () => {
@@ -119,14 +119,14 @@ test('another port, the page turned off, or the end of the service makes the key
   // A look at the port it has, and settling where it is, disturb nobody.
   p.dashboard.tryOut(was);
   await p.dashboard.settle();
-  assert.equal((await p.post('/api/ask/projects.list', {}, { [KEY_HEADER]: key })).status, 200);
+  assert.equal((await p.post('/api/ask/projects.page', {}, { [KEY_HEADER]: key })).status, 200);
 
   p.state.port = freePort();
   p.dashboard.tryOut(p.state.port);
   await p.dashboard.settle();
   assert.equal(p.dashboard.view().address, `http://127.0.0.1:${p.state.port}/`);
   await assert.rejects(fetch(`http://127.0.0.1:${was}/`));
-  await refused(await p.post('/api/ask/projects.list', {}, { [KEY_HEADER]: key }), 401, 'not_authorized');
+  await refused(await p.post('/api/ask/projects.page', {}, { [KEY_HEADER]: key }), 401, 'not_authorized');
   await refused(await p.post('/api/enter', { ticket }), 401, 'not_authorized');
 
   const last = p.dashboard.ticket().file;
@@ -141,7 +141,7 @@ test('another port, the page turned off, or the end of the service makes the key
   // The answer to a request under way still arrives; after it the open connection is worth nothing either.
   let give = (_: Answer): void => {};
   p.state.answer = new Promise((done) => (give = done));
-  const underWay = p.post('/api/ask/projects.list', {}, { [KEY_HEADER]: await p.enter() });
+  const underWay = p.post('/api/ask/projects.page', {}, { [KEY_HEADER]: await p.enter() });
   await waitFor('the request to arrive', async () => p.asked.length === 2 || undefined);
   const stopped = p.dashboard.stop();
   give({ ok: true, result: 'late' });
@@ -176,7 +176,7 @@ test('whoever sends a request without ever ending it holds neither a change of t
     socket.on('close', () => clearInterval(more));
   };
   await half('/api/enter');
-  await half('/api/ask/projects.list');
+  await half('/api/ask/projects.page');
   const begun = performance.now();
   p.state.port = freePort();
   await p.dashboard.settle();
@@ -191,7 +191,7 @@ test('of two changes at once the last one holds, and none opens a port after the
   const p = await page();
   let give = (_: Answer): void => {};
   p.state.answer = new Promise((done) => (give = done));
-  const underWay = p.post('/api/ask/projects.list', {}, { [KEY_HEADER]: await p.enter() });
+  const underWay = p.post('/api/ask/projects.page', {}, { [KEY_HEADER]: await p.enter() });
   await waitFor('the request to arrive', async () => p.asked.length === 1 || undefined);
   const [second, third] = [freePort(), freePort()];
   p.state.port = second;

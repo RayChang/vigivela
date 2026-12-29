@@ -22,11 +22,23 @@ Asked for by the user on 2026-12-29: "dashboard 可以排成 0.8.0", with an out
 - [x] Slice 1 checked by a fresh `dispatch-verifier` (2026-12-29): refused with seven faults, passed after they were worked in; two small ones after that too
 - [x] `bun run test` once on Linux for slice 1: 1,730 pass, 25 skipped, 0 fail, 322 s against 350.7 s. After it only a caught rejection, a sentence and the colours changed; the touched files ran again. The Mac's comes before the merge
 - [x] The user approved the dispatch table of slices 2 to 7 (2026-12-29)
-- [ ] The slices of `design.md`, each with its tests
+- [x] 2a: projects by ID, the reads of an order's page, `changes.since`; the way of an order through its stages compared with the twelve orders of a real database, read only
+- [x] 2b: the glass controls and Tailwind in the build, behind `src/web/glass.tsx`
+- [ ] Batch A (2c a project's page, 2d an order's page), a fresh verifier, a look in a browser
+- [ ] 3: who may write, every cause of waiting, choices, the owner's language; a fresh verifier
+- [ ] Batch B (4 figures, 5 adding, 6 removing), a fresh verifier
+- [ ] 7: motion, phone, the documents and the skill
 - [ ] By hand on the Mac, and with Bun 1.3.14
 - [ ] A fresh `dispatch-verifier`, then `bun run build`, `bun run typecheck` and `bun run test` once on Linux and once on the Mac
 
 Dispatch: not split for the design. Whether the slices are is decided with the plan: 4 to 6 may be independent of each other once 1 to 3 stand.
+
+## Working notes
+
+- What only the page reads has shapes of its own (`src/core/page-views.ts`) without a version: page and service are one program, and a service that starts anew ends the page's key. The socket does not answer these requests.
+- `changes.since` gives a mark: the start of the service and `total_changes()` of its one connection to the database. It stands still while nothing happens (looked at for 12 s).
+- An order's stage comes from its events; which one it is at, and whether it waits, is the engine's word (`src/service/steps.ts`).
+- Dependencies of 2b: `@ui-sdk/core` and `@ui-sdk/react` 0.1.0-beta.13 (Apache-2.0) give the glass controls their keyboard and focus behaviour; `tailwindcss` 4.3.5 (MIT, only for the build) makes their classes. Of Tailwind only the plain JavaScript part is used: the build offers it every word of the glass files instead of its native reader. Compared with that reader on the same files: 261 of its 269 classes; the eight others are words of comments and code (`collapse`, `filter`, ...), not classes used. Eleven files of Liquid Glass are copied, of about forty; `README.md` beside them says from where and under which licences.
 
 ## Open items
 

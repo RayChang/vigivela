@@ -677,7 +677,7 @@ function roleDoes(ctx: StatusContext, row: OrderRow, purpose: RolePurpose, role:
 }
 
 // What the order waits for and who acts next, from its state and pending decision.
-function describeState(
+export function describeState(
   ctx: StatusContext,
   row: OrderRow,
 ): { waiting: WaitingReason | null; nextAction: NextAction } {
@@ -967,11 +967,14 @@ export function handleProjectsList(ctx: ServiceContext): ProjectList {
   return { schemaVersion: SCHEMA_VERSION, projects: listProjects(ctx.db).map((project) => projectSummary(ctx, project)) };
 }
 
-function projectSummary(ctx: ServiceContext, project: ProjectRow): ProjectSummary {
+// Whether an order waits for its owner, is under way, or how it ended.
+export const standsOf = (ctx: ServiceContext, row: OrderRow): NonNullable<ProjectSummary['last']>['stands'] => row.outcome ?? (ownerWaitOf(ctx, row) === null ? 'working' : 'waiting');
+export const calledOf = (db: Database, row: OrderRow): string => nameOf(getRevision(db, row.orderId, row.revision)?.workOrder, row.originalRequest);
+
+export function projectSummary(ctx: ServiceContext, project: ProjectRow): ProjectSummary {
   const rows = listOrders(ctx.db, project.projectId);
-  const stands = (row: OrderRow): NonNullable<ProjectSummary['last']>['stands'] => row.outcome ?? (ownerWaitOf(ctx, row) === null ? 'working' : 'waiting');
   const orders = { total: rows.length, waiting: 0, working: 0, succeeded: 0, failed: 0, cancelled: 0 };
-  for (const row of rows) orders[stands(row)] += 1;
+  for (const row of rows) orders[standsOf(ctx, row)] += 1;
   const last = rows[0];
   const delivery = deliveryOf(ctx.db, project.projectId);
   const remote = delivery.way === 'request' ? delivery.remote : null;
@@ -982,7 +985,7 @@ function projectSummary(ctx: ServiceContext, project: ProjectRow): ProjectSummar
     delivery: { way: delivery.way, service: remote?.service ?? null, host: remote?.host ?? null, path: remote?.path ?? null },
     executor: ctx.executors.fixed?.name ?? choiceView(latestExecutorChoice(ctx.db, project.projectId))?.executor ?? null,
     orders,
-    last: last ? { orderId: last.orderId, called: nameOf(getRevision(ctx.db, last.orderId, last.revision)?.workOrder, last.originalRequest), stands: stands(last), createdAt: last.createdAt, closedAt: last.closedAt } : null,
+    last: last ? { orderId: last.orderId, called: calledOf(ctx.db, last), stands: standsOf(ctx, last), createdAt: last.createdAt, closedAt: last.closedAt } : null,
   };
 }
 

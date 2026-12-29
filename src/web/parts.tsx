@@ -13,6 +13,7 @@ const PATHS = {
   key: <><circle cx="8" cy="15" r="4" /><path d="m11 12 8.500-8.500M16 7l3 3" /></>,
   minus: <path d="M5 12h14" />,
   moon: <path d="M20 14.500A8.500 8.500 0 1 1 9.500 4a7 7 0 0 0 10.500 10.500z" />,
+  next: <path d="m9 5 7 7-7 7" />,
   ok: <path d="m5 12.500 4.500 4.500L19 7.500" />,
   screen: <><rect x="3.500" y="4.500" width="17" height="12" rx="2" /><path d="M9 20h6M12 16.500V20" /></>,
   server: <><rect x="4" y="4.500" width="16" height="6.500" rx="2" /><rect x="4" y="13" width="16" height="6.500" rx="2" /><path d="M7.500 7.800v.1M7.500 16.300v.1" /></>,

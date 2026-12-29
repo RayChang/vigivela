@@ -95,10 +95,17 @@ export type RpcMethod = (typeof RPC_METHODS)[number];
 // the running service. `project.init` reads in its preview mode only.
 export const READ_METHODS: readonly RpcMethod[] = ['health', 'project.show', 'projects.list', 'checks.show', 'checks.find', 'checks.tried', 'policy.show', 'canaries.show', 'audits.show', 'config.show', 'doctor.show', 'machine.show', 'login.show', 'series.show', 'order.list', 'order.status', 'order.report', 'order.calls', 'order.open', 'numbers.show', 'journal.show'];
 
+// What only the page asks for, and the socket does not answer (src/service/page-answers.ts, the shapes in core/page-views.ts). A
+// project is named by its ID, so that one whose directory is gone is still found.
+export const PAGE_ONLY_METHODS = ['changes.since', 'projects.page', 'project.page', 'order.page'] as const;
+export type PageOnlyMethod = (typeof PAGE_ONLY_METHODS)[number];
+
 // What the page may ask for (src/service/dashboard.ts), and nothing else: whatever is presented at its port, the rest of
 // the service is not there. Each only reads.
-export const PAGE_METHODS = ['projects.list', 'doctor.show', 'machine.show'] as const satisfies readonly RpcMethod[];
+const PAGE_SHARES = ['doctor.show', 'machine.show'] as const satisfies readonly RpcMethod[];
+export const PAGE_METHODS = [...PAGE_ONLY_METHODS, ...PAGE_SHARES] as const;
 export type PageMethod = (typeof PAGE_METHODS)[number];
+export const isPageOnly = (method: PageMethod): method is PageOnlyMethod => (PAGE_ONLY_METHODS as readonly string[]).includes(method);
 
 // The interfaces that hold the control token. The label is recorded on each
 // decision; it is as trustworthy as the token that comes with it.
@@ -624,6 +631,19 @@ export function parseListParams(raw: unknown): ListParams {
 export function parseStatusParams(raw: unknown): StatusParams {
   const obj = asObject(raw);
   return { cwd: absPath(obj, 'cwd'), orderId: clientId(obj, 'orderId') };
+}
+
+// The page names a project by its ID, and an order of it by its own.
+export interface ProjectNamed {
+  projectId: string;
+}
+export interface OrderNamed extends ProjectNamed {
+  orderId: string;
+}
+export const parseProjectNamed = (raw: unknown): ProjectNamed => ({ projectId: clientId(asObject(raw), 'projectId') });
+export function parseOrderNamed(raw: unknown): OrderNamed {
+  const obj = asObject(raw);
+  return { projectId: clientId(obj, 'projectId'), orderId: clientId(obj, 'orderId') };
 }
 
 export function parseChecksAcceptParams(raw: unknown): ChecksAcceptParams {

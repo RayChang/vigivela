@@ -52,6 +52,7 @@ import {
   type HealthResult,
   type Interface,
   type ListParams,
+  isPageOnly,
   type PageMethod,
   type RpcMethod,
 } from '../core/protocol.ts';
@@ -72,6 +73,7 @@ import { CODEX_MINIMUM_VERSION } from '../executor/codex-protocol.ts';
 import { CodexAccount, fixtureCodexPolicy, recoverCodexControls, type CodexAccountFixture } from './codex-account.ts';
 import { isRecord } from '../executor/brief.ts';
 import { callerOf, fromService, issueControlToken, requirePerson, type Caller, type ControlToken } from './control.ts';
+import { answerPageOnly } from './page-answers.ts';
 import { brokenCalls, nativeCalls, readPeer, type Native, type Peer } from './peer.ts';
 import { handleDecision } from './decisions.ts';
 import { credentialVariablesNamed, isActKind, JournalKeeper, journalCaller, recordStart, startVariables, type Act, type ErrorSink, type ProgramSeen, type ServiceNote, type StartFacts, type WallSeen } from '../store/journal.ts';
@@ -981,6 +983,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   // What the page asks (src/service/dashboard.ts). It only reads so far, and nothing it asks is an act of a person.
   const answerPage = async (method: PageMethod, params: unknown): Promise<Answer> => {
     try {
+      if (isPageOnly(method)) return { ok: true, result: await answerPageOnly(ctx, method, params) };
       const refuse = (): never => {
         throw new VigivelaError('not_authorized', `The page does not do this: ${method}.`);
       };

@@ -685,6 +685,19 @@ function storedModels(json: string | null): ModelUsage[] | null {
   }
 }
 
+// The tokens on record for each order of a project, as far as they were measured.
+export function tokensByOrder(db: Database, projectId: string): Map<string, number> {
+  return new Map(
+    db
+      .query<{ id: string; tokens: number }, [string]>(
+        `SELECT u.order_id AS id, COALESCE(sum(COALESCE(u.total_tokens, u.input_tokens + u.output_tokens)), 0) AS tokens
+           FROM usage_records u JOIN orders o ON o.order_id = u.order_id WHERE o.project_id = ? GROUP BY u.order_id`,
+      )
+      .all(projectId)
+      .map((r) => [r.id, r.tokens]),
+  );
+}
+
 export function listUsage(db: Database, orderId: string): UsageEntry[] {
   return db
     .query<

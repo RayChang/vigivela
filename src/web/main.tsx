@@ -1,14 +1,19 @@
 // The page the service serves on this machine: a side bar, a head, and one page at a time by its address.
-import { StrictMode, useEffect, useState, type MouseEvent, type ReactNode } from 'react';
+import { StrictMode, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { DoctorView, MachineSettingsView, ProjectList } from '../core/contracts.ts';
+import type { DoctorView, MachineSettingsView } from '../core/contracts.ts';
+import type { ProjectsPage } from '../core/page-views.ts';
+import { AddressOfPage, Link, placeAt, projectAddress, usePath } from './address.tsx';
 import { findingsToShow, Machine } from './machine.tsx';
+import { Order } from './order/order.tsx';
 import { Command, Icon, type IconName } from './parts.tsx';
+import { Project } from './project.tsx';
 import { colorsOf, nameOf, Projects } from './projects.tsx';
 import { enter, useAsked } from './service.ts';
 import { WORDS, type Language } from './words.ts';
 
-const PROJECTS_EVERY_MS = 5_000;
+// What the service keeps is read anew as it changes; this often for a folder that is gone.
+const PROJECTS_EVERY_MS = 60_000;
 const MACHINE_EVERY_MS = 60_000;
 // This one starts the agents' programs to ask them who is logged in.
 const DOCTOR_EVERY_MS = 10 * 60_000;
@@ -24,24 +29,6 @@ function useKept<T extends string>(name: string, first: T): [T, (value: T) => vo
   ];
 }
 
-// The address, changed without loading the page again.
-function useAddress(): [string, (event: MouseEvent<HTMLAnchorElement>) => void] {
-  const [path, setPath] = useState(location.pathname);
-  useEffect(() => {
-    const moved = (): void => setPath(location.pathname);
-    addEventListener('popstate', moved);
-    return () => removeEventListener('popstate', moved);
-  }, []);
-  const go = (event: MouseEvent<HTMLAnchorElement>): void => {
-    // A click that opens another tab is the browser's.
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
-    event.preventDefault();
-    history.pushState(null, '', event.currentTarget.href);
-    setPath(location.pathname);
-  };
-  return [path, go];
-}
-
 const Logo = (): ReactNode => (
   <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
     <rect width="28" height="28" rx="8" fill="var(--ink)" />
@@ -55,20 +42,26 @@ function App({ letIn }: { letIn: boolean }): ReactNode {
   const [look, setLook] = useKept<'light' | 'dark'>('vigivela-look', 'light');
   const [narrow, setNarrow] = useState(false);
   const [drawn, setDrawn] = useState(false);
-  const [path, go] = useAddress();
+  const path = usePath();
+  const place = placeAt(path);
   const words = WORDS[language];
-  const onMachine = path === '/machine';
+  const onMachine = place.page === 'machine';
 
-  const projects = useAsked<ProjectList>('projects.list', {}, PROJECTS_EVERY_MS);
+  const projects = useAsked<ProjectsPage>('projects.page', {}, PROJECTS_EVERY_MS);
   const machine = useAsked<MachineSettingsView>('machine.show', {}, MACHINE_EVERY_MS);
-  const doctor = useAsked<DoctorView>('doctor.show', { cwd: '/' }, onMachine ? MACHINE_EVERY_MS : DOCTOR_EVERY_MS);
+  const doctor = useAsked<DoctorView>('doctor.show', { cwd: '/' }, onMachine ? MACHINE_EVERY_MS : DOCTOR_EVERY_MS, false);
 
   const list = projects.data?.projects ?? [];
   const colors = colorsOf(list);
   const waiting = list.reduce((sum, p) => sum + p.orders.waiting, 0);
   const problems = findingsToShow(doctor.data).filter((f) => f.level === 'problem').length;
   const lost = projects.trouble === 'lost';
-  const name = onMachine ? words.machine : words.allProjects;
+  const projectId = 'projectId' in place ? place.projectId : null;
+  const project = list.find((p) => p.projectId === projectId);
+  // The order's own page says what it is called.
+  const [called, setCalled] = useState<{ orderId: string; called: string } | null>(null);
+  const order = place.page === 'order' ? (called?.orderId === place.orderId ? called.called : words.order) : null;
+  const name = onMachine ? words.machine : projectId === null ? words.allProjects : (order ?? (project ? nameOf(project) : words.project));
 
   useEffect(() => {
     document.documentElement.lang = language === 'zh' ? 'zh-Hant-TW' : 'en';
@@ -89,28 +82,20 @@ function App({ letIn }: { letIn: boolean }): ReactNode {
     );
   }
 
-  const link = (href: string, icon: IconName, text: string, count = 0): ReactNode => (
-    <a
-      href={href}
-      className={`nav ${path === href ? 'on' : ''}`}
-      aria-current={path === href ? 'page' : undefined}
-      title={narrow ? text : undefined}
-      onClick={(event) => {
-        go(event);
-        setDrawn(false);
-      }}
-    >
+  const shut = (): void => setDrawn(false);
+  const link = (to: string, icon: IconName, text: string, count = 0): ReactNode => (
+    <Link to={to} className={`nav ${path === to ? 'on' : ''}`} current={path === to} title={narrow ? text : undefined} onGo={shut}>
       <Icon name={icon} />
       <span>{text}</span>
       {count > 0 && <em className="count">{count}</em>}
-    </a>
+    </Link>
   );
 
   return (
     <div className={`frame ${narrow ? 'narrow' : ''} ${drawn ? 'drawn' : ''}`}>
       <aside aria-label={words.menu}>
         <div className="logo">
-          <a href="/" aria-label={`Vigivela, ${words.allProjects}`} onClick={go}><Logo /><b>Vigivela</b></a>
+          <Link to="/" label={`Vigivela, ${words.allProjects}`} onGo={shut}><Logo /><b>Vigivela</b></Link>
           <button type="button" className="square" aria-label={drawn ? words.closeMenu : narrow ? words.widen : words.narrow} onClick={() => (drawn ? setDrawn(false) : setNarrow(!narrow))}><Icon name="side" /></button>
         </div>
         <nav>
@@ -118,10 +103,12 @@ function App({ letIn }: { letIn: boolean }): ReactNode {
           {list.length > 0 && <p>{words.projects}</p>}
           <ul className="tree">
             {list.map((p) => (
-              <li key={p.projectId} title={p.root}>
-                <i style={{ background: colors.get(p.projectId) }} />
-                <span>{nameOf(p)}</span>
-                {p.orders.waiting > 0 && <em className="count">{p.orders.waiting}</em>}
+              <li key={p.projectId}>
+                <Link to={projectAddress(p.projectId)} title={p.root} className={`nav ${projectId === p.projectId ? 'on' : ''}`} current={projectId === p.projectId} onGo={shut}>
+                  <i style={{ background: colors.get(p.projectId) }} />
+                  <span>{nameOf(p)}</span>
+                  {p.orders.waiting > 0 && <em className="count">{p.orders.waiting}</em>}
+                </Link>
               </li>
             ))}
           </ul>
@@ -129,22 +116,29 @@ function App({ letIn }: { letIn: boolean }): ReactNode {
         <div className="low">
           <button type="button" className="nav" onClick={() => setLanguage(language === 'zh' ? 'en' : 'zh')}><Icon name="words" /><span>{words.language}</span></button>
           <button type="button" role="switch" aria-checked={look === 'dark'} aria-label={words.dark} className="nav" onClick={() => setLook(look === 'dark' ? 'light' : 'dark')}><Icon name="moon" /><span>{words.dark}</span><i className={`switch ${look === 'dark' ? 'on' : ''}`} /></button>
-          <a href="/machine" className={`service ${lost ? 'lost' : problems > 0 ? 'bad' : ''} ${onMachine ? 'on' : ''}`} aria-current={onMachine ? 'page' : undefined} onClick={(event) => { go(event); setDrawn(false); }}>
+          <Link to="/machine" className={`service ${lost ? 'lost' : problems > 0 ? 'bad' : ''} ${onMachine ? 'on' : ''}`} current={onMachine} onGo={shut}>
             <i />
             <span>{words.machine}<small>{lost ? words.lost : problems > 0 ? words.toFix(problems) : words.running}</small></span>
-          </a>
+          </Link>
         </div>
       </aside>
       <button type="button" className="shade" aria-label={words.closeMenu} onClick={() => setDrawn(false)} />
       <div className="main">
         <header className="head">
           <button type="button" className="square burger" aria-label={words.openMenu} onClick={() => { setNarrow(false); setDrawn(true); }}><Icon name="side" /></button>
-          <b className="here">{name}</b>
+          <nav className="where" aria-label={words.whereYouAre}>
+            {projectId !== null && <><Link to="/" className="up">{words.allProjects}</Link><Icon name="next" size={14} /></>}
+            {order !== null && projectId !== null && <><Link to={projectAddress(projectId)} className="up">{project ? nameOf(project) : words.project}</Link><Icon name="next" size={14} /></>}
+            <b className="here" aria-current="page">{name}</b>
+          </nav>
           <Sync trouble={projects.trouble} read={projects.data !== null} words={words} />
         </header>
-        <main className="body">
+        <main className={`body on-${place.page}`}>
           {lost && <section className="notice"><Icon name="alert" /><div><p>{words.lostHow}</p><Command text="vigivela dashboard" words={words} /></div></section>}
-          {onMachine ? <Machine doctor={doctor} machine={machine} words={words} language={language} /> : <Projects list={projects.data} machine={machine.data} words={words} language={language} />}
+          {place.page === 'machine' && <Machine doctor={doctor} machine={machine} words={words} language={language} />}
+          {place.page === 'projects' && <Projects list={projects.data} machine={machine.data} words={words} language={language} />}
+          {place.page === 'project' && <Project key={place.projectId} projectId={place.projectId} color={colors.get(place.projectId)} words={words} language={language} />}
+          {place.page === 'order' && <Order key={place.orderId} projectId={place.projectId} orderId={place.orderId} onCalled={setCalled} words={words} language={language} />}
         </main>
       </div>
     </div>
@@ -163,4 +157,4 @@ addEventListener('hashchange', () => {
 
 void enter()
   .catch(() => false)
-  .then((letIn) => createRoot(document.getElementById('root') as HTMLElement).render(<StrictMode><App letIn={letIn} /></StrictMode>));
+  .then((letIn) => createRoot(document.getElementById('root') as HTMLElement).render(<StrictMode><AddressOfPage><App letIn={letIn} /></AddressOfPage></StrictMode>));

@@ -7,6 +7,7 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { existsSync, rmSync } from 'node:fs';
 import type { DashboardTicket, DashboardView, DoctorView, ErrorRecord, ProjectList } from '../../src/core/contracts.ts';
+import type { Changes, OrderPage, ProjectPage, ProjectsPage } from '../../src/core/page-views.ts';
 import { cleanup, queryDb, runCli, startService, type Sandbox } from '../helpers/harness.ts';
 import { decideOk, pendingKind, proposal, script, serviceRpc, setup, submit, until } from '../helpers/orders.ts';
 
@@ -34,7 +35,7 @@ const enter = async (ticket: DashboardTicket): Promise<string> => {
 };
 
 test('a browser that was let in reads what the CLI reads, until the port is another one or none', async () => {
-  const d = await setup(script([{ match: 'greeting', intake: [{ respond: 'proposal', proposal: proposal() }] }]), {}, 'project', { VIGIVELA_WALL: 'off' });
+  const d = await setup(script([{ match: 'greeting', intake: [{ respond: 'proposal', proposal: proposal() }], execute: [{ respond: 'artifacts', files: [{ path: 'result.txt', content: 'hello\n' }] }] }]), {}, 'project', { VIGIVELA_WALL: 'off' });
   // The environment of the test's service turns the page off, and wins over what is set.
   const off = await cli<ErrorRecord>(d.sb, ['dashboard'], 1);
   assert.equal(off.error.code, 'dashboard_unavailable');
@@ -69,7 +70,22 @@ test('a browser that was let in reads what the CLI reads, until the port is anot
   const { orders, last, root, missing, delivery } = projects[0] as ProjectList['projects'][number];
   assert.deepEqual([orders, root, missing, delivery.way], [{ total: 2, waiting: 1, working: 0, succeeded: 0, failed: 0, cancelled: 1 }, d.project, false, 'directory']);
   assert.deepEqual([last?.orderId, last?.stands], [cancelled, 'cancelled']);
-  assert.deepEqual(await ask(ticket.address, 'projects.list', key), { status: 200, body: { ok: true, result: { schemaVersion: 1, projects } } });
+  const read = async <T>(method: string, params: unknown = {}): Promise<T> => (await ask(ticket.address, method, key, params)).body.result as T;
+  const [mine] = (await read<ProjectsPage>('projects.page')).projects;
+  const { open, ...summary } = mine as ProjectsPage['projects'][number];
+  assert.deepEqual(summary, projects[0]);
+  assert.deepEqual(open.map((o) => [o.orderId, o.stands, o.cause, o.stages]), [[orderId, 'waiting', 'approval_pending', ['done', 'waiting', 'next', 'next', 'skipped', 'skipped']]]);
+  const { projectId } = summary;
+  assert.deepEqual((await read<ProjectPage>('project.page', { projectId })).orders.map((o) => [o.orderId, o.at]), [[cancelled, 'check'], [orderId, 'check']]);
+  // What changed is told by another mark, and nothing by the same.
+  const { mark } = await read<Changes>('changes.since');
+  assert.equal((await read<Changes>('changes.since')).mark, mark);
+  await decideOk(d, 'approve', orderId, (await read<OrderPage>('order.page', { projectId, orderId })).status.stateVersion);
+  await until(d, orderId, 'the end', (s) => s.state === 'closed');
+  assert.notEqual((await read<Changes>('changes.since')).mark, mark);
+  const order = await read<OrderPage>('order.page', { projectId, orderId });
+  assert.deepEqual([order.row.stands, order.report?.outcome, order.calls.map((c) => c.stage)], ['succeeded', 'succeeded', ['draft', 'work']]);
+  assert.equal((await ask(ticket.address, 'order.page', key, { projectId: 'prj_other', orderId })).status, 404);
   const doctor = (await ask(ticket.address, 'doctor.show', key, { cwd: '/' })).body.result as DoctorView;
   assert.equal(doctor.findings.find((f) => f.check === 'dashboard')?.code, 'page_open');
   // A folder that is gone leaves its project in the list.
@@ -81,7 +97,7 @@ test('a browser that was let in reads what the CLI reads, until the port is anot
   const moved = await cli<DashboardView>(d.sb, ['config', 'dashboard', 'port', String(next)]);
   assert.deepEqual([moved.status, moved.address], ['open', `http://127.0.0.1:${next}/`]);
   await assert.rejects(fetch(ticket.address));
-  assert.equal((await ask(`http://127.0.0.1:${next}/`, 'projects.list', key)).status, 401);
+  assert.equal((await ask(`http://127.0.0.1:${next}/`, 'projects.page', key)).status, 401);
   const other = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
   try {
     const taken = await cli<ErrorRecord>(d.sb, ['config', 'dashboard', 'port', String(other.port)], 2);

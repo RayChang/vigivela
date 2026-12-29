@@ -1,6 +1,8 @@
 // Every registered project: who needs a look comes first, and one with an order under way takes the whole width.
 import type { CSSProperties, ReactNode } from 'react';
-import type { MachineSettingsView, ProjectList, ProjectSummary } from '../core/contracts.ts';
+import type { MachineSettingsView, ProjectSummary } from '../core/contracts.ts';
+import type { ProjectsPage } from '../core/page-views.ts';
+import { Link, projectAddress } from './address.tsx';
 import { AGENTS, Badge, Command, Icon, Mark, placeOf, type Stands } from './parts.tsx';
 import { since, type Language, type Words } from './words.ts';
 
@@ -17,7 +19,7 @@ const byNeed = (a: ProjectSummary, b: ProjectSummary): number => rank(a) - rank(
 
 const STANDS: readonly Stands[] = ['succeeded', 'failed', 'cancelled', 'working', 'waiting'];
 
-export function Projects({ list, machine, words, language }: { list: ProjectList | null; machine: MachineSettingsView | null; words: Words; language: Language }): ReactNode {
+export function Projects({ list, machine, words, language }: { list: ProjectsPage | null; machine: MachineSettingsView | null; words: Words; language: Language }): ReactNode {
   if (list === null) return <p className="reading">{words.loading}</p>;
   const { projects } = list;
   const colors = colorsOf(projects);
@@ -61,7 +63,7 @@ function Project({ project, color, place, words, language }: { project: ProjectS
     <li className={`project ${isOpen(project) ? 'open' : ''}`} style={{ '--i': place } as CSSProperties}>
       <header>
         <span className="tile" style={{ background: color }}><Icon name="folder" /></span>
-        <div className="name"><h2>{nameOf(project)}</h2><p className="path" title={project.root}>{project.root}</p></div>
+        <div className="name"><h2><Link to={projectAddress(project.projectId)}>{nameOf(project)}</Link></h2><p className="path" title={project.root}>{project.root}</p></div>
         {project.missing && <span className="chip bad" title={words.goneWhy}><Icon name="alert" size={14} />{words.gone}</span>}
       </header>
       <div className="facts">

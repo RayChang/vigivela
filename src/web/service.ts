@@ -1,5 +1,6 @@
 // What the page asks of the service, and with which key (src/service/dashboard.ts).
 import { useEffect, useRef, useState } from 'react';
+import type { Changes } from '../core/page-views.ts';
 import type { PageMethod } from '../core/protocol.ts';
 
 const KEPT = 'vigivela-key';
@@ -35,6 +36,33 @@ export async function ask<T>(method: PageMethod, params: unknown): Promise<T> {
   return answer.result;
 }
 
+const troubleOf = (error: unknown): Asked<never>['trouble'] => (error instanceof NotLetIn ? 'out' : error instanceof Lost ? 'lost' : { said: (error as Error).message });
+
+// One loop for the whole page asks whether anything the service keeps has changed, and only then is what is shown asked
+// for again. It rests while nobody sees the page.
+const LOOK_EVERY_MS = 2_000;
+const followers = new Set<() => void>();
+let mark: string | null = null;
+let looking: ReturnType<typeof setTimeout> | null = null;
+async function look(): Promise<void> {
+  looking = null;
+  if (document.hidden || followers.size === 0) return;
+  const found = await ask<Changes>('changes.since', {}).then(({ mark: now }) => now, (error) => `trouble:${JSON.stringify(troubleOf(error))}`);
+  const before = mark;
+  mark = found;
+  if (before !== null && before !== found) for (const again of [...followers]) again();
+  looking ??= setTimeout(look, LOOK_EVERY_MS);
+}
+const lookSoon = (): void => {
+  if (looking === null) looking = setTimeout(look, 0);
+};
+document.addEventListener('visibilitychange', lookSoon);
+function follow(again: () => void): () => void {
+  followers.add(again);
+  lookSoon();
+  return () => followers.delete(again);
+}
+
 export interface Asked<T> {
   data: T | null;
   // `out`: this browser is not let in. `lost`: the service does not answer. Else what the service said went wrong.
@@ -44,52 +72,70 @@ export interface Asked<T> {
   again: () => void;
 }
 
-// Ask, and again every so often while the page is looked at. A page nobody sees asks nothing.
-export function useAsked<T>(method: PageMethod, params: unknown, everyMs: number): Asked<T> {
-  const [data, setData] = useState<T | null>(null);
+// Ask; ask again when anything has changed (`follows`), and every so often for what the service cannot see change, such as
+// a folder that is gone. Another method or other parameters begin with nothing. A page nobody sees asks nothing.
+export function useAsked<T>(method: PageMethod, params: unknown, everyMs: number, follows = true): Asked<T> {
+  const sent = JSON.stringify(params);
+  const name = `${method} ${sent}`;
+  const [found, setFound] = useState<{ name: string; data: T } | null>(null);
   const [trouble, setTrouble] = useState<Asked<T>['trouble']>(null);
   const [busy, setBusy] = useState(false);
   const [turn, setTurn] = useState(0);
   const text = useRef('');
-  const sent = JSON.stringify(params);
   useEffect(() => {
     let over = false;
     let last = 0;
+    let asking = false;
+    let once = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const look = async (): Promise<void> => {
+    const read = async (): Promise<void> => {
       clearTimeout(timer);
       if (document.hidden) return;
       const wait = last + everyMs - Date.now();
       if (wait > 0) {
-        timer = setTimeout(look, wait);
+        timer = setTimeout(read, wait);
         return;
       }
       last = Date.now();
+      asking = true;
       setBusy(true);
       try {
-        const found = await ask<T>(method, JSON.parse(sent));
+        const data = await ask<T>(method, JSON.parse(sent));
         if (over) return;
         // The same answer draws nothing anew.
-        const now = JSON.stringify(found);
+        const now = name + JSON.stringify(data);
         if (now !== text.current) {
           text.current = now;
-          setData(found);
+          setFound({ name, data });
         }
         setTrouble(null);
       } catch (error) {
         if (over) return;
-        setTrouble(error instanceof NotLetIn ? 'out' : error instanceof Lost ? 'lost' : { said: (error as Error).message });
+        setTrouble(troubleOf(error));
       }
+      asking = false;
       setBusy(false);
-      timer = setTimeout(look, everyMs);
+      timer = setTimeout(read, once ? 0 : everyMs);
+      if (once) last = 0;
+      once = false;
     };
-    document.addEventListener('visibilitychange', look);
-    void look();
+    // What changed while an answer was on its way may not be in it.
+    const again = (): void => {
+      if (asking) once = true;
+      else {
+        last = 0;
+        void read();
+      }
+    };
+    document.addEventListener('visibilitychange', read);
+    void read();
+    const leave = follows ? follow(again) : () => {};
     return () => {
       over = true;
       clearTimeout(timer);
-      document.removeEventListener('visibilitychange', look);
+      leave();
+      document.removeEventListener('visibilitychange', read);
     };
-  }, [method, sent, everyMs, turn]);
-  return { data, trouble, busy, again: () => setTurn((n) => n + 1) };
+  }, [method, sent, name, everyMs, follows, turn]);
+  return { data: found?.name === name ? found.data : null, trouble, busy, again: () => setTurn((n) => n + 1) };
 }
