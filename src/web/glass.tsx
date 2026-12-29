@@ -4,6 +4,18 @@ import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescripti
 import { GlassSlideToConfirm } from './vendor/liquid-glass/glass-slide-to-confirm.tsx';
 import { GlassTabs } from './vendor/liquid-glass/glass-tabs.tsx';
 
+// Without a graphics card the processor would draw the glass, anew for every movement of the page: measured at two and a
+// half cores for a page that stands open all day. There the library is told that it cannot draw, and shows the plain look
+// it has for that. It has no setting for it, and nothing else on the page asks for `webgl2`.
+const card = document.createElement('canvas').getContext('webgl2', { failIfMajorPerformanceCaveat: true });
+if (card) card.getExtension('WEBGL_lose_context')?.loseContext();
+else {
+  const usual = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, kind: string, ...more: unknown[]) {
+    return kind === 'webgl2' ? null : Reflect.apply(usual, this, [kind, ...more]);
+  } as typeof usual;
+}
+
 // One of several, side by side; where they do not fit, the row scrolls.
 export function Tabs<T extends string>({ label, value, onChange, options, small = false }: { label: string; value: T; onChange: (value: T) => void; options: readonly { value: T; label: ReactNode }[]; small?: boolean }): ReactNode {
   return (
