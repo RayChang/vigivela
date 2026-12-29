@@ -43,6 +43,8 @@ export interface OrderRowView {
   // When the service goes on by itself, where it waits for a time.
   goesOnAt: string | null;
   tokens: number;
+  // The points of its last review; null before the first.
+  reviewed: { passed: number; total: number } | null;
   createdAt: string;
   closedAt: string | null;
   series: SeriesPlaceView | null;

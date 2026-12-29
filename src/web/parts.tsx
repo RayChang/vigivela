@@ -1,5 +1,5 @@
 // Small parts every page uses: icons, marks, a command to copy, the state of an order.
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { HostingService } from '../core/contracts.ts';
 import type { Words } from './words.ts';
 
@@ -21,6 +21,23 @@ const PATHS = {
   side: <><rect x="3.500" y="4.500" width="17" height="15" rx="2.500" /><path d="M9.500 4.500v15" /></>,
   spark: <path d="M12 3.500 14 10l6.500 2-6.500 2-2 6.500-2-6.500-6.500-2 6.500-2z" />,
   words: <><circle cx="12" cy="12" r="8.500" /><path d="M3.500 12h17M12 3.500c5 5 5 12 0 17M12 3.500c-5 5-5 12 0 17" /></>,
+  draft: <><path d="M6 3h8l4 4v14H6z" /><path d="M14 3v4h4M9 12h6M9 16h4" /></>,
+  code: <><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14" /></>,
+  send: <><path d="M12 15V4M8 8l4-4 4 4" /><path d="M4 14v5h16v-5" /></>,
+  merge: <><circle cx="6.5" cy="5.5" r="2.5" /><circle cx="6.5" cy="18.5" r="2.5" /><circle cx="17.5" cy="14" r="2.5" /><path d="M6.5 8v8M6.5 8c0 4 4 6 8.5 6" /></>,
+  clock: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.500V12l3 2" /></>,
+  fit: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
+  aim: <><circle cx="12" cy="12" r="6" /><path d="M12 3v4M12 17v4M3 12h4M17 12h4" /></>,
+  plus: <path d="M12 5v14M5 12h14" />,
+  arrow: <path d="M5 12h14M13 6l6 6-6 6" />,
+  trash: <><path d="M5 7h14M10 7V4.500h4V7M7 7l1 13h8l1-13" /></>,
+  open: <><path d="M14 4h6v6M20 4l-9 9" /><path d="M18 14v6H4V6h6" /></>,
+  chart: <path d="M5 20V11M12 20V4M19 20v-6" />,
+  up: <path d="M12 19V5M6 11l6-6 6 6" />,
+  docs: <><path d="M4 5.500c3-1.3 5.5-1 8 .5 2.5-1.5 5-1.8 8-.5V19c-3-1.3-5.5-1-8 .5-2.5-1.5-5-1.8-8-.5z" /><path d="M12 6v13.5" /></>,
+  eyes: <><path d="M12 3 5 6v5c0 4.500 3 8 7 10 4-2 7-5.500 7-10V6z" /><path d="m9 11.800 2.200 2.200L15.200 10" /></>,
+  list: <><path d="M10 6h10M10 12h10M10 18h10" /><path d="m3.500 6 1.300 1.300L7.300 5M3.500 12l1.300 1.300L7.300 11M3.500 18l1.300 1.300L7.300 17" /></>,
+  search: <><circle cx="11" cy="11" r="6.500" /><path d="m16 16 4.500 4.500" /></>,
   x: <path d="m6 6 12 12M18 6 6 18" />,
 } satisfies Record<string, ReactNode>;
 export type IconName = keyof typeof PATHS;
@@ -62,6 +79,18 @@ export const Mark = ({ mark, size = 14 }: { mark: Place['mark']; size?: number }
     <path d={MARKS[mark]} />
   </svg>
 );
+
+// The time as it goes on, for what counts it while the page is seen. Use it in a part that is small: it draws anew each time.
+export function useNow(everyMs = 1_000): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (!document.hidden) setNow(Date.now());
+    }, everyMs);
+    return () => clearInterval(timer);
+  }, [everyMs]);
+  return now;
+}
 
 // What the owner calls an executor by.
 export const AGENTS: Record<string, string> = { 'claude-code': 'Claude Code', 'codex-cli': 'Codex CLI', 'model-api': 'Model API' };

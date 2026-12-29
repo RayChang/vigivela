@@ -6,18 +6,18 @@ import type { Language } from '../words.ts';
 type Both = Record<Language, string>;
 
 export const STAGE_NAMES: Record<Stage, Both> = {
-  draft: { en: 'Draft', zh: '草稿' },
-  check: { en: 'Cross-check', zh: '對草稿' },
-  work: { en: 'Work', zh: '動工' },
-  review: { en: 'Review', zh: '審查' },
+  draft: { en: 'Draft', zh: '擬訂單' },
+  check: { en: 'Cross-check', zh: '核對' },
+  work: { en: 'Work', zh: '執行' },
+  review: { en: 'Review', zh: '驗收' },
   delivery: { en: 'Delivery', zh: '交付' },
   merge: { en: 'Merge', zh: '合併' },
 };
 
 export const STAGE_STATE_NAMES: Record<StageState, Both> = {
-  done: { en: 'done', zh: '完成' },
+  done: { en: 'done', zh: '已完成' },
   working: { en: 'at work', zh: '進行中' },
-  waiting: { en: 'needs you', zh: '等你' },
+  waiting: { en: 'needs you', zh: '等你處理' },
   paused: { en: 'on hold', zh: '暫停' },
   stopped: { en: 'ended here', zh: '停在這裡' },
   skipped: { en: 'not needed', zh: '不需要' },
@@ -75,9 +75,15 @@ export function tokensSaid(tokens: number, language: Language): string {
   return tokens >= 1e6 ? `${(tokens / 1e6).toFixed(2)} M` : tokens >= 1e3 ? `${Math.round(tokens / 1e3)} k` : String(tokens);
 }
 
+// With the seconds as long as they matter.
 export function durationSaid(ms: number, language: Language): string {
-  const minutes = Math.round(ms / 60_000);
-  if (minutes < 1) return language === 'zh' ? '不到 1 分鐘' : 'under a minute';
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 600) {
+    const [m, s] = [Math.floor(seconds / 60), seconds % 60];
+    if (language === 'zh') return m === 0 ? `${s} 秒` : s === 0 ? `${m} 分鐘` : `${m} 分 ${s} 秒`;
+    return m === 0 ? `${s} s` : s === 0 ? `${m} min` : `${m} min ${s} s`;
+  }
+  const minutes = Math.round(seconds / 60);
   const [h, m] = [Math.floor(minutes / 60), minutes % 60];
   const hours = h === 0 ? '' : language === 'zh' ? `${h} 小時` : `${h} h`;
   const rest = m === 0 ? '' : language === 'zh' ? `${m} 分鐘` : `${m} min`;

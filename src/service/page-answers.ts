@@ -10,7 +10,7 @@ import { listCheckRuns } from '../store/checks.ts';
 import type { Database } from '../store/database.ts';
 import { orderTreeOf } from '../store/deliveries.ts';
 import { listEvents, listOrderAttempts, listUsage, tokensByOrder } from '../store/engine.ts';
-import { getReport } from '../store/execution.ts';
+import { getReport, listReviews } from '../store/execution.ts';
 import { getOrder, getOrderById, listOrders, type OrderRow } from '../store/orders.ts';
 import { getProjectById, listProjects, type ProjectRow } from '../store/projects.ts';
 import { listRoleCalls } from '../store/roles.ts';
@@ -66,6 +66,7 @@ function wayFor(ctx: ServiceContext, row: OrderRow): Way {
 
 function rowView(ctx: ServiceContext, row: OrderRow, tokens: number, way: Way): OrderRowView {
   const place = placeInSeries(ctx.db, row.orderId);
+  const review = listReviews(ctx.db, row.orderId, row.revision).at(-1);
   return {
     orderId: row.orderId,
     called: calledOf(ctx.db, row),
@@ -77,6 +78,7 @@ function rowView(ctx: ServiceContext, row: OrderRow, tokens: number, way: Way): 
     since: way.since,
     goesOnAt: listOpenBlocks(ctx.db, row.orderId).find((b) => b.resumeAt !== null && b.waitVersion === row.stateVersion)?.resumeAt ?? null,
     tokens,
+    reviewed: review ? { passed: review.passed, total: review.total } : null,
     createdAt: row.createdAt,
     closedAt: row.closedAt,
     series: withSeries(ctx.db, row.orderId).series ?? null,
