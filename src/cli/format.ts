@@ -1018,7 +1018,8 @@ function inSessionLines(i: InterventionSummary): string[] {
 // Who acted, as the entry names them: the actor, and what the client reported of itself.
 function journalWho(e: JournalEntry): string {
   const r = e.caller?.reported;
-  if (!r) return `${e.actor} (no caller)`;
+  // An act of the page has no process behind it, and says so.
+  if (!r) return `${e.actor} (${e.caller?.proven && 'unproven' in e.caller.proven ? e.caller.proven.unproven : 'no caller'})`;
   const named = e.actor.startsWith('person:') ? e.actor.slice('person:'.length) : null;
   const parts = [
     r.interface ?? 'no interface',
