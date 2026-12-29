@@ -1,6 +1,6 @@
 # A web dashboard
 
-Status: **draft, waiting for the user's word** on the look (a clickable sketch, a private page whose link is not kept here) and on the departures below. Nothing of the product is built. Version 0.8.0, as the user decided on 2026-12-29 ("dashboard 可以排成 0.8.0"). Branch `feature/web-dashboard`, from `develop` at `6b52726` (0.7.0).
+Status: **draft.** The user agreed to the direction on 2026-12-29 and was not content with the look of the first sketch; the second one (a clickable private page whose link is not kept here) follows the reference they gave. It waits for their word on that look and on the departures below. Nothing of the product is built. Version 0.8.0, as the user decided on 2026-12-29 ("dashboard 可以排成 0.8.0"). Branch `feature/web-dashboard`, from `develop` at `6b52726` (0.7.0).
 
 **Tried** means seen in a run on 2026-12-29 (`trials/results.md`), **read** means seen in the code or the documents only.
 
@@ -16,6 +16,7 @@ Status: **draft, waiting for the user's word** on the look (a clickable sketch, 
 8. **Most important: when an order waits for a person, one look tells what to do next.**
 9. Rich motion with the feeling of a workflow; the look of a Silicon Valley start-up.
 10. A React single-page app; the UI library may be Liquid Glass (https://liquidglass.onemorethink.dev/docs/ai).
+11. After the first sketch: "方向是對，但介面我還不滿意", with a reference: https://dribbble.com/shots/27587173-Vectra-AI-Dashboard-Workflow (a light workflow editor: a side bar, a dotted canvas, cards joined by rounded lines, a panel at the side, panels below).
 
 ## Where this departs from what is written
 
@@ -60,7 +61,7 @@ The page asks every two seconds while it is visible whether anything changed, an
 
 ### 4. When an order waits for a person
 
-The one large bright area on a dark page: solid orange, first on the project's page and on the order's. It says how long the order has waited, **the next step as a sentence**, and holds the control that does it. After that it says who acts next. In the list of projects the same orange marks the project, and the title counts the orders that wait. The browser tab's title carries the number too.
+Solid orange is used for this and nothing else. On an order's page it is the head of the panel beside the canvas, which opens by itself: how long the order has waited, **the next step as a sentence**, why, and below it the control that does it, then who acts next. On the canvas the card of the step that waits is the only orange one, and the line into it stands still. On a project's page, and in the list of projects, an orange card "next step" hangs on the order that waits, with one button. The side bar counts what waits over all projects, and the browser tab's title carries the number too.
 
 | The order waits for | The next step says | On the page |
 |---|---|---|
@@ -76,13 +77,17 @@ An order that waits for something else, such as the end of a subscription's limi
 
 Choices need one addition. Today the agent gives a question and one free text of what answer it expects. It may add `choices`: two to four short answers, and which it recommends. Where it gives none, the page shows the free text and the field. The choices are the agent's words; the service adds none.
 
-### 5. The three pages
+One look also needs the owner's language. Orders are written in English, and so are their questions. The agent that drafts an order may add a short title, and the one that asks a question the question and its choices, in the language the owner has set; the page shows those and keeps the original one click away. Where they are missing it shows the original. **This is ours, not the user's: it waits for their word.**
 
-**Projects** (`/`). Each with its path, the orders that wait and run, and how many there are. Add, and remove.
+### 5. The pages
 
-**A project** (`/p/<project>`). From the top: what waits; the line that every order travels (draft, cross-check, work, review, delivery, your merge, done) with the open orders on it; four figures; charts; the orders, with state labels, filter and search. The state labels are five: needs you, running, done, failed, cancelled. The word for a finer state (waiting for a limit, queued behind another) stands in the row.
+Every page has the same frame: a side bar (what waits for you, all projects, each project with its count, add a project, dark mode, whether the service runs and at which address), a head that says where one is, and the main part. The main part of three pages is a **canvas**: a dotted ground with cards joined by rounded lines, which can be dragged, zoomed, shown whole, or moved to the step at work. It is a picture of what is so; nothing on it can be rearranged or wired, as an order's steps are not the owner's to wire.
 
-**An order** (`/p/<project>/o/<order>`). What waits; the line with the time spent at each step and the times it was sent back; every step from the recorded events with its time; the points of the review, with what was run told apart from what was only read; usage; the request; the report. There is no percentage within a step, as nothing measures one: the page says since when, and which attempt.
+**All projects** (`/`). The service, joined to a card for each project with its path, how many orders it has, how many run and wait; an orange "next step" on each project that waits; remove on each card; at the end a plus that adds one.
+
+**A project** (`/p/<project>`), "now": the project joined to its open orders, each with the step it is at and since when. Orders of one series meet in the request they share, and an order that depends on another hangs behind it. The closed ones are one card. Below the canvas: the state of the orders, the completion rate, tokens by day, cost; then all orders, with state labels, filter and search, and six small bars for how far each came. The state labels are five: needs you, running, done, failed, cancelled. The word for a finer state (waiting for a limit, queued behind another) stands on the card and in the row. "Usage and cost" is the second tab.
+
+**An order** (`/p/<project>/o/<order>`). Six cards, one for each step: draft, cross-check, work, review, delivery, merge, each with its state, its time, how often it ran. A dashed line from review back to work carries the times it was sent back. The project's checks and the second reader hang below the review, each with its result. A click on a card shows that step's records in the panel at the side. Below: every step from the recorded events with its time; the points of the review, with what was run told apart from what was compared and what was only read; usage; the request; the report. There is no percentage within a step, as nothing measures one: the page says since when, which attempt, and which checks the worker has run so far.
 
 ### 6. The figures
 
@@ -100,7 +105,7 @@ Charts follow the rules the sketch was made by: one axis, a colour belongs to a 
 
 ### 7. Adding a project
 
-A dialog in steps, each with the answer that `init` proposes already chosen: the folder; the documents the agent reads first; where results go (a request, a branch, the folder), with the main line, the remote and the service it found; which agent and who pays; what Vigivela does by itself; and last, whether it may look for the project's checks and try them. It shows the preview that `init` shows, and nothing is registered before the last step. A login, and a Git repository that is not there yet, are said with the command to type.
+A canvas of its own. The first card asks for the folder; each answer folds its card and draws the line to the next, and a click on a folded card opens it again. The answer that `init` proposes is chosen on each: the folder; the documents the agent reads first; where results go (a request, a branch, the folder), with the main line, the remote and the service it found; which agent and who pays; what Vigivela does by itself; and last, whether it may look for the project's checks and try them. The panel at the side shows the preview that `init` shows, and nothing is registered before the button there. A login, and a Git repository that is not there yet, are said with the command to type.
 
 ### 8. Removing a project
 
@@ -115,7 +120,17 @@ A test creates a project with every kind of record, removes it, and looks in **e
 
 ### 9. Look and motion
 
-Near-black, one blue for what moves, orange only for "you". Glass is on controls alone (buttons, tabs, search, dialogs), as the library's own rules say. Motion shows something: particles run along the line as far as the orders are, the current step pulses, an order that moves on glides to its next step, a new order comes in from above, figures count to their new value. With reduced motion set, all of it stands still and nothing is lost. The page works from 360 px up.
+Light by default, as the reference is, with a dark theme behind a switch. The ground is pale grey, the main part a white sheet with round corners. Blue moves, orange is "you", green and red are results and always come with an icon and a word. From the reference come the frame, the dotted canvas, the cards with a tinted head, the rounded lines, the panel at the side and the floating bar; its name, logo, icons and drawings do not.
+
+Glass is on controls that float or move (tabs, filter, the bar on the canvas, dialogs, the slider), as the library's own rules say.
+
+Motion shows something: cards come in along the flow and the lines draw themselves; dots run on the lines where work is under way; a light goes round the card at work; the line into a card that waits crawls, and the card pulses; an order that moves on hands the light to its next card; the checks tick off one by one; the canvas glides when it changes; figures count to their value. With reduced motion set, all of it stands still and nothing is lost.
+
+The page stays open for hours, so motion has a budget: only position, scale and opacity move, on small areas; nothing moves where nothing is at work or waits, nor in a tab that is not seen. The sketch is still too heavy where a processor draws it (`trials/results.md`, 8); slice 7 measures it on the Mac and on a machine without a graphics card, where the page falls back to still lines.
+
+From 360 px up. On a narrow screen the side bar becomes a drawer, the canvas a column of cards from top to bottom, and the panel with the next step comes first.
+
+The canvas is about a hundred lines of our own. A graph library is not needed: the places of the cards are known, and nothing is edited.
 
 English and Traditional Chinese, by the browser's language, with a switch. The words of an order and of a question stay as they were written.
 
@@ -128,12 +143,12 @@ English and Traditional Chinese, by the browser's language, with a switch. The w
 One branch and one release; each slice is usable by itself.
 
 1. The server, the key, the setting, `vigivela dashboard`, `doctor`; the list of projects, read only.
-2. A project's orders with labels and filter; an order's steps; the checks for changes.
-3. What waits for a person, all seven kinds, and `choices`.
+2. The frame and the canvas; a project's orders with labels and filter; an order's steps; the checks for changes.
+3. What waits for a person, all seven kinds, `choices`, and the title and the question in the owner's language.
 4. Usage by model, cost, charts.
 5. Adding a project.
 6. Removing one.
-7. Motion, phone, both languages, the Mac; `docs/`, README, the skill.
+7. Motion, phone, dark theme, both languages, the Mac; `docs/`, README, the skill.
 
 Tests: rules and figures as unit tests; the server's refusals and the removal against a real service and database; in a real browser one walk only: answer a waiting order and see it go on. No test uses the network.
 
@@ -151,3 +166,4 @@ Tests: rules and figures as unit tests; the server's refusals and the removal ag
 - Whether the program with the page builds and runs on the Mac, and with Bun 1.3.14: only Bun 1.4.5 on Linux was tried.
 - Whether a walled process can reach the port at all, on Linux or on the Mac. The key protects either way; slice 1 tries it.
 - How the glass behaves on a weak graphics card. The library falls back to plain CSS (read).
+- How a canvas reads with many open orders. The sketch shows two; past what fits, the closed ones stay one card and the canvas is dragged.

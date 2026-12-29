@@ -6,8 +6,10 @@ Asked for by the user on 2026-12-29: "dashboard 可以排成 0.8.0", with an out
 - [x] Try: React and Liquid Glass inside one executable, a key, strict rules
 - [x] A clickable sketch with the figures of a real project, looked at in a browser at three widths; a private page
 - [x] Write the design; enter 0.8.0 in `tasks/open-items.md`, the rows below moved by one
-- [ ] The user looks at the sketch and says what to change
-- [ ] The user agrees to the departures: what a removal deletes, a third interface, the cost figure, the dependencies
+- [x] The user looked at the first sketch (2026-12-29): the direction is right, the look is not; a reference given
+- [x] A second sketch after the reference: side bar, canvas with cards and lines, light and dark, all seven kinds of waiting; the design's sections 4, 5, 7 and 9 follow it
+- [ ] The user looks at the second sketch and says what to change
+- [ ] The user agrees to the departures: what a removal deletes, a third interface, the cost figure, the dependencies; and to titles and questions in the owner's language
 - [ ] A fresh agent checks the design against the user's words and the code; corrected by what it finds
 - [ ] The sentences of the PRD and the specification, agreed by the user
 - [ ] The slices of `design.md`, each with its tests
@@ -18,5 +20,6 @@ Dispatch: not split for the design. Whether the slices are is decided with the p
 
 ## Open items
 
-- The sketch is drawn from one moment of a real project. Six of the seven kinds of waiting are described in the design and not drawn.
-- What the page shows on a machine without any project: the adding dialog, open. Not drawn.
+- The sketch is drawn from one moment of a real project. The contents of six of the seven kinds of waiting are examples, not records.
+- What the page shows on a machine without any project: the canvas that adds one, open. Not drawn by itself.
+- What the motion costs on a real graphics card and on a machine without one (slice 7).
