@@ -40,10 +40,6 @@ const RETURN: Record<string, Move['label']> = {
   change_pending: { en: 'Keep what was agreed', zh: '維持原來的約定' },
   judgment_pending: { en: 'No, it is not', zh: '不對，退回去改' },
 };
-const CLOSING: readonly DecisionCommand[] = ['fail', 'cancel'];
-
-// Whether nothing is left but to close it.
-export const onlyCloses = ({ pendingDecision: pending }: OrderStatus): boolean => pending !== null && pending.commands.length > 0 && pending.commands.every((command) => CLOSING.includes(command));
 
 // The way on first. An answer is not among them: it has a form of its own (`answerOf`).
 export function movesOf({ row, status, series }: Facts): Move[] {
@@ -69,13 +65,14 @@ export function movesOf({ row, status, series }: Facts): Move[] {
     const onward: Move['label'] = stop.why === 'ended' ? { en: 'Go on without it', zh: '不管它，繼續下去' } : stop.holds.length === 0 ? { en: 'It is good, offer the result', zh: '可以，準備交付' } : { en: 'It is good, go on', zh: '可以，繼續後面的' };
     return [{ method: 'series.go-on', params: { projectId, seriesId, orderId: stop.orderId }, label: onward, says: null, weight: 'main', command: `vigivela series go-on ${seriesId} --order ${stop.orderId}` }, ...giveUp()];
   }
-  if (pending === null) return [cancel];
+  // What is done in a series goes in with the others, or not at all.
+  if (pending === null) return cause === 'in_series' ? giveUp() : [cancel];
   const moves: Move[] = [];
   const main = commands.includes('take') ? ({ en: 'Take it in on this machine', zh: '收進這台機器的主線' } as const) : null;
   if (pending.kind === 'take_in') {
     if (cause === 'not_taken_in' && main) moves.push(decide('take', { en: `Take it into ${pending.mainLine}`, zh: `收進 ${pending.mainLine}` }, 'main'));
     if (cause === 'request_gone' && main) moves.push(decide('take', { en: 'Yes, it was merged', zh: '已經合併了' }, 'main', null, { merged: true }));
-    if (cause === 'push_needs_login') moves.push(push({ en: 'I have logged in, send it', zh: '登入好了，再送一次' }, false));
+    if (cause === 'push_needs_login') moves.push(push(row.but === 'token' ? { en: 'It is put right, send it again', zh: '換好了，再送一次' } : { en: 'I have logged in, send it', zh: '登入好了，再送一次' }, false));
     if (cause === 'push_refused') moves.push(push({ en: 'Send it again', zh: '再送一次' }, false));
     if (cause === 'push_waits') moves.push(push({ en: 'Send it now', zh: '現在就送' }, false));
     if (cause === 'secret_found') moves.push(push({ en: 'There is no secret in it, send it', zh: '裡面沒有密碼，送出去' }, true));
@@ -90,6 +87,9 @@ export function movesOf({ row, status, series }: Facts): Move[] {
   if (pending.kind === 'take_in' && !commands.includes('cancel')) moves.push(...giveUp());
   return moves;
 }
+
+// Whether what was sent did what it says. The service answers a push that the remote refused as well: it tried.
+export const didIt = (method: PageAct, done: { sent?: boolean; joins?: true }): boolean => method !== 'order.push' || done.sent !== false || done.joins === true;
 
 export interface Answer {
   // With an answer in the language of the page beside the original, where the AI gave it.

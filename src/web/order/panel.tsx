@@ -7,7 +7,7 @@ import type { Language, Words } from '../words.ts';
 import { ORDER_WORDS, kindSaid } from '../words/order.ts';
 import { clock, STAGE_NAMES, waitsFor } from '../words/standing.ts';
 import { shownIn } from '../waiting/moves.ts';
-import { NextStep } from '../waiting/next-step.tsx';
+import { NextStep, StepIn } from '../waiting/next-step.tsx';
 import { Lasting } from './bits.tsx';
 import { stateSaid } from './canvas.tsx';
 import { atStage } from './canvas-map.ts';
@@ -47,24 +47,27 @@ function Calm({ page, words, language }: Said): ReactNode {
   const call = page.calls.findLast((c) => c.endedAt === null);
   const waits = page.workingSince === null ? waitsFor(row.cause, language) : null;
   return (
-    <div className="calm">
-      {page.workingSince === null ? <Icon name="clock" /> : <Spin size={18} />}
-      <div>
-        <b>{own.nothing}</b>
-        {page.workingSince !== null ? (
-          <p><AtWork who={call ? (AGENTS[call.executor] ?? call.executor) : own.service} from={page.workingSince} language={language} /></p>
-        ) : (
-          <p>{waits === null ? own.queued : own.waitsFor(waits)}</p>
-        )}
-        {row.goesOnAt !== null && <p>{own.goesOn(clock(row.goesOnAt, language))}</p>}
-        {page.workingSince === null && row.after.length > 0 && (
-          <p>
-            {own.after}
-            {row.after.filter((o) => !o.done).map((o) => <Link key={o.orderId} to={orderAddress(status.projectId, o.orderId)} className="before">{shownIn(o.called, o.calledIn, language).shown}</Link>)}
-          </p>
-        )}
+    <>
+      <div className="calm">
+        {page.workingSince === null ? <Icon name="clock" /> : <Spin size={18} />}
+        <div>
+          <b>{own.nothing}</b>
+          {page.workingSince !== null ? (
+            <p><AtWork who={call ? (AGENTS[call.executor] ?? call.executor) : own.service} from={page.workingSince} language={language} /></p>
+          ) : (
+            <p>{waits === null ? own.queued : own.waitsFor(waits)}</p>
+          )}
+          {row.goesOnAt !== null && <p>{own.goesOn(clock(row.goesOnAt, language))}</p>}
+          {page.workingSince === null && row.after.length > 0 && (
+            <p>
+              {own.after}
+              {row.after.filter((o) => !o.done).map((o) => <Link key={o.orderId} to={orderAddress(status.projectId, o.orderId)} className="before">{shownIn(o.called, o.calledIn, language).shown}</Link>)}
+            </p>
+          )}
+        </div>
       </div>
-    </div>
+      <StepIn page={page} words={words} language={language} />
+    </>
   );
 }
 

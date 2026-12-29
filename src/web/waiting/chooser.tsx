@@ -17,7 +17,7 @@ export function Chooser({ page, words, language }: { page: OrderPage; words: Wor
   const [state, setState] = useState<{ busy: string | null; refused: string | null }>({ busy: null, refused: null });
   if (asked.data === null) return typeof asked.trouble === 'object' && asked.trouble !== null ? <p className="refused" lang="en">{asked.trouble.said}</p> : <p className="dim">{words.looking}</p>;
   const formerly = page.status.workOrder?.authorization?.executor ?? null;
-  const { ready, not } = choicesOf(asked.data, formerly);
+  const { ready, not, byKey } = choicesOf(asked.data, formerly);
   const was = asked.data.executor;
   const choose = async (to: Ready): Promise<void> => {
     setState({ busy: to.executor, refused: null });
@@ -40,7 +40,8 @@ export function Chooser({ page, words, language }: { page: OrderPage; words: Wor
         </button>
       ))}
       {ready.length > 0 && <p className="dim">{own.setting}</p>}
-      {ready.length === 0 && <div className="run"><p>{own.noAgent}</p><Command text="vigivela setup" words={words} /></div>}
+      {byKey && <div className="run"><p>{own.byKey}</p><Command text="vigivela config executor model-api --credential <store>:<name>" words={words} /></div>}
+      {ready.length === 0 && !byKey && <div className="run"><p>{own.noAgent}</p><Command text="vigivela setup" words={words} /></div>}
       {not.length > 0 && <p className="dim">{not.map((c) => `${AGENTS[c.executor] ?? c.executor}: ${own.notReady[c.status as keyof typeof own.notReady]}`).join(' · ')}</p>}
     </div>
   );

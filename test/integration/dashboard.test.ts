@@ -81,7 +81,7 @@ test('a browser that was let in reads what the CLI reads, until the port is anot
   assert.deepEqual([last?.orderId, last?.stands], [cancelled, 'cancelled']);
   const read = async <T>(method: string, params: unknown = {}): Promise<T> => (await ask(ticket.address, method, key, params)).body.result as T;
   const [mine] = (await read<ProjectsPage>('projects.page')).projects;
-  const { open, lastIn: _, ...summary } = mine as ProjectsPage['projects'][number];
+  const { open, lastIn: _, bars: __, usage: ___, ...summary } = mine as ProjectsPage['projects'][number];
   assert.deepEqual(summary, projects[0]);
   assert.deepEqual(open.map((o) => [o.orderId, o.stands, o.cause, o.stages]), [[orderId, 'waiting', 'approval_pending', ['done', 'waiting', 'next', 'next', 'skipped', 'skipped']]]);
   const { projectId } = summary;

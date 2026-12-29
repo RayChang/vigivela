@@ -745,7 +745,7 @@ export function describeState(
           waiting: row.waiting,
           nextAction: {
             actor: 'person',
-            description: `Judge ${pending.criteria.join(', ') || 'the result as a whole'} on the files that were checked: vigivela approve ${id} ${at}, or vigivela return ${id} "<reason>" ${at}. If the files changed since the review, vigivela retry ${id} ${at} reviews them again as they are now.`,
+            description: `Judge ${pending.criteria.join(', ') || 'the result as a whole'} on the files that were checked: vigivela approve ${id} ${at}, or vigivela return ${id} "<reason>" ${at}. If the files changed since the review, vigivela retry ${id} ${at} reviews them again as they are now.${orderTreeOf(ctx.db, id) ? ` To try the result first: vigivela open ${id}.` : ''}`,
           },
         };
       }
@@ -1231,6 +1231,10 @@ export async function handleConfigShow(ctx: ServiceContext, params: InProject): 
 export async function handleConfigExecutor(ctx: ServiceContext, params: ConfigExecutorParams, act: Act | null = null): Promise<ConfigView> {
   const project = requireProject(ctx.db, params);
   if (act) act.projectId = project.projectId;
+  // The page shows no key and names none: it may send back the place that is set already.
+  if (act?.via === 'page' && params.credential !== null && params.credential !== (choiceView(latestExecutorChoice(ctx.db, project.projectId))?.credential ?? null)) {
+    throw new VigivelaError('invalid_request', 'Where a key is kept is named in a terminal: vigivela config executor <name> --credential <store>:<name>.');
+  }
   const connections = await ctx.executors.connections(project.projectId);
   const chosenBy = `person:${params.requester ?? 'unknown'}`;
   // The choice as the person made it: a key by its reference only.

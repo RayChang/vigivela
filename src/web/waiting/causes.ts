@@ -2,6 +2,7 @@
 // (src/core/causes.ts) is here; one without a sentence does not compile. A name that is not here comes from a newer
 // service: the page then says the service's own words.
 import type { WaitingCause } from '../../core/causes.ts';
+import type { But } from '../../core/page-views.ts';
 import type { Language } from '../words.ts';
 
 type Both = Record<Language, string>;
@@ -192,8 +193,24 @@ export const CAUSES: Record<WaitingCause, Told> = {
   },
 };
 
-// `closing`: nothing is left but to close it, as where the use of tokens agreed on is used up.
-export function toldOf(cause: string | null, closing = false): Told | null {
+// What takes the place of a part of it where the owner can do something else (`But` in core/page-views.ts).
+const INSTEAD: Record<But, Partial<Told>> = {
+  closes: { next: CHOOSE_ENDING },
+  no_agreeing: {
+    next: { en: 'keep what was agreed, or cancel', zh: '維持原來的約定，或取消訂單' },
+    why: { en: 'The AI wants to change what you agreed on, but this change cannot be made. What stands in its way is below.', zh: 'AI 想改原來說好的內容，但這個改法行不通，原因寫在下面。' },
+  },
+  token: {
+    next: { en: 'put the token for the remote right, then send it again', zh: '換一個能用的權杖，再送一次' },
+    why: { en: 'It passed its review, but the remote does not take the token you set for this project.', zh: '成果通過驗收了，但遠端不接受你替這個專案設定的權杖。' },
+  },
+  last: {
+    next: { en: 'look at the result, then have it delivered', zh: '看過成果，再讓它交付' },
+    why: { en: 'You wanted to look at this one before the series is delivered.', zh: '你說過要先看一眼，這個系列才交付。' },
+  },
+};
+
+export function toldOf(cause: string | null, but: But | null = null): Told | null {
   const told = cause !== null && Object.hasOwn(CAUSES, cause) ? CAUSES[cause as WaitingCause] : null;
-  return told && closing ? { ...told, next: CHOOSE_ENDING } : told;
+  return told && but ? { ...told, ...INSTEAD[but] } : told;
 }

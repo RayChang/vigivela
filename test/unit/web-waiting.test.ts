@@ -11,7 +11,7 @@ import { UNAVAILABLE_REASON_LIST } from '../../src/executor/adapter.ts';
 import { toldOf } from '../../src/web/waiting/causes.ts';
 import { changesOf } from '../../src/web/waiting/changes.ts';
 import { choiceSent, choicesOf } from '../../src/web/waiting/choosing.ts';
-import { answerOf, longestFirst, movesOf, onlyCloses, shownIn, type Move } from '../../src/web/waiting/moves.ts';
+import { answerOf, didIt, longestFirst, movesOf, shownIn, type Move } from '../../src/web/waiting/moves.ts';
 
 type Decision = NonNullable<OrderStatus['pendingDecision']>;
 const waits = (cause: string, kind: Decision['kind'] | null, commands: DecisionCommand[], more: { series?: OrderPage['series']; question?: OrderStatus['pendingQuestion'] } = {}) =>
@@ -31,7 +31,11 @@ test('every cause the service has a name for says the next step in both language
   }
   for (const reason of UNAVAILABLE_REASON_LIST) assert.ok(toldOf(`executor_${reason}`), reason);
   for (const other of ['a_cause_of_tomorrow', 'constructor', null]) assert.equal(toldOf(other), null);
-  assert.notEqual(toldOf('limit_reached', true)?.next.en, toldOf('limit_reached')?.next.en);
+  // Where the owner can do something else than the cause says, the step says that.
+  for (const [cause, but] of [['limit_reached', 'closes'], ['change_pending', 'no_agreeing'], ['push_needs_login', 'token'], ['series_look', 'last']] as const) {
+    assert.notEqual(toldOf(cause, but)?.next.en, toldOf(cause)?.next.en, but);
+    assert.match(toldOf(cause, but)?.next.zh ?? '', /\p{Script=Han}/u, but);
+  }
 });
 
 test('the buttons are the decisions the service allows, the way on first, each at the state it was read in', () => {
@@ -40,10 +44,11 @@ test('the buttons are the decisions the service allows, the way on first, each a
   assert.deepEqual(stopped[0]?.params, { projectId: 'prj_1', orderId: 'ord_1', at: 7 });
   assert.equal(stopped[1]?.command, 'vigivela fail ord_1 "<reason>" --at 7');
   const closing = waits('not_authorized', 'resolve_block', ['fail', 'cancel']);
-  assert.deepEqual([onlyCloses(closing.status), brief(movesOf(closing))[0]], [true, ['order.fail', 'main', 'reason']]);
+  assert.deepEqual(brief(movesOf(closing))[0], ['order.fail', 'main', 'reason']);
   assert.deepEqual(brief(movesOf(waits('judgment_pending', 'judge' as never, ['approve', 'return', 'retry', 'cancel']))).map(([m, w]) => [m, w]), [['order.approve', 'main'], ['order.retry', 'side'], ['order.return', 'side'], ['order.cancel', 'quiet']]);
   // Nothing to decide on, but it can be given up.
   assert.deepEqual(brief(movesOf(waits('intake_not_started', null, []))), [['order.cancel', 'quiet', 'reason']]);
+  assert.deepEqual(movesOf(waits('in_series', null, [])), []);
   // One main way at most, whatever the cause is, and nothing the page may not ask.
   for (const cause of WAITING_CAUSES) {
     for (const [kind, commands] of [['take_in', ['take', 'return', 'cancel']], ['take_in', ['take']], ['resolve_block', ['retry', 'fail', 'cancel']]] as const) {
@@ -60,6 +65,8 @@ test('a result is taken in, sent or told of by the one way that fits, and what m
   assert.equal(of('request_gone')[0]?.params.merged, true);
   assert.deepEqual([of('push_refused')[0]?.params.anyway, of('push_refused')[0]?.params.at], [false, null]);
   assert.deepEqual([of('secret_found')[0]?.params.anyway, of('secret_found')[0]?.params.at], [true, 7]);
+  // The service answers a push that was refused too, and an owner who read "Sent" would wait for nothing.
+  assert.deepEqual([didIt('order.push', { sent: false }), didIt('order.push', { sent: false, joins: true }), didIt('order.push', { sent: true }), didIt('order.approve', {})], [false, true, true, true]);
   // It is merged at the remote: a button here would only bring it to this machine.
   for (const cause of ['request_open', 'request_to_open', 'request_clash', 'secret_found']) assert.ok(!of(cause).some((m) => m.method === 'order.take'), cause);
 });
@@ -100,7 +107,11 @@ test('an AI is offered where it is ready, the one agreed on first, and one chose
   const at = (executor: string, status: string, billingSource: string | null) => ({ executor, status, billingSource, program: null, version: null, detail: null });
   const view = (executor: object | null) => ({ connections: [at('claude-code', 'ready', 'subscription:max'), at('codex-cli', 'ready', 'subscription:plus'), at('model-api', 'ready', 'api_key:X'), at('scripted', 'ready', 'x')], executor }) as unknown as ConfigView;
   assert.deepEqual(choicesOf(view(null), 'codex-cli').ready.map((c) => c.executor), ['codex-cli', 'claude-code']);
-  assert.ok(choicesOf(view({ executor: 'model-api' }), null).ready.some((c) => c.executor === 'model-api'));
+  const inUse = choicesOf(view({ executor: 'model-api' }), 'model-api');
+  assert.deepEqual([inUse.ready.some((c) => c.executor === 'model-api'), inUse.byKey], [true, false]);
+  // Its key is named in a terminal: told where it is the one agreed on, or the only one there is.
+  const only = { ...view(null), connections: [at('model-api', 'ready', 'api_key:X')] } as unknown as ConfigView;
+  assert.deepEqual([choicesOf(view(null), null).byKey, choicesOf(view(null), 'model-api').byKey, choicesOf(only, null).byKey], [false, true, true]);
   const was = { executor: 'codex-cli', model: 'm', credential: null, budget: { maxAttempts: 4, maxTokens: null }, callTimeoutSeconds: 60 } as never;
   const [codex, claude] = choicesOf(view(null), 'codex-cli').ready;
   assert.ok(codex && claude);

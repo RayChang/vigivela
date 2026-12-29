@@ -13,7 +13,7 @@ import { toldOf } from './causes.ts';
 import { changesOf } from './changes.ts';
 import { Chooser } from './chooser.tsx';
 import { CHOOSES } from './choosing.ts';
-import { answerOf, movesOf, onlyCloses, shownIn, type Answer, type Move } from './moves.ts';
+import { answerOf, didIt, movesOf, shownIn, type Answer, type Move } from './moves.ts';
 
 interface Said {
   page: OrderPage;
@@ -36,7 +36,7 @@ function Step({ page, words, language, late, onLate }: Said & { late: boolean; o
   const own = WAITING_WORDS[language];
   const { row, status } = page;
   const mayAct = useStanding()?.mayAct !== false;
-  const told = toldOf(row.cause, onlyCloses(status));
+  const told = toldOf(row.cause, row.but);
   const question = row.asks === null ? null : shownIn(row.asks.text, row.asks.textIn, language);
   const answer = answerOf(page, language);
   const moves = movesOf(page);
@@ -73,6 +73,19 @@ function Waited({ from, language }: { from: string; language: Language }): React
   return <>{before}<Lasting from={from} language={language} />{after}</>;
 }
 
+// The ways on of an order that goes on by itself, for an owner who would not wait: out of the way until asked for.
+export function StepIn({ page, words, language }: Said): ReactNode {
+  const mayAct = useStanding()?.mayAct !== false;
+  const moves = movesOf(page);
+  if (moves.length === 0) return null;
+  return (
+    <details className="step-in">
+      <summary>{WAITING_WORDS[language].otherwise}</summary>
+      {mayAct ? <Decide key={page.status.stateVersion} answer={null} moves={moves} onLate={() => {}} language={language} /> : <InTerminal choose={false} moves={moves} words={words} language={language} />}
+    </details>
+  );
+}
+
 function InTerminal({ choose, moves, words, language }: { choose: boolean; moves: readonly Move[]; words: Words; language: Language }): ReactNode {
   return (
     <div className="in-terminal">
@@ -91,7 +104,8 @@ function Decide({ answer, moves, onLate, language }: { answer: Answer | null; mo
   const send = async (move: Move, text: string | null): Promise<void> => {
     setState({ is: 'sending' });
     try {
-      const done = await act<{ note?: string }>(move.method, { ...move.params, ...(text === null ? {} : { text }) });
+      const done = await act<{ note?: string; sent?: boolean; joins?: true }>(move.method, { ...move.params, ...(text === null ? {} : { text }) });
+      if (!didIt(move.method, done)) return setState({ is: 'refused', said: own.notSent, own: true });
       setState({ is: 'sent', note: done.note ?? null, over: move.method === 'order.fail' || move.method === 'order.cancel' || move.method === 'order.take' });
     } catch (error) {
       if (error instanceof Refused && error.code === 'stale_state') {
@@ -223,7 +237,7 @@ function Known({ page, words, language }: Said): ReactNode {
               ))}
             </ol>
           </div>
-          <TryIt orderId={status.orderId} words={words} language={language} />
+          {status.place === null ? <p className="dim">{own.resultThere}</p> : <TryIt orderId={status.orderId} words={words} language={language} />}
         </>
       );
     case 'take_in':
@@ -280,7 +294,7 @@ function Result({ page, words, language }: Said): ReactNode {
       {review !== null && <dl className="known"><div><dt>{own.result}</dt><dd>{own.reviewed(review.passed, review.total)}</dd></div></dl>}
       {row.cause === 'request_clash' && request && <><div className="to-judge"><h3>{own.clash}</h3><ul>{request.clash.map((file) => <li key={file} className="code">{file}</li>)}</ul></div><p className="dim">{own.clashHow}</p></>}
       {request?.problem && <p className="problem-said" lang="en">{request.problem.detail}</p>}
-      {row.cause === 'push_needs_login' ? <div className="run"><p>{own.sendInTerminal}</p><Command text={`vigivela push ${status.orderId}`} words={words} /></div> : <TryIt orderId={status.orderId} words={words} language={language} />}
+      {row.but === 'token' ? <div className="run"><p>{own.tokenHow}</p><Command text="vigivela config delivery --credential <store>:<name>" words={words} /></div> : row.cause === 'push_needs_login' ? <div className="run"><p>{own.sendInTerminal}</p><Command text={`vigivela push ${status.orderId}`} words={words} /></div> : <TryIt orderId={status.orderId} words={words} language={language} />}
     </>
   );
 }

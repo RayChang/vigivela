@@ -7,11 +7,13 @@ import { AGENTS } from '../words.ts';
 export const CHOOSES: ReadonlySet<string> = new Set<WaitingCause>(['intake_not_started', 'executor_not_chosen', 'executor_not_authorized', 'executor_billing']);
 
 export type Ready = MachineConnection & { billingSource: string };
-// The model API needs the place of a key, which is named in a terminal. One that an order was agreed on for comes first.
-export function choicesOf(view: ConfigView, formerly: string | null): { ready: Ready[]; not: MachineConnection[] } {
+// One that an order was agreed on for comes first. The model API needs the place of a key, which is named in a terminal:
+// `byKey` where it is the one agreed on, or the only one there is.
+export function choicesOf(view: ConfigView, formerly: string | null): { ready: Ready[]; not: MachineConnection[]; byKey: boolean } {
   const known = view.connections.filter((c) => Object.hasOwn(AGENTS, c.executor));
   const ready = known.filter((c): c is Ready => c.status === 'ready' && c.billingSource !== null && (c.executor !== 'model-api' || view.executor?.executor === 'model-api'));
-  return { ready: ready.toSorted((a, b) => Number(b.executor === formerly) - Number(a.executor === formerly)), not: known.filter((c) => c.status !== 'ready' && c.executor !== 'model-api') };
+  const byKey = !ready.some((c) => c.executor === 'model-api') && (formerly === 'model-api' || (ready.length === 0 && known.some((c) => c.executor === 'model-api' && c.status === 'ready')));
+  return { byKey, ready: ready.toSorted((a, b) => Number(b.executor === formerly) - Number(a.executor === formerly)), not: known.filter((c) => c.status !== 'ready' && c.executor !== 'model-api') };
 }
 
 // What was set for the AI stays as it is where the same one is chosen again.

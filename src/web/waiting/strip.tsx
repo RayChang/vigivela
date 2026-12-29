@@ -13,7 +13,7 @@ export function Strip({ all, language }: { all: readonly Waiting[]; language: La
   const [first, ...others] = longestFirst(all);
   if (!first) return null;
   const { row, project, projectId } = first;
-  const told = toldOf(row.cause);
+  const told = toldOf(row.cause, row.but);
   const called = shownIn(row.called, row.calledIn, language).shown;
   const why = row.asks === null ? told?.why[language] : shownIn(row.asks.text, row.asks.textIn, language).shown;
   const [before, after] = own.waited('\0').split('\0');

@@ -107,7 +107,7 @@ test('the owner goes on in their own files; the accepted result waits on a branc
       {
         match: 'two',
         // Its goal is longer than a line of a commit takes; the draft has a title for that.
-        intake: [titled('Shout the second line', drafted('app.txt', [contains('A', 'app.txt', 'TWO'), { id: 'B', expected: 'it works', check: { kind: 'command', name: 'works' } }], LONG_GOAL, ['src', 'old.txt', 'local.cfg']))],
+        intake: [titled('Shout the second line', drafted('app.txt', [contains('A', 'app.txt', 'TWO'), { id: 'B', expected: 'it works', check: { kind: 'command', name: 'works' } }, { id: 'C', expected: 'it is loud', check: { kind: 'human', instructions: 'Read it.' } }], LONG_GOAL, ['src', 'old.txt', 'local.cfg']))],
         execute: [{ ...edits({ path: 'app.txt', content: 'one\nTWO\nthree\n' }, { path: 'src/new.txt', content: 'new\n' }, { path: 'old.txt', remove: true }, { path: 'local.cfg', content: 'x\n' }), checks: ['works', 'makes', 'other'], checksDetached: ['slow'] }],
       },
     ],
@@ -128,6 +128,11 @@ test('the owner goes on in their own files; the accepted result waits on a branc
   const orderId = /Order (\S+) saved/.exec(placed.stdout)?.[1] ?? '';
   const proposed = await until(d, orderId, 'the proposal', pendingKind('approve_revision'));
   await decideOk(d, 'approve', orderId, proposed.stateVersion);
+  // What the owner has to judge can be opened first.
+  const judging = await until(d, orderId, 'the judgment', pendingKind('judge_criteria'));
+  assert.match(judging.nextAction.description, new RegExp(`To try the result first: vigivela open ${orderId}\\.$`));
+  assert.match((await runCli(d.sb, d.project, ['open', orderId])).stdout, new RegExp(`\nIts files are in ${treeOf(d, orderId)}\n$`));
+  await decideOk(d, 'approve', orderId, judging.stateVersion);
   const waiting = await until(d, orderId, 'the result to be taken in', pendingKind('take_in'));
 
   // Nothing of the owner's changed, and the result is on the branch: what the order wrote, and nothing that git ignores.
@@ -183,7 +188,7 @@ test('the owner goes on in their own files; the accepted result waits on a branc
   assert.equal(r?.outcome, 'succeeded');
   assert.equal(r?.closure?.code, 'taken_in');
   assert.deepEqual(r?.delivery, { branch, mainLine: 'main', commit: waiting.place?.commit, takenIn: git(d.project, 'rev-parse', 'main'), merged: false, ignored: ['local.cfg'] });
-  assert.deepEqual(r?.interventions.events.map((i) => i.kind), ['approval'], 'taking a result in is no intervention');
+  assert.deepEqual(r?.interventions.events.map((i) => i.kind), ['approval', 'approval'], 'the order and the judgment; taking a result in is no intervention');
   const late = await runCli(d.sb, d.project, ['open', orderId]);
   assert.deepEqual([late.code, late.stderr], [EXIT.usage, `vigivela: Nothing was opened: order ${orderId} was taken into main. Start the project as you always do.\n`]);
   // Taken in once: said again it is told that the order is closed.

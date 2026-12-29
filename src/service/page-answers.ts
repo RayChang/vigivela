@@ -2,7 +2,7 @@
 // with all of its orders, one order with every step, and whether anything changed since. It only reads.
 import type { DeliveryReport, OrderStatus } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
-import type { AddingLook, Changes, FolderList, OrderCall, OrderPage, OrderRowView, ProjectPage, ProjectsPage, SeriesOnPage, Stage, WorkerCheck } from '../core/page-views.ts';
+import type { AddingLook, But, Changes, FolderList, OrderCall, OrderPage, OrderRowView, ProjectPage, ProjectsPage, SeriesOnPage, Stage, WorkerCheck } from '../core/page-views.ts';
 import { parseAddingLook, parseFolder, parseMachineShowParams, parseOrderNamed, parseProjectNamed, type PageOnlyMethod } from '../core/protocol.ts';
 import { seriesOf, standingOf, toldAt } from '../engine/series.ts';
 import { summarizeUsage } from '../engine/usage.ts';
@@ -94,6 +94,7 @@ function rowView(ctx: ServiceContext, row: OrderRow, tokens: number, way: Way): 
   const place = placeInSeries(ctx.db, row.orderId);
   const review = listReviews(ctx.db, row.orderId, row.revision).at(-1);
   const question = row.pendingDecision?.kind === 'answer_question' ? getQuestion(ctx.db, row.pendingDecision.questionId) : undefined;
+  const cause = row.state === 'closed' ? null : (describeState(ctx, row).waiting?.cause ?? null);
   return {
     orderId: row.orderId,
     called: calledOf(ctx.db, row),
@@ -101,11 +102,12 @@ function rowView(ctx: ServiceContext, row: OrderRow, tokens: number, way: Way): 
     asks: question ? { text: question.text, textIn: question.textIn ?? null } : null,
     stands: standsOf(ctx, row),
     state: row.state,
-    cause: row.state === 'closed' ? null : (describeState(ctx, row).waiting?.cause ?? null),
+    cause,
     at: way.at,
     stages: way.stages.map((s) => s.state),
     since: way.since,
     goesOnAt: listOpenBlocks(ctx.db, row.orderId).find((b) => b.resumeAt !== null && b.waitVersion === row.stateVersion)?.resumeAt ?? null,
+    but: butOf(ctx, row, cause),
     tokens,
     reviewed: review ? { passed: review.passed, total: review.total } : null,
     createdAt: row.createdAt,
@@ -116,6 +118,14 @@ function rowView(ctx: ServiceContext, row: OrderRow, tokens: number, way: Way): 
       return before ? [{ orderId: before.orderId, called: calledOf(ctx.db, before), calledIn: calledInOf(ctx.db, before), done: before.outcome === 'succeeded' || placeInSeries(ctx.db, id)?.joinedAt != null }] : [];
     }),
   };
+}
+
+function butOf(ctx: ServiceContext, row: OrderRow, cause: string | null): But | null {
+  const { pendingDecision: pending } = row;
+  if (pending?.kind === 'resolve_block' && pending.commands.length > 0 && pending.commands.every((c) => c === 'fail' || c === 'cancel')) return 'closes';
+  if (pending?.kind === 'approve_change' && !pending.commands.includes('approve')) return 'no_agreeing';
+  if (cause === 'push_needs_login' && ctx.engine.requests.hasToken(row.projectId)) return 'token';
+  return cause === 'series_look' && seriesOnPage(ctx, row)?.stop?.holds.length === 0 ? 'last' : null;
 }
 
 async function orderPage(ctx: ServiceContext, project: ProjectRow, orderId: string): Promise<OrderPage> {

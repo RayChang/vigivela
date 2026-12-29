@@ -1,5 +1,6 @@
-// What the owner does with a finished order beside deciding on it: a look at the result (`vigivela open`), and how the
-// last orders went (`vigivela numbers`). Both only read. A fault found later is an observation (handlers.ts).
+// What the owner does with a finished order beside deciding on it: a look at the result (`vigivela open`), which they may
+// have to judge first, and how the last orders went (`vigivela numbers`). Both only read. A fault found later is an
+// observation (handlers.ts).
 import { SCHEMA_VERSION, type NumbersView, type OpenView } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import type { ListParams, StatusParams } from '../core/protocol.ts';
@@ -24,7 +25,8 @@ export function handleOpen(ctx: ServiceContext, params: StatusParams): OpenView 
   if (place === null) throw no(`order ${row.orderId} works in the project itself. Start the project as you always do.`);
   if (row.state === 'closed') throw no(closedAs(row, place));
   const series = joinedSeries(ctx.db, row.orderId);
-  if ((row.pendingDecision?.kind !== 'take_in' && series === null) || !workOrder) throw no(`order ${row.orderId} has no finished result yet: vigivela status ${row.orderId}`);
+  const kind = row.pendingDecision?.kind;
+  if ((kind !== 'take_in' && kind !== 'judge_criteria' && series === null) || !workOrder) throw no(`order ${row.orderId} has no finished result yet: vigivela status ${row.orderId}`);
   if (place.directory === null) throw no(series === null ? `the directory of order ${row.orderId} is gone. Its result is on the branch ${place.branch}.` : `a later order of the series holds the result of order ${row.orderId} too, and has the directory to look at: vigivela series ${series}`);
   const text = textOf(ctx.db, row, ctx.now());
   return {

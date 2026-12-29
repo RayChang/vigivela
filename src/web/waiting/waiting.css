@@ -53,3 +53,4 @@
 .stale{display:flex;align-items:flex-start;gap:9px;padding:10px 14px;border-radius:12px;background:var(--soft);color:var(--mute);font-size:14px}.stale>svg{flex:none;margin-top:3px}
 .original{margin:2px 0 4px;color:var(--mute);font-size:14px}.original p{margin-top:2px;color:var(--ink)}
 .calm-notice>svg{margin-top:10px}.calm-notice>div{display:flex;flex:1;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:9px 20px}.calm-notice .pair{display:flex;flex-wrap:wrap;gap:8px}.calm-notice .act.act-side{flex:none}
+.step-in .decide,.step-in .in-terminal{margin-top:10px}

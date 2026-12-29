@@ -27,6 +27,8 @@ export interface StageView {
 
 export type Stands = 'waiting' | 'working' | ClosureOutcome;
 
+export type But = 'closes' | 'no_agreeing' | 'token' | 'last';
+
 // An order as a row of a list.
 export interface OrderRowView {
   orderId: OrderId;
@@ -46,6 +48,10 @@ export interface OrderRowView {
   since: string;
   // When the service goes on by itself, where it waits for a time.
   goesOnAt: string | null;
+  // Where its owner can do something else than its cause says; null mostly. closes: nothing is left but to close it.
+  // no_agreeing: the change it proposes cannot be agreed to. token: it is sent with a token the owner named, not with
+  // their login. last: the look its series stopped for holds nothing back but the delivery.
+  but: But | null;
   tokens: number;
   // The points of its last review; null before the first.
   reviewed: { passed: number; total: number } | null;
