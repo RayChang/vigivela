@@ -176,7 +176,7 @@ function Side({ look, looking, plan, picked, added, root, own, words, onAdded }:
     <aside className="adding-side">
       {added ? (
         <>
-          <p className="side-state well"><Icon name="ok" size={15} />{own.allSet}</p>
+          {added.parts.every((p) => p.refused === null) && <p className="side-state well"><Icon name="ok" size={15} />{own.allSet}</p>}
           <h1>{own.addedTitle(name)}</h1>
           <p className="dim">{own.firstHow}</p>
           <Link to={projectAddress(added.result.projectId)} className="act act-main">{own.firstOrder}<Icon name="arrow" size={15} /></Link>

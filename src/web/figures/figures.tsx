@@ -1,11 +1,12 @@
 // What the orders of a project came to and what they used: on the project's card in the list, and above its orders. The
 // second tab of the project's page is in usage.tsx.
 import type { CSSProperties, ReactNode } from 'react';
-import type { UsageView } from '../../core/contracts.ts';
+import type { ListPrice, UsageView } from '../../core/contracts.ts';
 import type { OrderRowView, ProjectOverview, Stands } from '../../core/page-views.ts';
 import { dollarsSaid } from '../../core/prices.ts';
 import { Link, orderAddress } from '../address.tsx';
 import { countsOf } from '../orders.ts';
+import { Counted, useCounted } from '../parts.tsx';
 import { useAsked, type Asked } from '../service.ts';
 import { shownIn } from '../waiting/moves.ts';
 import { FIGURE_WORDS } from '../words/figures.ts';
@@ -38,7 +39,12 @@ const Legend = ({ counts, words }: { counts: Record<Stands, number>; words: Word
 // Whether some of the tokens are in no cost.
 const leavesOut = ({ price, unnamed, unmeasuredCalls }: Pick<UsageView, 'price' | 'unnamed' | 'unmeasuredCalls'>): boolean => (price?.unpriced.length ?? 0) > 0 || unnamed.tokens > 0 || unmeasuredCalls > 0;
 
-const Stat = ({ label, value }: { label: string; value: string }): ReactNode => <div><dt>{label}</dt><dd>{value}</dd></div>;
+const Stat = ({ label, value }: { label: string; value: ReactNode }): ReactNode => <div><dt>{label}</dt><dd>{value}</dd></div>;
+
+const percentSaid = (n: number): string => `${Math.round(n)}%`;
+const Tally = ({ tokens, language }: { tokens: number; language: Language }): ReactNode => <Counted value={tokens} said={(n) => tokensSaid(Math.round(n), language)} />;
+// Both ends of the range grow alike.
+const Dollars = ({ price }: { price: ListPrice }): ReactNode => <Counted value={price.high} said={(n) => dollarsSaid(n === price.high ? price : { ...price, low: (price.low * n) / price.high, high: n })} />;
 
 // At the right of a project's wide card in the list.
 export function CardFigures({ project, words, language }: { project: ProjectOverview; words: Words; language: Language }): ReactNode {
@@ -66,9 +72,9 @@ export function CardFigures({ project, words, language }: { project: ProjectOver
       <p className="fig-note">{!used ? own.nothing : orders.total > bars.length ? own.lastBars(bars.length) : own.bars}</p>
       <Legend counts={orders} words={words} />
       <dl className="fig-stats">
-        <Stat label={own.completion} value={rate === null ? '—' : `${rate}%`} />
-        <Stat label={own.tokens} value={usage === null ? '—' : tokensSaid(usage.tokens, language)} />
-        <Stat label={own.cost} value={price === null ? own.unknown : dollarsSaid(price)} />
+        <Stat label={own.completion} value={rate === null ? '—' : <Counted value={rate} said={percentSaid} />} />
+        <Stat label={own.tokens} value={usage === null ? '—' : <Tally tokens={usage.tokens} language={language} />} />
+        <Stat label={own.cost} value={price === null ? own.unknown : <Dollars price={price} />} />
       </dl>
       {price !== null && usage !== null && <p className="fig-note">{own.notBill}{leavesOut(usage) && own.gap + own.partOnly}</p>}
     </div>
@@ -96,7 +102,7 @@ function States({ counts, words, language }: { counts: Record<Stands | 'all', nu
   const own = FIGURE_WORDS[language];
   return (
     <Panel title={own.states}>
-      <p className="fig-big">{counts.all}<small>{own.orders(counts.all)}</small></p>
+      <p className="fig-big"><Counted value={counts.all} said={(n) => String(Math.round(n))} /><small>{own.orders(counts.all)}</small></p>
       <div className="bar fig-split" aria-hidden="true">{STANDS.filter((s) => counts[s] > 0).map((s) => <i key={s} className={s} style={{ flexGrow: counts[s] }} />)}</div>
       <Legend counts={counts} words={words} />
     </Panel>
@@ -110,13 +116,14 @@ function Completion({ view, language }: { view: UsageView; language: Language })
   const own = FIGURE_WORDS[language];
   const { succeeded, failed, cancelled } = view.orders;
   const { closed, percent } = completion(view.orders);
+  const shown = useCounted(percent ?? 0);
   return (
     <Panel title={own.completion}>
       <div className="fig-ring">
         <svg viewBox="0 0 42 42" aria-hidden="true">
           <circle cx="21" cy="21" r={RING} />
-          {percent !== null && percent > 0 && <circle className="fill" cx="21" cy="21" r={RING} strokeDasharray={`${percent} 100`} transform="rotate(-90 21 21)" />}
-          <text x="21" y="21">{percent === null ? '—' : `${percent}%`}</text>
+          {shown > 0 && <circle className="fill" cx="21" cy="21" r={RING} strokeDasharray={`${shown} 100`} transform="rotate(-90 21 21)" />}
+          <text x="21" y="21">{percent === null ? '—' : percentSaid(shown)}</text>
         </svg>
         {closed === 0 ? <p className="fig-note">{own.noneClosed}</p> : (
           <dl className="fig-facts">
@@ -138,7 +145,7 @@ function Tokens({ view, language }: { view: UsageView; language: Language }): Re
   const top = Math.max(1, ...days.map((d) => d.tokens));
   return (
     <Panel title={own.tokens}>
-      <p className="fig-big">{tokensSaid(view.tokens, language)}</p>
+      <p className="fig-big"><Tally tokens={view.tokens} language={language} /></p>
       {days.length > 0 && (
         <ul className="fig-mini" aria-label={own.recentDays}>
           {days.map(({ day, tokens }, i) => {
@@ -169,7 +176,7 @@ function Cost({ view, language }: { view: UsageView; language: Language }): Reac
         </>
       ) : (
         <>
-          <p className="fig-big">{dollarsSaid(price)}</p>
+          <p className="fig-big"><Dollars price={price} /></p>
           <p className="fig-note">{own.atList}{leavesOut(view) && own.gap + own.partOnly}</p>
         </>
       )}

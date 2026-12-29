@@ -1,17 +1,21 @@
 // The six stages as cards on a dotted ground, joined by lines, with the checks under the review. A picture: it can be
 // dragged and zoomed, and nothing on it can be moved or wired. A narrow frame shows one column that does not move.
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type PointerEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type PointerEvent, type ReactNode } from 'react';
 import { STAGES, type OrderPage, type Stage, type StageView } from '../../core/page-views.ts';
 import { AGENTS, Icon, Spin, type IconName } from '../parts.tsx';
 import type { Language, Words } from '../words.ts';
 import { ORDER_WORDS, type OrderWords } from '../words/order.ts';
 import { durationSaid, STAGE_NAMES, STAGE_STATE_NAMES, standing } from '../words/standing.ts';
 import { Lasting } from './bits.tsx';
-import { atStage, boundsOf, centredOn, checksOf, edgesOf, fitted, NARROW_BELOW, placesOf, widthsOf, wiresOf, zoomedAbout, type Camera, type CheckNode, type Frame } from './canvas-map.ts';
+import { atStage, boundsOf, centredOn, checksOf, edgesOf, fitted, NARROW_BELOW, placesOf, widthsOf, wiresOf, zoomedAbout, type Camera, type CheckNode, type EdgeLook, type Frame } from './canvas-map.ts';
 
 const ICONS: Record<Stage, IconName> = { draft: 'draft', check: 'eyes', work: 'code', review: 'list', delivery: 'send', merge: 'merge' };
 // So far a pointer moves before it drags the picture; less is a click.
 const DRAG_FROM = 5;
+// Lines without dashes, which draw themselves.
+const DRAWN: readonly EdgeLook[] = ['done', 'live', 'wait'];
+// Dots that follow each other on a line, and on one that leads to the owner.
+const MOTES = [0, 1, 2];
 const RESULT_ICONS: Record<CheckNode['result'], IconName> = { pass: 'ok', fail: 'x', unverified: 'alert', pending: 'minus' };
 
 interface Said {
@@ -48,7 +52,7 @@ function lineOf(stage: StageView, { page, language }: Said, own: OrderWords): st
   return own.line[stage.stage][state === 'working' ? 'now' : state === 'done' ? 'done' : 'next'];
 }
 
-function StageCard({ stage, picked, here, onPick, ...said }: Said & { stage: StageView; picked: boolean; here: boolean; onPick: () => void }): ReactNode {
+function StageCard({ stage, picked, here, arrived, onPick, ...said }: Said & { stage: StageView; picked: boolean; here: boolean; arrived: boolean; onPick: () => void }): ReactNode {
   const { page, language } = said;
   const own = ORDER_WORDS[language];
   const name = STAGE_NAMES[stage.stage][language];
@@ -59,7 +63,7 @@ function StageCard({ stage, picked, here, onPick, ...said }: Said & { stage: Sta
   const points = stage.stage === 'draft' ? (page.status.workOrder?.criteria.length ?? 0) : 0;
   const long = stage.workedMs > 999 || running !== null;
   return (
-    <article className={`stage-card ${look} ${picked ? 'picked' : ''}`}>
+    <article className={`stage-card ${look} ${picked ? 'picked' : ''} ${arrived ? 'arrived' : ''}`}>
       <div className="stage-head">
         <span className="stage-tile"><Icon name={icon} /></span>
         <h2><button type="button" aria-pressed={picked} aria-current={here ? 'step' : undefined} aria-label={`${name}, ${state}`} onClick={onPick}>{name}</button></h2>
@@ -88,7 +92,7 @@ function CheckCard({ check, waits, language }: { check: CheckNode; waits: boolea
   const said = check.kind === 'check' ? own.results[check.result] : own.readerSaid(check.passed, check.total);
   return (
     <div className={`check-card ${yours ? 'yours' : check.result}`}>
-      <span><Icon name={yours ? 'hand' : RESULT_ICONS[check.result]} size={14} /></span>
+      <span><Icon key={check.result} name={yours ? 'hand' : RESULT_ICONS[check.result]} size={14} /></span>
       <div>
         <b>{check.name ?? own[check.kind === 'owner' ? 'owner' : 'reader']}</b>
         <small>{yours ? `${said} · ${own.yourTry}` : check.kind !== 'check' && check.result !== 'pass' ? `${said} · ${own.results[check.result]}` : said}{check.durationMs !== null && ` · ${durationSaid(check.durationMs, language)}`}</small>
@@ -139,6 +143,13 @@ export function Canvas({ page, words, language, picked, onPick }: Said & { picke
   const wires = ready ? wiresOf(edgesOf(page, checks, narrow), places) : [];
   const here = atStage(page.stages);
   const sent = page.sentBack.byReview + page.sentBack.byOwner;
+  // An order that moves on while it is looked at hands its light to the next card, once.
+  const [stood, setStood] = useState(here);
+  const [handed, setHanded] = useState<{ from: Stage; to: Stage } | null>(null);
+  if (stood !== here) {
+    setStood(here);
+    setHanded({ from: stood, to: here });
+  }
   const zoom = (factor: number): void => setChosen(zoomedAbout(camera, factor, [frame.w / 2, frame.h / 2]));
 
   // The wheel scrolls the page; with ctrl or cmd held it zooms, which only a listener that is not passive may take.
@@ -220,8 +231,7 @@ export function Canvas({ page, words, language, picked, onPick }: Said & { picke
         <svg className="wires" aria-hidden="true">
           {wires.map((wire) => (
             <g key={`${wire.from}-${wire.to}-${wire.look}`} className={`wire ${wire.look}`}>
-              <path d={wire.d} className="base" />
-              {wire.look === 'live' && <path d={wire.d} className="flow" />}
+              <path d={wire.d} className="base" pathLength={DRAWN.includes(wire.look) ? 1 : undefined} style={{ '--i': STAGES.indexOf(wire.to as Stage) } as CSSProperties} />
               <circle cx={wire.start[0]} cy={wire.start[1]} r="4" />
               <circle cx={wire.end[0]} cy={wire.end[1]} r="4" />
               {wire.look === 'back' && (
@@ -230,7 +240,17 @@ export function Canvas({ page, words, language, picked, onPick }: Said & { picke
             </g>
           ))}
         </svg>
-        {page.stages.map((stage, i) => spot(stage.stage, i, <StageCard stage={stage} picked={picked === stage.stage} here={here === stage.stage} onPick={() => onPick(stage.stage)} page={page} words={words} language={language} />))}
+        {wires.map((wire) => {
+          const at = { offsetPath: `path("${wire.d}")` };
+          const id = `${wire.from}-${wire.to}-${wire.look}`;
+          return (
+            <Fragment key={id}>
+              {(wire.look === 'live' || wire.look === 'wait') && MOTES.map((n) => <i key={n} className={`mote ${wire.look}`} style={{ ...at, '--n': n } as CSSProperties} />)}
+              {handed?.from === wire.from && handed.to === wire.to && <i className="mote handed" style={at} />}
+            </Fragment>
+          );
+        })}
+        {page.stages.map((stage, i) => spot(stage.stage, i, <StageCard stage={stage} picked={picked === stage.stage} here={here === stage.stage} arrived={handed?.to === stage.stage} onPick={() => onPick(stage.stage)} page={page} words={words} language={language} />))}
         {checks.map((check, i) => spot(check.id, 6 + i, <CheckCard check={check} waits={page.row.cause === 'judgment_pending'} language={language} />))}
       </div>
       {sent > 0 && <p className="sr">{own.sentBackWhy(page.sentBack.byReview, page.sentBack.byOwner)}</p>}

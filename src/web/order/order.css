@@ -20,13 +20,25 @@
 .wire{--c:var(--line2)}.wire.done,.wire.live{--c:var(--blue)}.wire.wait{--c:var(--hot)}.wire.back,.wire.hang{--c:var(--mute)}
 .wire path{fill:none;stroke:var(--c);stroke-width:1.8}.wire.next .base,.wire.back .base,.wire.hang .base{stroke-dasharray:4 5}.wire.back .base,.wire.hang .base{opacity:.7}
 .wire circle{fill:var(--panel);stroke:var(--c);stroke-width:1.8}
-.wire.live .base{opacity:.25}.wire path.flow{stroke-width:2.4;stroke-dasharray:7 8;animation:crawl 2.4s steps(36) infinite}
-/* Three dashes' lengths on, then a rest. */
-@keyframes crawl{0%{stroke-dashoffset:45}60%,100%{stroke-dashoffset:0}}
+.wire path[pathLength]{animation:draw .5s ease-out backwards;animation-delay:calc(var(--i)*90ms)}
+.wire.live .base,.wire.wait .base{opacity:.4}
+@keyframes draw{from{stroke-dasharray:1;stroke-dashoffset:1}to{stroke-dasharray:1;stroke-dashoffset:0}}
+/* Dashes that moved had the whole picture drawn anew: these are small, on their own, and rest between two runs. */
+.mote{position:absolute;top:0;left:0;width:9px;height:9px;border-radius:50%;background:var(--blue);offset-rotate:0deg;opacity:0;pointer-events:none;animation:run 3s cubic-bezier(.45,.1,.55,.9) infinite;animation-delay:calc(.9s + var(--n)*.16s)}
+.mote.wait{width:7px;height:7px;background:var(--hot);animation-duration:4.2s}
+.mote.handed{width:13px;height:13px;box-shadow:0 0 0 5px color-mix(in srgb,var(--blue) 25%,transparent);animation:run-once .75s cubic-bezier(.5,.05,.6,1)}
+@keyframes run{0%{offset-distance:0;opacity:0}6%,40%{opacity:1}46%,100%{offset-distance:100%;opacity:0}}
+@keyframes run-once{0%{offset-distance:0;opacity:0}15%,85%{opacity:1}100%{offset-distance:100%;opacity:0}}
 .wire-label{display:block;width:max-content;margin:auto;padding:1px 9px;border:1px solid var(--line2);border-radius:99px;background:var(--panel);color:var(--mute);font-size:13px;line-height:21px;white-space:nowrap}
 
 .stage-card{--edge:var(--line2);--ink2:var(--ink);--tint:var(--soft);--tile:var(--ink);position:relative;padding:7px;border:1.5px solid var(--edge);border-radius:15px;background:var(--card);box-shadow:var(--shadow);overflow-wrap:anywhere}
 .stage-card.working{--edge:var(--blue);--ink2:var(--blue-t);--tint:var(--blue-s);--tile:var(--blue)}
+/* A light goes once round the card at work, and rests. */
+.stage-card.working::after{content:"";position:absolute;top:0;left:0;width:36px;height:5px;border-radius:5px;background:linear-gradient(90deg,transparent,var(--blue) 75%,#bcd2ff);box-shadow:4px 0 12px color-mix(in srgb,var(--blue) 45%,transparent);offset-path:inset(0 round 15px);opacity:0;pointer-events:none;animation:round 5.2s cubic-bezier(.45,.1,.55,.9) 1.4s infinite}
+@supports not (offset-path:inset(0 round 15px)){.stage-card.working::after{content:none}}
+@keyframes round{0%{offset-distance:0;opacity:0}5%,42%{opacity:1}47%,100%{offset-distance:100%;opacity:0}}
+.stage-card.arrived{animation:arrive .5s .65s ease-out}
+@keyframes arrive{35%{transform:scale(1.035)}}
 .stage-card.waiting{--edge:var(--hot);--ink2:var(--hot-t);--tint:var(--hot-s);--tile:var(--hot)}
 .stage-card.bad{--edge:var(--bad);--ink2:var(--bad);--tint:var(--bad-s);--tile:var(--bad)}
 .stage-card.next,.stage-card.off,.stage-card.paused{--edge:var(--line);--ink2:var(--mute);--tile:var(--mute)}
@@ -46,6 +58,8 @@
 .stage-chips{display:flex;flex-wrap:wrap;gap:6px;padding:6px 7px 3px}
 .check-card{display:flex;align-items:center;gap:8px;padding:8px;border:1px solid var(--line);border-radius:12px;background:var(--card);box-shadow:var(--shadow);overflow-wrap:anywhere}
 .check-card>span{display:grid;place-items:center;flex:none;width:24px;height:24px;border-radius:7px;background:var(--soft);color:var(--mute)}
+.check-card>span svg{animation:tick .35s cubic-bezier(.3,1.6,.6,1) backwards;animation-delay:calc(.25s + var(--i)*70ms)}
+@keyframes tick{from{transform:scale(0)}}
 .check-card b{display:block;font-size:13.5px;line-height:1.3}.check-card small{display:block;color:var(--mute);font-size:13px;line-height:1.35}
 .check-card.pass>span{background:var(--ok-s);color:var(--ok)}.check-card.fail{border-color:var(--bad)}.check-card.fail>span{background:var(--bad);color:#fff}.dark .check-card.fail>span{color:#2a0a0c}
 .check-card.yours{border-color:var(--hot)}.check-card.yours>span{background:var(--hot);color:#fff}
@@ -88,13 +102,14 @@
 
 @media (max-width:1100px){
   .body.on-order{overflow-y:auto}
-  .order{display:flex;flex-direction:column;flex:none}
-  .order-main{overflow:visible}
-  .order-side{padding-top:12px;padding-bottom:14px;border-left:0;border-bottom:1px solid var(--line);overflow:visible}
-  .order-head{padding-bottom:0;border-bottom:0}
+  /* One column: what the owner is to do, the picture, then what is on record. */
+  .order{display:flex;flex-direction:column;flex:none;gap:14px;padding:14px 16px 18px;overflow-wrap:anywhere}
+  .order-side,.order-main{display:contents}
+  .order-canvas{order:1}.stage-records{order:2;margin-top:4px}.order-below{order:3}
+  .order-head{padding:0;border-bottom:0}
 }
 @media (max-width:560px){
-  .order-head{padding-inline:12px}.order-side{padding-inline:12px}.order-main{padding:10px}
+  .order{padding:12px 10px 14px}
   .record table,.record tbody,.record tr{display:block}.record thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   .record tr{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:2px 10px;padding:9px 12px;border-top:1px solid var(--line)}
   .record td,.record td:first-child,.record td:last-child{padding:0;border:0}.record td.happened{grid-column:1/-1;grid-row:2}.record td.took{grid-column:3;grid-row:1}

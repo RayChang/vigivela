@@ -1,5 +1,5 @@
 // Small parts every page uses: icons, marks, a command to copy, the state of an order.
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { HostingService } from '../core/contracts.ts';
 import type { Words } from './words.ts';
 
@@ -90,6 +90,39 @@ export function useNow(everyMs = 1_000): number {
     return () => clearInterval(timer);
   }, [everyMs]);
   return now;
+}
+
+const COUNTED_MS = 700;
+
+// A figure on its way to its value: from nothing when it is first seen, then from what it was. At once where nothing is to
+// move, or nobody looks.
+export function useCounted(value: number): number {
+  const still = (): boolean => document.hidden || matchMedia('(prefers-reduced-motion:reduce)').matches;
+  const [shown, setShown] = useState(() => (still() ? value : 0));
+  const last = useRef(shown);
+  useEffect(() => {
+    const from = last.current;
+    const show = (n: number): void => {
+      last.current = n;
+      setShown(n);
+    };
+    if (from === value) return;
+    if (still()) return show(value);
+    const began = performance.now();
+    let frame = requestAnimationFrame(function step(now) {
+      const left = 1 - Math.min(1, Math.max(0, now - began) / COUNTED_MS);
+      show(left === 0 ? value : from + (value - from) * (1 - left ** 3));
+      if (left > 0) frame = requestAnimationFrame(step);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [value]);
+  return shown;
+}
+
+// Only the value itself is read out.
+export function Counted({ value, said }: { value: number; said: (n: number) => string }): ReactNode {
+  const shown = useCounted(value);
+  return shown === value ? said(value) : <><span aria-hidden="true">{said(shown)}</span><span className="sr">{said(value)}</span></>;
 }
 
 // What the owner calls an executor by.

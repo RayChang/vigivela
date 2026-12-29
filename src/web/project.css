@@ -61,4 +61,4 @@
 }
 @keyframes line-light{0%{transform:none}65%,100%{transform:translateX(calc(100% + 46px))}}
 @keyframes bar-pulse{0%,45%,100%{opacity:1}22%{opacity:.35}}
-.more-open{display:flex;align-items:center;gap:8px;padding:12px 18px 0;font-size:14px;font-weight:600}.more-open:hover{text-decoration:underline}
+.more-open{display:flex;align-items:center;gap:8px;padding:12px 18px 14px;font-size:14px;font-weight:600}.more-open:hover{text-decoration:underline}
