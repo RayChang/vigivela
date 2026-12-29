@@ -9,7 +9,8 @@ Told by the user on 2026-12-29, an hour after 0.8.0, while adding a project on a
 - [x] Looked at in a browser: dark and light, a low window, 390 px wide, a chosen branch, no main line, no command found
 - [x] A fresh `dispatch-verifier`: FAIL at `784a325`. Put right: a page proposed for a package that is only compiled; folder names that a shell or a terminal takes for something else; patterns are held against the path of the `package.json`, as npm and pnpm do; a chosen branch that has no answer or cannot be used shuts "Add"; branch names the service does not take are not listed; words that said more than was looked at
 - [x] A second fresh `dispatch-verifier`: PASS at `29bea3b`, with remarks. Three put right afterwards: programs that only build or prepare are proposed for none of the names, Storybook is no page of the project, and the words about the keychain say "most likely" and give the way to log in again
-- [ ] `bun run build`, `bun run typecheck` and `bun run test` once on Linux and once on the Mac
+- [x] `bun run build`, `bun run typecheck` and `bun run test` on Linux, at `38e385d`: green
+- [ ] The same on the Mac: no test fails, the time budget is red (Results)
 - [ ] The release, on the user's word
 
 Acceptance: `bun run typecheck`; `bun test test/unit/adding.test.ts test/unit/web-adding.test.ts test/unit/new-repository.test.ts`; `bun test --timeout 60000 test/integration/dashboard.test.ts test/integration/init.test.ts`
@@ -20,3 +21,12 @@ Acceptance: `bun run typecheck`; `bun test test/unit/adding.test.ts test/unit/we
 - The list of branches, the shut "Add" and the look of "Cancel" were looked at in a browser and have no test on a drawn page; what decides them has unit tests.
 - Only `init` and the page that adds a project say that a login cannot be read. An order whose request is made with `gh`, or pushed with a password from the keychain, still stops with what the program says, which reads as "not logged in". The service could say at its start, or in `doctor`, that it was started over SSH on a Mac.
 - `glab` keeps its token in its settings by default. Where it was told to use the keychain, it is still taken for not logged in.
+
+## Results
+
+Start `a2467f8`, code at `38e385d`.
+
+- Linux, `bun run test`: 1,801 pass, 25 skip, 0 fail, 330.36 s of 350.7 s, budget green; conformance same as MemorySaver.
+- Mac, `bun run test`, twice: 1,776 pass, 50 skip, 0 fail each time, 146.01 s and 146.48 s of 156.3 s. **The budget is red both times**: seven, then six files over their ceilings, nearly all of them files that call git a lot. The machine was in use and indexing files.
+- Whether the change made them slow, tried on the same Mac, 0.8.0 and this branch in turn, two rounds: `repository.test.ts` 18.1 and 18.2 s against 18.0 and 18.3 s; `init.test.ts` 10.8 and 9.6 against 10.4 and 9.6; `drill-order-branch.test.ts` 17.7 and 17.8 against 17.7 and 18.0. The same, so the machine is slower than when the ceilings were measured. No ceiling was raised. The other files over their ceilings were not compared.
+- Not verified by a second party: the last commit of the code (`38e385d`), made after the second verification.
