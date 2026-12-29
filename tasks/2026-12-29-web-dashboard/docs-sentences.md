@@ -1,0 +1,19 @@
+# Sentences of `docs/` that this version changes
+
+Proposed on 2026-12-29, not agreed yet. Nothing in `docs/` is changed before the user says so.
+
+## PRD
+
+1. **R03, its name.** "CLI and plugin access to the same order" becomes "The CLI, the plugin and the page work on the same order". "Both interfaces use" becomes "All of them use".
+2. **R03, last sentence.** "A web interface is deferred beyond the first release." becomes: "A page that the service serves on its own machine shows the projects and their orders, says what to do next where an order waits for a person, takes that decision, and adds or removes a project. Placing an order stays with the CLI and the plugin."
+3. **R02, at its end.** New: "The owner can remove a project. Its orders, finished or not, and every record of them are deleted for good, after a warning that counts them. The project's folder, its branches and its requests at a remote are left as they are. One line stays: which account removed a project, when, and how many orders it had."
+4. **R08, at its end.** New: "Removing a project is the only act that deletes records of orders."
+5. **Section 6, after "Record an unknown per-order subscription cost when it cannot be determined."** New: "What the usage would cost at the provider's list prices may be shown beside it, named as a conversion and never counted as a cost."
+
+## Implementation specification
+
+6. **The journal.** "which is never changed or deleted" becomes "which is never changed, and is deleted only with the project it belongs to, when the owner removes that project".
+7. **Control token.** `page` joins the interface names. New paragraph after it, "The page's key": what section 2 of `design.md` says, in short.
+8. **Commands.** New rows: `vigivela dashboard`, `vigivela projects`, `vigivela project remove`, `vigivela config dashboard`, and `vigivela config language` if the user wants titles and questions in their language.
+
+`AGENTS.md` stays as it is: "Preserve existing IDs, authorizations, evidence and reports" is about migrations, and the migration deletes nothing.

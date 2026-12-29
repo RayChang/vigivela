@@ -1,6 +1,6 @@
 # A web dashboard
 
-Status: **the look is agreed, the text is a draft.** On 2026-12-29 the user saw four states of a clickable private page (its link is not kept here), had it changed after each, and ended with "可以 你改得比我想像中的還好". Asked three times and not answered: what exactly a removal deletes and keeps, deciding on the page itself, titles and questions in the owner's language, and a pin that keeps a project's card large. The first three stay as proposed here until the user says otherwise; the pin is not in the design. The departures below change sentences of `docs/`, and those still need the user's agreement. Nothing of the product is built. Version 0.8.0, as the user decided on 2026-12-29 ("dashboard 可以排成 0.8.0"). Branch `feature/web-dashboard`, from `develop` at `6b52726` (0.7.0).
+Status: **the look is agreed, the text is a draft.** On 2026-12-29 the user saw four states of a clickable private page (its link is not kept here), had it changed after each, and ended with "可以 你改得比我想像中的還好". Asked three times and not answered: what exactly a removal deletes and keeps, deciding on the page itself, titles and questions in the owner's language, and a pin that keeps a project's card large. The first three stay as proposed here until the user says otherwise; the pin is not in the design. The departures below change sentences of `docs/`, and those still need the user's agreement. A fresh agent then checked the text against the user's words and the code; its twelve corrections were looked up in the code and are worked in (`check.md`). Nothing of the product is built. Version 0.8.0, as the user decided on 2026-12-29 ("dashboard 可以排成 0.8.0"). Branch `feature/web-dashboard`, from `develop` at `6b52726` (0.7.0).
 
 **Tried** means seen in a run on 2026-12-29 (`trials/results.md`), **read** means seen in the code or the documents only.
 
@@ -27,7 +27,7 @@ Each needs the user's agreement, and the sentences of `docs/` change with it.
 
 | Written | Here | Why |
 |---|---|---|
-| `AGENTS.md`: preserve existing IDs, authorizations, evidence and reports. Step E4 of the plan of 2026-12-18: archive, never delete. The database refuses to delete 15 kinds of row that belong to a project or an order | Removing a project deletes them | The user's own words (3). It stays the only way anything is deleted |
+| Specification: an entry of the journal "is never changed or deleted". Step E4 of the plan of 2026-12-18: archive, never delete. The database refuses to delete 15 kinds of row that belong to a project or an order | Removing a project deletes them | The user's own words (3). It stays the only way the records of an order are deleted. `AGENTS.md` asks that a migration preserves them, and it does |
 | PRD R03: the CLI and the plugin; a web interface is deferred beyond the first release | A third interface, with the same service, IDs and checks | The first release is out |
 | The plan of 2026-12-18: the program's own cost figure is not stored; PRD section 6: a cost that cannot be determined is unknown | The figure is stored and shown as a conversion, never as what was paid | The user asked for a conversion (6). An amount paid stays unknown on a subscription |
 | Few dependencies | React, `@ui-sdk` (a beta) and Tailwind CSS, all built into the program | The user's choice of stack (10) |
@@ -46,23 +46,29 @@ The page's files are built first and embedded in the program, so it stays one fi
 
 Orders hold what is in a project, and the page decides in the owner's name. Any program on the machine, and any web site open in the owner's browser, can send a request to a local port. So:
 
-- **A key.** `vigivela dashboard` opens `http://127.0.0.1:8485/#key=…`. The page keeps the key in the browser's storage for that address, takes it out of the address bar, and sends it as a header with each request. Without it the page shows one line: run `vigivela dashboard`. The part of an address after `#` never reaches a server or a log. The browser is started with a small file that only the owner can read and that leads there, as the words of a command are visible to every account of the machine.
-- **Not a cookie,** which the first trial used: a browser sends a cookie to every port of `127.0.0.1`, so to the development server of any project too, and two dashboards (this machine's, and another's through SSH) would overwrite each other's.
-- The key is its own, in the state directory beside the control token, readable by the owner only and hidden from every walled process as that directory is (spec, "The wall"). It outlasts a restart, so that a bookmark goes on working. `vigivela dashboard --new-key` makes the old one useless.
+- **A key that lives as long as the service holds the port.** The service makes it when it opens the port and keeps it in memory only: no file holds it, and it ends when the service stops, when the page is turned off and when the port changes. A browser gives what a page stored to whatever answers at the same address later, so a key that outlives the service could be read by another program that takes the port. This one is worthless by then.
+- **How the browser gets it.** `vigivela dashboard` asks the service over the socket, as every act of a person does, so a process the service started is refused there too. The answer is a ticket that works once, for ten minutes. The browser opens `http://127.0.0.1:8485/#ticket=…`, exchanges it for the key, keeps the key in its storage for that address, takes the ticket out of the address bar and sends the key as a header with each request. The part of an address after `#` never reaches a server or a log. The browser is started with a small file that only the owner can read and that leads there, as the words of a command are visible to every account of the machine; the file is removed afterwards.
+- **What that costs:** a bookmark works until the service starts again, after an update or a restart of the machine. Then the page shows one line: run `vigivela dashboard`.
+- **Not a cookie,** which the first trial used: a browser sends a cookie to every port of `127.0.0.1`, so to the development server of any project too.
+- **The page can ask for what it uses and for nothing else.** The port has its own list of requests: reading, the decisions on an order, adding, removing. Stopping the service, the settings of the machine, keys and logins are not on it, whatever is presented. `directories.list` is on this list only, so the socket, where reading needs no token, does not answer it.
 - The page's own files hold nothing private and need no key. Everything else does, reading included.
-- `Host` must be a loopback name, any port, so that SSH forwarding works; a foreign `Origin` is refused; a strict content policy allows the page's own files only. Tried, with the glass drawn and no violation reported.
+- `Host` must be a loopback name, any port, so that SSH forwarding works; an `Origin` other than that same host and port is refused; a strict content policy allows the page's own files only and no frame around it. Tried but for the origin's port, with the glass drawn and no violation reported.
 
-What is lost against the socket: the kernel names the process behind a socket request, and one the service started never acts for a person. A port gives no such name. With the wall on, the key is out of such a process's reach; **where no wall is in force, the page only reads.**
+What is lost against the socket: the kernel names the process behind a socket request, and one the service started never acts for a person. A port gives no such name. A process behind the wall is shown neither the socket nor the owner's home directory, where a browser keeps its files (spec, "Walls"). One without a wall, such as the owner's own notify program, gets no ticket; that it reads the key out of the browser's files on the disk is the loss that stays, and it is the same for any program the owner runs. **Where no wall is in force, the page only reads,** as there the agent itself is such a process.
 
 ### 3. One way in for the page and the CLI
 
-The page calls the service's existing requests by their names, with the project's directory and the order's state version, so both get the same checks and the same refusals. A stale click shows the current state. The journal and the events name the interface: `page`, beside `cli` and `plugin`.
+The page calls the service's existing requests by their names, with the order's state version, so both get the same checks and the same refusals. A stale click shows the current state. The journal and the events name the interface: `page`, beside `cli` and `plugin`.
+
+Today a request names a project by a directory, which has to exist. The page and `project.remove` name it by its ID, so that a project whose folder was moved or deleted can still be seen and removed; the page says that the folder is gone.
 
 New requests, each with its CLI command: `projects.list` (`vigivela projects`), `project.remove` (`vigivela project remove`), `usage.show` (what the charts need; `vigivela numbers` gains the same figures). Only for the page: `directories.list`, the names of the folders in one folder that the owner's account can read; it starts at the owner's home and can go above it.
 
-The page asks every two seconds while it is visible whether anything changed, and reads again only then. No connection stays open, and a restarted service needs nothing.
+The page asks every two seconds while it is visible whether anything changed (`changes.since`, a new request for the page only), and reads again only then. No connection stays open, and a restarted service needs nothing.
 
 ### 4. When an order waits for a person
+
+An order waits for a person when the service says that its next step is theirs (`waitsForOwner` in `src/core/words.ts`), the rule `vigivela status` and the notices already use. The page adds no rule of its own, and a result that is ready to be merged is one of these cases.
 
 Solid orange is used for this and nothing else. On an order's page it is the head of the panel beside the canvas, which opens by itself: how long the order has waited, **the next step as a sentence**, why, and below it the control that does it, then who acts next. On the canvas the card of the step that waits is the only orange one, and the line into it stands still. On a project's page, and above the list of projects, one orange strip for each order that waits says the same in short, with one button that leads to the control. No project gets orange as its own colour. The side bar counts what waits over all projects, and the browser tab's title carries the number too.
 
@@ -72,15 +78,21 @@ Solid orange is used for this and nothing else. On an order's page it is the hea
 | Approval of an order or of a change to it | Read the order and let it start / agree to the change | What will be done and how it is proved; for a change, only what differs and why. Approve, or return with a reason |
 | A judgment | Try it, and say whether it is right | Each point a person judges, how to try it. Right, or wrong with what was seen |
 | Taking the work in | Take the result into the main line | What came out, the branch. Take in, or return |
-| The merge of its request | Merge the request on GitHub | A link to the request, by the address the service recorded |
+| Its request | Merge it at the place it lies, named; where Vigivela could only push, open it first | A link to the request or to the form that opens it, by the address the service recorded |
 | A decision on a stop | Choose how it goes on | What stopped it, what was tried, the options of the existing `Brief`, the recommended one first |
 | A login | Log in again, in a terminal | The command to copy. It needs a real terminal |
+| Its series (`series_look`, `series_held`) | Look at what is done so far and let the rest go on / an order before it ended without a result: go on all the same, or cancel the rest | The series with what each order came to; both answers |
+| Who works it (no agent chosen, or approved for another one) | Choose who works it / approve it for the one chosen now | The command to copy where it is a setting of the machine, else the control |
+
+The seven of the sketch are the first seven rows. Sending the result has its own ways to stop: the login is refused, the remote does not let the branch in, it may hold a secret, it clashes with the main line, its branch is gone at the remote. Each gets its own sentence and says what helps; they are drawn like the fifth and the seventh row. **Every cause the code knows has a sentence, and a test goes through the lists of the code and fails for one without.** A cause the page does not know, from a newer service, shows the service's own words and the command that `status` names, never an empty box.
+
+An audit asks the owner to look at a closed order. Nothing stands still there, so it is a quiet line on the project's page, not orange.
 
 An order that waits for something else, such as the end of a subscription's limit, is not orange: it is blue, with the time it goes on.
 
 Choices need one addition. Today the agent gives a question and one free text of what answer it expects. It may add `choices`: two to four short answers, and which it recommends. Where it gives none, the page shows the free text and the field. The choices are the agent's words; the service adds none.
 
-One look also needs the owner's language. Orders are written in English, and so are their questions. The agent that drafts an order may add a short title, and the one that asks a question the question and its choices, in the language the owner has set; the page shows those and keeps the original one click away. Where they are missing it shows the original. **This is ours, not the user's: it waits for their word.**
+One look also needs the owner's language. A draft already has a title, and a question is already asked in the language of the request; both are English because the skill sends every request in English, as the user decided for 0.4.0. So a setting is needed that does not exist: `vigivela config language <language>`, one for the machine, which the page's own language switch sets too. Where it is set, the agent that drafts gives the title, and the one that asks gives the question and its choices, in that language as well; the page shows those and keeps the original one click away. Where they are missing it shows the original. **This is ours, not the user's: it waits for their word.**
 
 ### 5. The pages
 
@@ -103,7 +115,7 @@ The last field adds a project.
 |---|---|
 | Completion rate | Orders that succeeded, of all that closed; the failed and the cancelled are named beside it |
 | Accepted at the first review | Of the orders reviewed, those never sent back |
-| Tokens | By day, stacked by model; by step (draft, cross-check, work, again, review); a table by model with new input, output, cache read and cache written |
+| Tokens | By day, stacked by model; by step (draft, cross-check, work, again, review, and the rest: settling a disagreement, a stop, a login's renewal); a table by model with new input, output, cache read and cache written |
 | Cost converted | At the provider's list prices. Beside it, always: a conversion, not a bill |
 | `numbers` | The agreed figures: finished without a person, and with no fault found since |
 
@@ -113,18 +125,26 @@ Charts follow the rules the sketch was made by: one axis, a colour belongs to a 
 
 ### 7. Adding a project
 
-One page, not a canvas and not a row of steps. First the folder, through a button that opens a chooser, as a file field does (the user: "我不要用選的，直接使用 file 的表單讓使用者選擇目錄"). The chooser is our own: the browser's gives a page the folder's name and the contents of its files, never its path (`trials/results.md`, 10), and it shows the machine of the browser, which need not be the one the service runs on. Ours shows the folders of the service's machine and says so: names only, no files, hidden folders left out; a click marks one, a double click or the arrow opens it; which are registered already is said beside the name, and a registered one cannot be chosen again. Beside a folder with Git stands the mark and the name of the place its remote lies at: GitHub, GitLab, Bitbucket (the user's wish, 14); another host has the mark of Git and its name, and one without a remote says so. The place is read from the repository's own settings, with the rules the code has (`serviceOf`, then `guessedService` for a host of a company's own), without the network and without a call to it. Bitbucket is recognized for the mark and for the words only: Vigivela pushes the branch there and the owner opens the request, as with every service but GitHub and GitLab, and `init` need not ask which service it is. The same mark stands with the way of delivery and on a project's card. The marks keep their own colours, so GitLab's is not a sign that something waits; they come from Simple Icons (CC0) as four shapes in the page, not as a dependency. The list is a request like every other, so it needs the key. The service then looks into the folder, and the other five answers fill in with what `init` proposes: the documents the agent reads first; where results go (a request, a branch, the folder), with the main line, the remote and the service it found; which agent and who pays; what Vigivela does by itself; and whether it may look for the project's checks and try them. Whoever agrees picks a folder and presses the button; everything can be changed first. The panel at the side shows the preview that `init` shows, and nothing is registered before the button there. A login, and a Git repository that is not there yet, are said with the command to type.
+One page, not a canvas and not a row of steps. First the folder, through a button that opens a chooser, as a file field does (the user: "我不要用選的，直接使用 file 的表單讓使用者選擇目錄"). The chooser is our own: the browser's gives a page the folder's name and the contents of its files, never its path (`trials/results.md`, 10), and it shows the machine of the browser, which need not be the one the service runs on. Ours shows the folders of the service's machine and says so: names only, no files, hidden folders left out; a click marks one, a double click or the arrow opens it; which are registered already is said beside the name, and a registered one cannot be chosen again. Beside a folder with Git stands the mark and the name of the place its remote lies at: GitHub, GitLab, Bitbucket (the user's wish, 14); another host has the mark of Git and its name, and one without a remote says so. The place is read from the repository's own settings, with the rules the code has (`serviceOf`, then `guessedService` for a host of a company's own), without the network and without a call to it. Bitbucket is recognized for the mark and for the words only: Vigivela pushes the branch there and the owner opens the request, as with every service but GitHub and GitLab, and `init` need not ask which service it is. The same mark stands with the way of delivery and on a project's card. The marks keep their own colours, so GitLab's is not a sign that something waits; they come from Simple Icons (CC0) as four shapes in the page, not as a dependency. The list is a request like every other, so it needs the key. The service then looks into the folder, and the other answers fill in with what `init` proposes: the documents the agent reads first; where results go (a request, a branch, the folder), with the main line, the remote and the service it found, each to be changed, and a question which service it is where the address does not say; the command that starts the project's page, where it has one; which agent and who pays; what Vigivela does by itself; and whether it may look for the project's checks and try them. Whoever agrees picks a folder and presses the button; everything can be changed first. The panel at the side shows the preview that `init` shows, and nothing is registered before the button there. Documents can be left out and others added. Where the folder has no Git repository, or one without a commit, the page offers what `init` offers: make one here, with what is here now as its first commit. It is proposed and not done before the button; without it the result goes straight into the folder. (The sketch offers only the second.) A login is said with the command to type.
 
 ### 8. Removing a project
 
-The warning counts: *n* orders, of which *m* are not finished, are cleared for good, with their reports, usage and records; the project's folder, its code, its branches and its open requests stay. Where there are orders, a slider pulled to its end confirms; a click alone never does. A project without orders is only unregistered. In the CLI, the owner types the project's name.
+The warning counts: *n* orders, of which *m* are not finished, are cleared for good, with their reports, usage and records. The project's folder, its code, its branches and its requests at the remote stay, the open ones too: removing changes nothing outside this machine. Where results hold files that Git ignores, those lie only in Vigivela's own directory; the warning says how many and where, as they go too. Where there are orders, a slider pulled to its end confirms; a click alone never does. A project without orders is only unregistered. In the CLI, the owner types the project's name.
 
-1. New work for the project stops, and its open orders are cancelled in the usual way. Their processes have ended before anything is deleted. An act towards a remote whose outcome is not known yet is settled first; if it cannot be, the removal stops and says so.
-2. One transaction deletes every row that belongs to the project or its orders, the journal's too, since those hold the owner's answers. A migration changes each of the 15 guards from "never" to "only while this project's removal is under way", which that same transaction sets and clears. Then the space is given back (`VACUUM`), so that the text is not left in the file.
-3. The copies kept beside the database go too. A step that fails here is tried again when the service starts.
-4. One line stays in the journal: which account removed a project, when, and how many orders. Not the name, not the path.
+1. **Stop.** The project is marked as being removed, in a row that lasts until the end and holds the IDs and the paths of step 3. From then on nothing starts for it: no order, no trial of its checks, no replay of its known-bad cases. What runs is ended and has ended before anything is deleted. This is not `order.cancel`: that one refuses an order that belongs to a series, and closes the request at the remote. An act towards a remote whose outcome is not known yet is settled first; if it cannot be, the removal stops and says so, and the mark is taken away.
+2. **Delete the rows,** in one transaction. Those found by the project's or an order's ID, the journal's too, since they hold the owner's answers; and those that are not found that way:
+   - the engine's checkpoints (`lg_checkpoints`, `lg_writes`), whose key only begins with the order's ID;
+   - the calls of a replay, found through `canary_runs` before those go. A replay that tried an evaluator for the whole machine is kept under the project whose order it was made for, and that column cannot be empty: it goes too, and the trial is made again when it is next needed;
+   - the texts of calls (`call_texts`), which are shared: only those that no call refers to any more, last;
+   - `notices` before the orders they refer to.
 
-A test creates a project with every kind of record, removes it, and looks in **every** table and in the file for what is left; a table added later without a rule for removal fails that test.
+   A migration changes each of the 15 guards from "never" to "only for the project whose removal is under way", by the mark of step 1; a project without orders needs three of them too. No guard against changing a row is touched. Then, outside the transaction, the space is given back and the write-ahead log emptied (`VACUUM`, `wal_checkpoint(TRUNCATE)`), so that the text is in neither file.
+3. **Remove the files:** the orders' worktrees, through git, so that the project's repository does not go on listing them; the files beside them (`orders/<id>`), the work copies, the copies from before, the replay cases, the texts of calls. Only paths inside the state directory, each checked before. What fails is tried again when the service starts, from the row of step 1, which goes last.
+4. **What stays:** one line in the journal: which account removed a project, when, and how many orders. Not the name, not the path. The bare IDs of removed orders may also stand in entries of the journal that belong to no project, in the cause of a hold on the login, and in the service's log. The first two may not be changed, and an ID says nothing without its order. The log is cut by size as it always is (10 MiB, four older copies) and is not searched: an internal error in it may quote more than an ID.
+
+**The project's keys stay hidden.** What no walled process is shown is worked out from the registered projects, and the folder `.vigivela/secrets` stays where it is. Where it is not empty, the warning says so, and its path is kept in a list of its own, so that an agent that works in a folder around it is not shown it. Registering the project again takes it off the list.
+
+A test fills a project with every kind of row and file, removes it, and looks for its words, its path and its IDs in the database, its write-ahead log and the state directory; only bare IDs in the places named in step 4 may be left. It gets its list of tables from the database itself, so that a table added later and forgotten here makes it fail.
 
 ### 9. Look and motion
 
@@ -150,15 +170,19 @@ English and Traditional Chinese, by the browser's language, with a switch. The w
 
 One branch and one release; each slice is usable by itself.
 
-1. The server, the key, the setting, `vigivela dashboard`, `doctor`; the list of projects, read only.
-2. The frame, and the canvas of an order; a project's orders with labels and filter; an order's steps; the checks for changes.
-3. What waits for a person, all seven kinds, `choices`, and the title and the question in the owner's language.
-4. Usage by model, cost, charts.
-5. Adding a project.
-6. Removing one.
-7. Motion, phone, dark theme, both languages, the Mac; `docs/`, README, the skill.
+1. The server: the port, the ticket and the key, its own list of requests, who may write (`page` as an interface, "only reads without a wall"), the setting, `vigivela dashboard`, `doctor`. Projects by ID. The frame in both languages, light and dark, and the list of projects with names, counts and state, read only.
+2. An order's canvas, its steps; a project's orders with labels and filter; `changes.since`.
+3. What waits for a person: every cause, the orange strips, `choices`, and the language setting with titles and questions.
+4. Usage by model, cost, charts, and the bars and figures on the list and on a project's page.
+5. Adding a project, with the chooser.
+6. Removing one, in the CLI and on the page.
+7. Motion, phone, the Mac; `docs/`, README, the skill.
 
-Tests: rules and figures as unit tests; the server's refusals and the removal against a real service and database; in a real browser one walk only: answer a waiting order and see it go on. No test uses the network.
+Tests: rules and figures as unit tests; the server's refusals and the removal against a real service and database; in a real browser one walk only: answer a waiting order and see it go on. No test uses the network. The walk needs a browser on the machine and drives it over its own debugging port, as the sketch was looked at, so no package is added; where there is no browser it is skipped and says so.
+
+## Ours, not asked for
+
+The user has seen most of these in the sketch and did not object; none was agreed to by name. The slider and the typed name before a removal, `choices` with a question, the second language, the dark theme, the search, turning the page off, and titles and questions in the owner's language.
 
 ## Not in this version
 
