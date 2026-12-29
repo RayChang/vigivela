@@ -5,7 +5,7 @@ import { Database } from 'bun:sqlite';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import pkg from '../../package.json' with { type: 'json' };
@@ -15,6 +15,11 @@ import { bridgePrefix } from './wall.ts';
 export const ROOT = join(import.meta.dir, '..', '..');
 export const CLI = join(ROOT, 'dist', 'vigivela');
 const TIMEOUT_MS = 20_000;
+// A `gh` and a `glab` that are signed in nowhere. A preview of `init` asks both, and this machine's own would make a test
+// depend on what is installed here; glab takes a third of a second for each question. A drill that needs one puts its
+// stand-in before them. They are the same two files for every test: a Mac checks a new program when it is first run, and
+// asks Apple about it.
+const SIGNED_OUT = join(import.meta.dir, 'signed-out');
 
 export interface Sandbox {
   base: string;
@@ -102,18 +107,13 @@ export async function makeSandbox(): Promise<Sandbox> {
   const base = await makeTempDir('vgv-');
   const home = join(base, 'home');
   await mkdir(home);
-  // A preview of `init` asks these two whether they are logged in. This machine's own would make a test depend on what is installed
-  // here, and glab takes a third of a second for each question. A drill that needs one puts its stand-in before them.
-  const programs = join(base, 'programs');
-  await mkdir(programs);
-  for (const name of ['gh', 'glab']) await writeFile(join(programs, name), '#!/bin/sh\necho "not logged in" >&2\nexit 1\n', { mode: 0o755 });
   const sandbox: Sandbox = {
     base,
     stateDir: join(base, 'state'),
     runtimeDir: join(base, 'run'),
     dbPath: join(base, 'state', 'vigivela.db'),
     env: {
-      PATH: `${programs}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+      PATH: `${SIGNED_OUT}:${process.env.PATH ?? '/usr/bin:/bin'}`,
       HOME: home,
       LANG: 'C.UTF-8',
       VIGIVELA_STATE_DIR: join(base, 'state'),

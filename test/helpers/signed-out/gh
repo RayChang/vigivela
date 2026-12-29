@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stands in for gh in the drills (makeSandbox in harness.ts): installed, and signed in nowhere.
+echo "not logged in" >&2
+exit 1
