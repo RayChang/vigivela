@@ -1,6 +1,6 @@
 # Sentences of `docs/` that this version changes
 
-Proposed on 2026-12-29, not agreed yet. Nothing in `docs/` is changed before the user says so.
+Agreed by the user on 2026-12-29 ("前三項照建議定案"), but for `vigivela config language` in 8, which waits. 1 to 5 are in the PRD on this branch. 6 to 9 say what the program does, so each goes in with the slice that makes it true.
 
 ## PRD
 
@@ -15,5 +15,6 @@ Proposed on 2026-12-29, not agreed yet. Nothing in `docs/` is changed before the
 6. **The journal.** "which is never changed or deleted" becomes "which is never changed, and is deleted only with the project it belongs to, when the owner removes that project".
 7. **Control token.** `page` joins the interface names. New paragraph after it, "The page's key": what section 2 of `design.md` says, in short.
 8. **Commands.** New rows: `vigivela dashboard`, `vigivela projects`, `vigivela project remove`, `vigivela config dashboard`, and `vigivela config language` if the user wants titles and questions in their language.
+9. **The request.** "`gh` and `glab` are used only where the owner names them." becomes "`gh` or `glab` is proposed where it is installed and logged in and fits the remote, and used only where the owner agreed to it or named it." The user's words of 2026-12-29.
 
 `AGENTS.md` stays as it is: "Preserve existing IDs, authorizations, evidence and reports" is about migrations, and the migration deletes nothing.

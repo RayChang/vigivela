@@ -11,10 +11,12 @@ Asked for by the user on 2026-12-29: "dashboard 可以排成 0.8.0", with an out
 - [x] The user looked at the second sketch (2026-12-29): much better; the canvas only on an order's page, the list of projects needs most work
 - [x] A third sketch: a list of projects, a project's page and adding without a canvas; the design's sections 4, 5, 7 and 9 follow it
 - [x] The user looked at the third sketch (2026-12-29): a folder chooser instead of proposed folders; made, and accepted
-- [ ] The user agrees to the departures: what a removal deletes and keeps, a third interface, the cost figure, the dependencies. Asked three times with titles in the owner's language and deciding on the page; not answered, so the design keeps what it proposes and the question goes with the sentences of `docs/`
+- [x] The user agreed to the departures (2026-12-29: "前三項照建議定案"): what a removal deletes and keeps, a third interface that takes decisions, the cost figure
+- [x] `gh` or `glab` found on the machine is proposed, else advice with a link (the user's wish, 2026-12-29); in the sketch and the design
 - [x] A fresh agent checked the design against the user's words and the code (2026-12-29): twelve corrections, looked up and worked in (`check.md`)
 - [x] The sentences of the PRD and the specification, drafted (`docs-sentences.md`)
-- [ ] The user agrees to them; then they go into `docs/`
+- [x] The user agreed to them (2026-12-29): in the PRD; the specification's go in with their slices
+- [ ] The user decides on titles and questions in their language
 - [ ] The slices of `design.md`, each with its tests
 - [ ] By hand on the Mac, and with Bun 1.3.14
 - [ ] A fresh `dispatch-verifier`, then `bun run build`, `bun run typecheck` and `bun run test` once on Linux and once on the Mac

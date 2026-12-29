@@ -8,7 +8,7 @@ const PATHS: Record<string, ReactNode> = {
   check: <><path d="M10 6h10M10 12h10M10 18h10" /><path d="m3.5 6 1.3 1.300L7.3 5M3.5 12l1.3 1.300L7.3 11M3.5 18l1.3 1.300L7.3 17" /></>,
   send: <><path d="M12 15V4M8 8l4-4 4 4" /><path d="M4 14v5h16v-5" /></>,
   merge: <><circle cx="6.5" cy="5.5" r="2.5" /><circle cx="6.5" cy="18.5" r="2.5" /><circle cx="17.5" cy="14" r="2.5" /><path d="M6.5 8v8M6.5 8c0 4 4 6 8.5 6" /></>,
-  folder: <path d="M3 6.500h6l2 2.500h10v10H3z" />,
+  alert: <><path d="M12 3.6 21 19.4H3z" /><path d="M12 10v4M12 16.9v.1" /></>, folder: <path d="M3 6.500h6l2 2.500h10v10H3z" />,
   bolt: <path d="M13 3 5 13.500h6L10 21l9-11h-6.500z" fill="currentColor" stroke="none" />,
   hand: <><path d="M12 7v6" /><path d="M12 17v.2" /></>,
   bell: <><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z" /><path d="M10 20.500h4" /></>,
