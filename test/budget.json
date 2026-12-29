@@ -39,6 +39,10 @@
           "measured": 12.99,
           "ceiling": 19.5
         },
+        "test/integration/dashboard.test.ts": {
+          "measured": 1.2,
+          "ceiling": 6.2
+        },
         "test/integration/doctor.test.ts": {
           "measured": 12.22,
           "ceiling": 18.4
@@ -412,6 +416,10 @@
         "test/unit/credentials.test.ts": {
           "measured": 0.11,
           "ceiling": 5.2
+        },
+        "test/unit/dashboard.test.ts": {
+          "measured": 0.4,
+          "ceiling": 5.4
         },
         "test/unit/database.test.ts": {
           "measured": 9.37,

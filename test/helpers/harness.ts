@@ -120,6 +120,8 @@ export async function makeSandbox(): Promise<Sandbox> {
       // unless it asks for another. What that wall needs shown on this
       // machine is listed, as its owner would.
       VIGIVELA_WALL_READ: bridgePrefix().join(':'),
+      // The service of a test serves no page: its port is the owner's own service's.
+      VIGIVELA_DASHBOARD: 'off',
     },
   };
   // Runs before the directory is removed (cleanups run in reverse order).

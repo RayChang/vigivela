@@ -65,6 +65,11 @@ export function projectRoots(db: Database): string[] {
   return db.query<{ root: string }, []>('SELECT root FROM projects ORDER BY root').all().map((row) => row.root);
 }
 
+// Every registered project, by its directory.
+export function listProjects(db: Database): ProjectRow[] {
+  return db.query<RawProjectRow, []>('SELECT * FROM projects ORDER BY root').all().map(toProject);
+}
+
 export function getProjectById(db: Database, projectId: string): ProjectRow | undefined {
   const row = db.query<RawProjectRow, [string]>('SELECT * FROM projects WHERE project_id = ?').get(projectId);
   return row ? toProject(row) : undefined;

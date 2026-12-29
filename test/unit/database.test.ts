@@ -679,7 +679,7 @@ test('a version 21 database opens with its machine settings kept and no program 
   const db = openDatabase(path);
   assert.equal(userVersion(db), LATEST_MIGRATION);
   assert.ok(LATEST_MIGRATION >= 22);
-  const kept = { settingId: 'mst_1', executor: null, settings: null, wallRead: ['/opt/tools'], notify: null, changed: ['wall_directories'], changedBy: 'person:ann', changedAt: at, tryoutId: null };
+  const kept = { settingId: 'mst_1', executor: null, settings: null, wallRead: ['/opt/tools'], notify: null, dashboard: null, changed: ['wall_directories'], changedBy: 'person:ann', changedAt: at, tryoutId: null };
   assert.deepEqual(latestMachineSettings(db), kept as never);
   assert.equal(lastChangeOf(db, 'notify_program'), undefined);
   insertMachineSettings(db, { ...kept, settingId: 'mst_2', notify: 'me', changed: ['notify_program'], changedBy: 'person:bob', wallRead: ['/opt/tools'] });

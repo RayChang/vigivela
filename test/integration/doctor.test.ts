@@ -11,6 +11,7 @@ import { SCHEMA_VERSION, type DoctorView } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
 import { resolvePaths } from '../../src/core/paths.ts';
 import { PROTOCOL_VERSION, type LoginShowResult } from '../../src/core/protocol.ts';
+import { FINDINGS_ZH } from '../../src/web/words.ts';
 import { BILLING, setupClaude, SUBSCRIPTION } from '../helpers/claude.ts';
 import { addCleanup, cleanup, makeProject, makeSandbox, runCli, startService, type CliResult, type Sandbox } from '../helpers/harness.ts';
 import { CREDENTIAL, scripted, setupModel, STORED_KEY } from '../helpers/model.ts';
@@ -21,7 +22,7 @@ import { MAC } from '../helpers/wall.ts';
 afterEach(cleanup);
 
 const GREETING = { match: 'greeting', intake: [], execute: [] };
-const CHECKS = ['service', 'wall', 'executor', 'notice', 'project', 'project_executor', 'checks', 'policy'];
+const CHECKS = ['service', 'wall', 'executor', 'notice', 'dashboard', 'project', 'project_executor', 'checks', 'policy'];
 
 const doctor = (sb: Sandbox, cwd: string, extra: string[] = []): Promise<CliResult> => runCli(sb, cwd, ['doctor', ...extra]);
 
@@ -214,7 +215,10 @@ test('the --json record: every field, the levels, and a remedy exactly where the
     assert.equal(cwd === d.project, v.projectId !== null);
     assert.ok(v.findings.length > 0);
     for (const f of v.findings) {
-      assert.deepEqual(Object.keys(f).sort(), ['check', 'level', 'remedy', 'subject', 'summary']);
+      // What is said of the machine has a name and its facts, which the page says in the owner's language.
+      const ofProject = ['project', 'project_executor', 'checks', 'policy'].includes(f.check);
+      assert.deepEqual(Object.keys(f).sort(), ofProject ? ['check', 'level', 'remedy', 'subject', 'summary'] : ['check', 'code', 'facts', 'level', 'remedy', 'subject', 'summary']);
+      if (f.code) assert.doesNotMatch(FINDINGS_ZH[f.code](f.facts ?? {}, () => 'now'), /undefined|null/, f.code);
       assert.ok(CHECKS.includes(f.check), f.check);
       assert.ok(['ok', 'attention', 'problem'].includes(f.level), f.level);
       assert.ok(f.subject === null || typeof f.subject === 'string');

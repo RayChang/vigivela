@@ -40,6 +40,7 @@ export const ACT_KINDS = [
   'logout.state',
   'logout.cancel',
   'tryout.run',
+  'dashboard.open',
   'order.submit',
   'orders.submit',
   'series.submit',

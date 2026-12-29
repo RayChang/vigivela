@@ -26,6 +26,8 @@ export const RPC_METHODS = [
   'project.init',
   // The registered project a directory lies in: `ProjectRecord`.
   'project.show',
+  // Every registered project with how its orders stand: `ProjectList`.
+  'projects.list',
   'checks.show',
   'checks.accept',
   // The commands of the project that look like its checks (`ChecksFound`), and the trying of them (`ChecksTried`): started
@@ -60,6 +62,8 @@ export const RPC_METHODS = [
   'logout.state',
   'logout.cancel',
   'tryout.run',
+  // A ticket that lets one browser into the page the service serves on this machine: `DashboardTicket`.
+  'dashboard.open',
   'order.submit',
   // Several orders in one go, each of which says how it stands to the others (core/arrange.ts): `OrdersPlaced`.
   'orders.submit',
@@ -89,7 +93,12 @@ export type RpcMethod = (typeof RPC_METHODS)[number];
 // Requests that only read. Every other request acts in a person's name (it
 // submits, decides, accepts or stops) and must present the control token of
 // the running service. `project.init` reads in its preview mode only.
-export const READ_METHODS: readonly RpcMethod[] = ['health', 'project.show', 'checks.show', 'checks.find', 'checks.tried', 'policy.show', 'canaries.show', 'audits.show', 'config.show', 'doctor.show', 'machine.show', 'login.show', 'series.show', 'order.list', 'order.status', 'order.report', 'order.calls', 'order.open', 'numbers.show', 'journal.show'];
+export const READ_METHODS: readonly RpcMethod[] = ['health', 'project.show', 'projects.list', 'checks.show', 'checks.find', 'checks.tried', 'policy.show', 'canaries.show', 'audits.show', 'config.show', 'doctor.show', 'machine.show', 'login.show', 'series.show', 'order.list', 'order.status', 'order.report', 'order.calls', 'order.open', 'numbers.show', 'journal.show'];
+
+// What the page may ask for (src/service/dashboard.ts), and nothing else: whatever is presented at its port, the rest of
+// the service is not there. Each only reads.
+export const PAGE_METHODS = ['projects.list', 'doctor.show', 'machine.show'] as const satisfies readonly RpcMethod[];
+export type PageMethod = (typeof PAGE_METHODS)[number];
 
 // The interfaces that hold the control token. The label is recorded on each
 // decision; it is as trustworthy as the token that comes with it.
@@ -353,6 +362,8 @@ export interface MachineChangeParams {
   defaultExecutor: ExecutorChoiceParams | null;
   wallRead: string[] | null;
   notify: string | null;
+  // The port of the page the service serves; 0 turns it off.
+  dashboard: number | null;
   requester: string | null;
 }
 
@@ -796,10 +807,15 @@ export function parseMachineChangeParams(raw: unknown): MachineChangeParams {
   if (notify !== null && !/^[a-z0-9][a-z0-9-]{0,63}$/.test(notify)) {
     throw invalid('"notify" is the <name> of your program vigivela-notify-<name>: 1-64 lower-case letters, digits and "-", beginning with a letter or digit. "none" takes it away.');
   }
-  if (defaultExecutor === null && wallRead === null && notify === null) {
-    throw invalid('Nothing to change: give "defaultExecutor", "wallRead" or "notify" (a part that is left out is kept as it was).');
+  const dashboard = obj.dashboard ?? null;
+  // Below 1024 a port belongs to the system's administrator, and the service runs as its owner.
+  if (dashboard !== null && !(typeof dashboard === 'number' && Number.isInteger(dashboard) && (dashboard === 0 || (dashboard >= 1024 && dashboard <= 65535)))) {
+    throw invalid('"dashboard" is the port of the page, a whole number from 1024 to 65535, or 0 to turn the page off.');
   }
-  return { defaultExecutor, wallRead, notify, requester };
+  if (defaultExecutor === null && wallRead === null && notify === null && dashboard === null) {
+    throw invalid('Nothing to change: give "defaultExecutor", "wallRead", "notify" or "dashboard" (a part that is left out is kept as it was).');
+  }
+  return { defaultExecutor, wallRead, notify, dashboard, requester };
 }
 
 // The CLI wrote a key into the machine's key file (`setup`): it tells the service the reference and whether a key was

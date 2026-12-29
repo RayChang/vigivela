@@ -69,7 +69,7 @@ test('a notice that did not go through is an entry of the service that names the
   const engine = new Engine({ db, executors: () => null, log: () => {}, now, workBase: join(dir, 'work'), wall, errors: keeper });
   const projectId = seedProject(db, join(dir, 'acme'), 'claude-code', 'subscription:max');
   const orderId = seedOrder(db, projectId, { cause: 'not_installed' });
-  insertMachineSettings(db, { settingId: newId('mch'), executor: null, settings: null, wallRead: null, notify: 'phone', changed: ['notify_program'], changedBy: 'person:ann', changedAt: now(), tryoutId: null });
+  insertMachineSettings(db, { settingId: newId('mch'), executor: null, settings: null, wallRead: null, notify: 'phone', dashboard: null, changed: ['notify_program'], changedBy: 'person:ann', changedAt: now(), tryoutId: null });
   const lines: string[] = [];
   // The owner's program is not on the service's PATH (an empty directory).
   const notifier = new Notifier({ db, engine, now }, { PATH: dir }, (m) => lines.push(m), keeper);

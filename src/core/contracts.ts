@@ -1248,6 +1248,8 @@ export interface MachineSettingsView {
   defaultExecutor: MachineDefaultExecutor | null;
   wallDirectories: MachineWallDirectories | null;
   notify: MachineNotify | null;
+  // The page this service serves, as it stands now.
+  dashboard: DashboardView;
   // Who made the latest change of any part, and when; null when nothing was ever set.
   changedBy: string | null;
   changedAt: string | null;
@@ -1266,6 +1268,50 @@ export interface ProjectWithOtherChoice {
   billingSource: string;
   model: string | null;
   credential: string | null;
+}
+
+// The page the service serves on this machine (src/service/dashboard.ts). open: it answers at `address`. off: its owner
+// turned it off. taken: another program has the port. failed: it could not be started, and `detail` says why.
+export interface DashboardView {
+  schemaVersion: typeof SCHEMA_VERSION;
+  status: 'open' | 'off' | 'taken' | 'failed';
+  port: number | null;
+  address: string | null;
+  // Where the port comes from: the service's environment (VIGIVELA_DASHBOARD), the machine's settings, or neither.
+  from: 'environment' | 'machine' | 'default';
+  detail: string | null;
+}
+
+// Lets one browser into the page, once and for a short time.
+export interface DashboardTicket {
+  schemaVersion: typeof SCHEMA_VERSION;
+  // The page's address with the ticket behind its "#", which no browser sends to a server.
+  address: string;
+  // A file only its owner can read that leads a browser there: a command line is seen by every account of the machine.
+  // The service removes it once the ticket is used or over.
+  file: string;
+  port: number;
+  expiresAt: string;
+}
+
+// Every registered project, and how its orders stand.
+export interface ProjectList {
+  schemaVersion: typeof SCHEMA_VERSION;
+  projects: ProjectSummary[];
+}
+
+export interface ProjectSummary {
+  projectId: ProjectId;
+  root: string;
+  // The directory is not there any more: it was moved, renamed or deleted.
+  missing: boolean;
+  // Where the results of its orders go, and for a request the place of the remote.
+  delivery: { way: DeliveryChoice['way']; service: HostingService | null; host: string | null; path: string | null };
+  // The executor chosen for it; null while its orders wait for a choice.
+  executor: string | null;
+  orders: { total: number; waiting: number; working: number; succeeded: number; failed: number; cancelled: number };
+  // The order that was placed last. `stands`: it waits for its owner, is at work (or waits for something else), or how it ended.
+  last: { orderId: OrderId; called: string; stands: 'waiting' | 'working' | ClosureOutcome; createdAt: string; closedAt: string | null } | null;
 }
 
 // The program of the owner's that the service runs when an order waits for them.
@@ -1305,13 +1351,49 @@ export interface WallLookResult {
 // an order on this machine and, in a registered project, of that project's
 // orders. `remedy` is the one thing to do; it is null exactly when the level is ok.
 export interface DoctorFinding {
-  check: 'service' | 'wall' | 'executor' | 'notice' | 'project' | 'project_executor' | 'checks' | 'policy';
+  check: 'service' | 'wall' | 'executor' | 'notice' | 'dashboard' | 'project' | 'project_executor' | 'checks' | 'policy';
   // What the finding is about: an executor's name, the program that tells the owner, a project, a file of the project; null for the machine.
   subject: string | null;
   level: 'ok' | 'attention' | 'problem';
   summary: string;
   remedy: string | null;
+  // Which finding it is and what it names, where it is about the machine: for an interface that says it in its own words.
+  code?: MachineFinding;
+  facts?: Record<string, string>;
 }
+
+// What doctor can find about the machine, each by its name.
+export const MACHINE_FINDINGS = [
+  'service_runs',
+  'wall_on',
+  'wall_off',
+  'wall_missing',
+  'ant_sign_in',
+  'test_executor',
+  'agent_ready',
+  'agent_missing',
+  'agent_login',
+  'agent_unusable',
+  'agent_walled_out',
+  'login_place',
+  'login_missing',
+  'login_held',
+  'credits',
+  'checks_not_given',
+  'model_api_ready',
+  'model_api_no_key',
+  'model_api_key_lost',
+  'model_api_unusable',
+  'notify_none',
+  'notify_gone',
+  'notify_tried',
+  'notify_sent',
+  'notify_failed',
+  'page_open',
+  'page_off',
+  'page_closed',
+] as const;
+export type MachineFinding = (typeof MACHINE_FINDINGS)[number];
 
 export interface DoctorView {
   schemaVersion: typeof SCHEMA_VERSION;

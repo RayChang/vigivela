@@ -13,6 +13,12 @@
       "services": 9,
       "raisedLimits": []
     },
+    "test/integration/dashboard.test.ts": {
+      "covers": "A browser let in by `vigivela dashboard` gets every file of the page out of the program and reads the projects and the state of the machine as the CLI does; another port or none, set by a command, ends what was open, and a taken port changes nothing.",
+      "whyNotUnit": "It needs the compiled program with the page's files in it, the control token over the socket, a restart that reads the stored port, and orders in the database.",
+      "services": 2,
+      "raisedLimits": []
+    },
     "test/integration/doctor.test.ts": {
       "covers": "`vigivela doctor` reports, before any order, each finding's level and remedy for the service, the wall, the agent's sign-in, the model key and the login hold, read-only, in a project or outside one.",
       "whyNotUnit": "Its findings come from a live service on its socket, the agent's login directory and a wall probed on this machine, through the built executable.",

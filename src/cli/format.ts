@@ -39,6 +39,7 @@ import type {
   OrderStatus,
   PolicyRules,
   PolicyView,
+  ProjectList,
   ProjectSource,
   PushResult,
   RegisteredCheck,
@@ -296,6 +297,18 @@ export function seriesChanged(action: 'go-on' | 'add' | 'cancel', r: SeriesResul
 const NEEDS_YOU = 'needs you';
 // The mark of an order in a list: a result that only waits to be merged is not one that stands still.
 const markOf = (o: OrderList['orders'][number]): string => (!waitsForOwner(o) ? '' : isReady(o) ? 'ready' : NEEDS_YOU);
+
+export function projectList(l: ProjectList): string {
+  if (l.projects.length === 0) return 'No project is registered on this machine. In a project: vigivela init';
+  const count = (n: number, words: string): string[] => (n === 0 ? [] : [`${n} ${words}`]);
+  return l.projects
+    .flatMap((p) => {
+      const { orders: o } = p;
+      const stands = [...count(o.waiting, o.waiting === 1 ? 'needs you' : 'need you'), ...count(o.working, 'under way'), ...count(o.succeeded, 'succeeded'), ...count(o.failed, 'failed'), ...count(o.cancelled, 'cancelled')];
+      return [`${p.projectId}  ${p.root}${p.missing ? ' (not there any more)' : ''}`, `  ${stands.length === 0 ? 'no orders yet' : `${o.total} ${o.total === 1 ? 'order' : 'orders'}: ${stands.join(', ')}`}`, ...(p.last ? [`  last: ${p.last.orderId}  ${oneLine(p.last.called, 70)}`] : [])];
+    })
+    .join('\n');
+}
 
 export function orderList(l: OrderList): string {
   if (l.orders.length === 0) return `No orders in project ${l.projectId}.`;

@@ -351,7 +351,7 @@ test('a start keeps a variable by its value only where it is a path, a mode or a
   insertProject(db, 'prj_1' as ProjectId, '/p', AT);
   insertExecutorChoice(db, { choiceId: 'ch_1', projectId: 'prj_1', executor: 'model-api', settings: settings('env:VIGIVELA_PLANTED'), chosenBy: 'person:ann', chosenAt: AT });
   insertExecutorChoice(db, { choiceId: 'ch_2', projectId: 'prj_1', executor: 'model-api', settings: settings('file:TEAM'), chosenBy: 'person:ann', chosenAt: AT });
-  insertMachineSettings(db, { settingId: 'ms_1', executor: 'model-api', settings: settings('env:OTHER_KEY'), wallRead: null, notify: null, changed: ['default_executor'], changedBy: 'person:ann', changedAt: AT, tryoutId: null });
+  insertMachineSettings(db, { settingId: 'ms_1', executor: 'model-api', settings: settings('env:OTHER_KEY'), wallRead: null, notify: null, dashboard: null, changed: ['default_executor'], changedBy: 'person:ann', changedAt: AT, tryoutId: null });
   assert.deepEqual(credentialVariablesNamed(db), ['OTHER_KEY', 'VIGIVELA_PLANTED']);
   db.close();
 });

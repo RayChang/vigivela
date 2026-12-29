@@ -38,6 +38,7 @@ export type ErrorCode =
   | 'not_authorized'
   | 'invalid_executor_response'
   | 'executor_unavailable'
+  | 'dashboard_unavailable'
   | 'internal';
 
 const EXIT_BY_CODE: Record<ErrorCode, number> = {
@@ -66,6 +67,7 @@ const EXIT_BY_CODE: Record<ErrorCode, number> = {
   not_authorized: EXIT.failure,
   invalid_executor_response: EXIT.failure,
   executor_unavailable: EXIT.failure,
+  dashboard_unavailable: EXIT.failure,
   internal: EXIT.failure,
 };
 
@@ -95,6 +97,7 @@ const HTTP_BY_CODE: Record<ErrorCode, number> = {
   not_authorized: 403,
   invalid_executor_response: 502,
   executor_unavailable: 409,
+  dashboard_unavailable: 409,
   internal: 500,
 };
 

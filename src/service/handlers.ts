@@ -14,6 +14,8 @@ import {
   type CanaryRun,
   type ChecksView,
   type ConfigView,
+  type DashboardTicket,
+  type DashboardView,
   type DeliveryChoice,
   type InitOffer,
   type InitPreview,
@@ -36,8 +38,10 @@ import {
   type PolicySet,
   type PolicyView,
   type RepositoryMade,
+  type ProjectList,
   type ProjectRecord,
   type ProjectRemote,
+  type ProjectSummary,
   type SourceSet,
   type SubmissionResult,
   type TriedDefault,
@@ -70,6 +74,7 @@ import {
   getProjectById,
   getSources,
   insertProject,
+  listProjects,
   replaceSources,
   setPageCommand,
   touchProject,
@@ -90,6 +95,7 @@ import { joinedSeries, seriesWait } from '../engine/series.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import type { RolePurpose } from '../executor/roles.ts';
 import { resultWords } from '../engine/report.ts';
+import { nameOf } from '../engine/request-text.ts';
 import { briefFor } from '../engine/ladder.ts';
 import { reachOrdersAgreedBefore } from '../engine/later-checks.ts';
 import { blockRecord, listBlocks, listOpenBlocks } from '../store/blocks.ts';
@@ -120,6 +126,8 @@ export interface ServiceContext {
   // name the service has no adapter for.
   adapterFor: (executor: string, settings: ChoiceSettings) => ExecutorAdapter | null;
   notices: NoticeKeeper;
+  // The page the service serves on this machine.
+  dashboard: DashboardKeeper;
   // The requests at the remotes, looked at before an order is shown.
   watched: { refresh(rows: readonly OrderRow[]): Promise<void> };
   // The exchange of Vigivela's own login of Claude Code (`login.*`).
@@ -130,6 +138,16 @@ export interface ServiceContext {
   now: () => string;
   // Where the service tells its own entries of the journal: a look that found the wall changed.
   journal: ServiceSink;
+}
+
+// What the requests need of the page (src/service/dashboard.ts).
+export interface DashboardKeeper {
+  view(): DashboardView;
+  ticket(): DashboardTicket;
+  // Whether a port can be had. Throws where it cannot, with the reason.
+  tryOut(port: number): void;
+  // Open the page at the port it is to have now, or close it.
+  settle(): Promise<void>;
 }
 
 // What a change of the machine's settings needs of the notices (src/service/notices.ts).
@@ -944,6 +962,30 @@ function rejectedAnswerViews(db: Database, orderId: string): RejectedAnswerView[
   return views;
 }
 
+// Every registered project and how its orders stand.
+export function handleProjectsList(ctx: ServiceContext): ProjectList {
+  return { schemaVersion: SCHEMA_VERSION, projects: listProjects(ctx.db).map((project) => projectSummary(ctx, project)) };
+}
+
+function projectSummary(ctx: ServiceContext, project: ProjectRow): ProjectSummary {
+  const rows = listOrders(ctx.db, project.projectId);
+  const stands = (row: OrderRow): NonNullable<ProjectSummary['last']>['stands'] => row.outcome ?? (ownerWaitOf(ctx, row) === null ? 'working' : 'waiting');
+  const orders = { total: rows.length, waiting: 0, working: 0, succeeded: 0, failed: 0, cancelled: 0 };
+  for (const row of rows) orders[stands(row)] += 1;
+  const last = rows[0];
+  const delivery = deliveryOf(ctx.db, project.projectId);
+  const remote = delivery.way === 'request' ? delivery.remote : null;
+  return {
+    projectId: project.projectId,
+    root: project.root,
+    missing: !existsSync(project.root),
+    delivery: { way: delivery.way, service: remote?.service ?? null, host: remote?.host ?? null, path: remote?.path ?? null },
+    executor: ctx.executors.fixed?.name ?? choiceView(latestExecutorChoice(ctx.db, project.projectId))?.executor ?? null,
+    orders,
+    last: last ? { orderId: last.orderId, called: nameOf(getRevision(ctx.db, last.orderId, last.revision)?.workOrder, last.originalRequest), stands: stands(last), createdAt: last.createdAt, closedAt: last.closedAt } : null,
+  };
+}
+
 // Before an order is shown: a look at the remote for those whose request waits to be merged. Nothing to look at takes no time.
 export async function lookFirst(ctx: ServiceContext, params: ListParams & { orderId?: string }): Promise<void> {
   const project = findEnclosingProject(ctx.db, canonicalDir(params.cwd));
@@ -1377,6 +1419,7 @@ export function machineSettingsView(ctx: ServiceContext): MachineSettingsView {
         : null,
     notify: latest?.notify != null ? { program: notifyProgram(latest.notify), setBy: (notifySet ?? latest).changedBy, setAt: (notifySet ?? latest).changedAt, ordersWaiting: ordersWaiting(ctx).length } : null,
     wallDirectories: latest?.wallRead != null ? { directories: latest.wallRead, setBy: (directoriesSet ?? latest).changedBy, setAt: (directoriesSet ?? latest).changedAt } : null,
+    dashboard: ctx.dashboard.view(),
     changedBy: latest?.changedBy ?? null,
     changedAt: latest?.changedAt ?? null,
     wall: wallStatus(ctx),
@@ -1433,22 +1476,25 @@ export async function handleMachineChange(ctx: ServiceContext, params: MachineCh
   const notify = params.notify === 'none' ? null : (params.notify ?? undefined);
   // A program that does not work is found out now, and not by waiting in vain.
   if (notify != null) await ctx.notices.tryOut(notify);
+  // Nor does a port that is taken. Where the environment names the port, that one stays in force, and this is kept for later.
+  if (params.dashboard !== null && ctx.dashboard.view().from !== 'environment') ctx.dashboard.tryOut(params.dashboard);
   transaction(ctx.db, () => {
     if (notify != null && latestMachineSettings(ctx.db)?.notify == null) ctx.notices.leaveOut(notify);
     const was = latestMachineSettings(ctx.db)?.settingId ?? null;
-    writeMachineSettings(ctx, { chosen, wallRead: params.wallRead, notify, requester: params.requester, tryoutId: null });
+    writeMachineSettings(ctx, { chosen, wallRead: params.wallRead, notify, dashboard: params.dashboard, requester: params.requester, tryoutId: null });
     const written = latestMachineSettings(ctx.db);
-    act?.record(ctx.db, { defaultExecutor: params.defaultExecutor, wallRead: params.wallRead, notify: params.notify, changed: written && written.settingId !== was ? written.changed : [], doctorFindings });
+    act?.record(ctx.db, { defaultExecutor: params.defaultExecutor, wallRead: params.wallRead, notify: params.notify, dashboard: params.dashboard, changed: written && written.settingId !== was ? written.changed : [], doctorFindings });
   });
+  if (params.dashboard !== null) await ctx.dashboard.settle();
   return machineSettingsView(ctx);
 }
 
 // A new row of the machine's settings: the executor to keep as the default (undefined keeps it, null takes it
-// away), the wall's directories (null keeps them) and the program that tells the owner (as the executor). A part that is not changed is carried over from the row in
-// force. `tryoutId` names the try-out whose answer saved the default executor, when one did. Call inside a transaction.
+// away), the wall's directories (null keeps them), the program that tells the owner (as the executor) and the port of the
+// page (null keeps it). A part that is not changed is carried over from the row in force. `tryoutId` names the try-out whose answer saved the default executor, when one did. Call inside a transaction.
 export function writeMachineSettings(
   ctx: ServiceContext,
-  change: { chosen: { executor: string; settings: ChoiceSettings } | null | undefined; wallRead: string[] | null; notify?: string | null | undefined; requester: string | null; tryoutId: string | null },
+  change: { chosen: { executor: string; settings: ChoiceSettings } | null | undefined; wallRead: string[] | null; notify?: string | null | undefined; dashboard?: number | null; requester: string | null; tryoutId: string | null },
 ): void {
   const was = latestMachineSettings(ctx.db);
   const changed: MachinePart[] = [];
@@ -1470,6 +1516,11 @@ export function writeMachineSettings(
     notify = change.notify;
     changed.push('notify_program');
   }
+  let dashboard = was?.dashboard ?? null;
+  if (change.dashboard != null && change.dashboard !== dashboard) {
+    dashboard = change.dashboard;
+    changed.push('dashboard_port');
+  }
   if (changed.length === 0) return;
   insertMachineSettings(ctx.db, {
     settingId: newId('mst'),
@@ -1477,6 +1528,7 @@ export function writeMachineSettings(
     settings,
     wallRead,
     notify,
+    dashboard,
     changed,
     changedBy: `person:${change.requester ?? 'unknown'}`,
     changedAt: ctx.now(),

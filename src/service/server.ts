@@ -52,6 +52,7 @@ import {
   type HealthResult,
   type Interface,
   type ListParams,
+  type PageMethod,
   type RpcMethod,
 } from '../core/protocol.ts';
 import { Engine, FAULTS, type Fault } from '../engine/engine.ts';
@@ -81,6 +82,7 @@ import { openMigrated, type Database } from '../store/database.ts';
 import { listOpenProcessRuns } from '../store/canaries.ts';
 import { listOpenCheckRuns } from '../store/checks.ts';
 import { listOpenProcessAttempts } from '../store/engine.ts';
+import { latestMachineSettings } from '../store/machine.ts';
 import { latestPolicySet } from '../store/policy.ts';
 import type { ChoiceSettings } from '../store/executors.ts';
 import { listOpenProcessRoleCalls } from '../store/roles.ts';
@@ -101,6 +103,7 @@ import {
   handleInit,
   handleJournalShow,
   handleList,
+  handleProjectsList,
   handleMachineChange,
   handleMachineKey,
   handleMachineShow,
@@ -118,6 +121,8 @@ import {
   type WallKeeper,
 } from './handlers.ts';
 import { handleNumbers, handleOpen } from './afterwards.ts';
+import { Dashboard, dashboardPort } from './dashboard.ts';
+import { PAGE_FILES } from './page-files.ts';
 import { handleChecksFind, handleChecksStopTrying, handleChecksTried, handleChecksTry, handleReportShow } from './checks-found.ts';
 import { handleDoctorShow, handleLoginShow } from './doctor.ts';
 import { handleTryoutRun } from './tryout.ts';
@@ -279,6 +284,13 @@ function dispatch(ctx: ServiceContext, method: Exclude<RpcMethod, 'shutdown'>, b
     }
     case 'project.show':
       return handleProjectShow(ctx, parseListParams(body));
+    case 'projects.list':
+      parseMachineShowParams(body);
+      return handleProjectsList(ctx);
+    case 'dashboard.open':
+      parseMachineShowParams(body);
+      // A port that was taken when the service started may be free by now.
+      return answered(keeper, act, ctx.dashboard.settle().then(() => ctx.dashboard.ticket()), ({ port }) => ({ port }));
     case 'checks.show':
       return handleChecksShow(ctx, parseListParams(body));
     case 'checks.accept':
@@ -966,7 +978,20 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
     boundMs: () => longestCallSeconds(db, CODEX_CLI) * 1000,
     lapseMs: (Number.isFinite(reservationSeconds) && reservationSeconds > 0 ? reservationSeconds : LOGIN_RESERVATION_SECONDS) * 1000,
   });
-  const ctx: ServiceContext = { db, health, engine, executors, wall: wallKeeper, adapterFor, notices, watched, login: exchanger, logout, codex: { account: codexAccount, login: codexExchanger, logout: codexLogout }, now, journal: keeper };
+  // What the page asks (src/service/dashboard.ts). It only reads so far, and nothing it asks is an act of a person.
+  const answerPage = async (method: PageMethod, params: unknown): Promise<Answer> => {
+    try {
+      const refuse = (): never => {
+        throw new VigivelaError('not_authorized', `The page does not do this: ${method}.`);
+      };
+      return { ok: true, result: await dispatch(ctx, method, params, refuse, null, null, keeper) };
+    } catch (error) {
+      if (!(error instanceof VigivelaError)) keeper.failed({ kind: 'error.request', place: `page: ${method}`, error, projectId: null, orderId: null, payload: { method, act: null } });
+      return errorAnswer(error, log);
+    }
+  };
+  const dashboard = new Dashboard({ files: PAGE_FILES, dir: paths.runtimeDir, port: () => dashboardPort(process.env, latestMachineSettings(db)?.dashboard ?? null), answer: answerPage, log });
+  const ctx: ServiceContext = { db, health, engine, executors, wall: wallKeeper, adapterFor, notices, dashboard, watched, login: exchanger, logout, codex: { account: codexAccount, login: codexExchanger, logout: codexLogout }, now, journal: keeper };
 
   let resolveClosed!: () => void;
   const closed = new Promise<void>((resolve) => {
@@ -996,10 +1021,12 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
       const codexStopped = Promise.all([codexAccount.stop(), codexPolicy.stop()]);
       const noticesStopped = notices.stop();
       const watchStopped = watched.stop();
+      const pageStopped = dashboard.stop();
       server?.stop();
       // Each answer under way is written whole (or its client went away first).
       await Promise.allSettled([...answering]);
       await codexStopped;
+      await pageStopped;
       // What is left had not sent its request, or came while the service stopped.
       for (const socket of connections) if (socket.data?.phase === 'line' || socket.data?.phase === 'http') socket.end();
       server?.stop(true);
@@ -1259,5 +1286,6 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   });
   notices.start();
   watched.start();
+  await dashboard.settle();
   return { health, closed, close };
 }

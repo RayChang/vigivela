@@ -1559,6 +1559,13 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE reviews ADD COLUMN changed_scripts TEXT CHECK (changed_scripts IS NULL OR json_valid(changed_scripts));
     `,
   },
+  {
+    // machine_settings.dashboard_port: the port of the page the service serves on this machine. 0 turns the page off, NULL is the port it has by default.
+    version: 37,
+    sql: `
+      ALTER TABLE machine_settings ADD COLUMN dashboard_port INTEGER CHECK (dashboard_port IS NULL OR dashboard_port BETWEEN 0 AND 65535);
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

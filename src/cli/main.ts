@@ -16,6 +16,7 @@ import {
   type CanaryRun,
   type ChecksView,
   type ConfigView,
+  type DashboardTicket,
   type DecisionResult,
   type ErrorRecord,
   type ReportView,
@@ -23,6 +24,7 @@ import {
   type InitPreview,
   type InitResult,
   type JournalView,
+  type MachineSettingsView,
   type NumbersView,
   type ObservationResult,
   type OpenView,
@@ -30,6 +32,7 @@ import {
   type OrdersPlaced,
   type OrderStatus,
   type PolicyView,
+  type ProjectList,
   type PushResult,
   type SeriesList,
   type SeriesResult,
@@ -42,6 +45,7 @@ import { resolvePaths } from '../core/paths.ts';
 import { MAX_ORDERS_AT_ONCE, MAX_SERIES_ORDERS, MIN_SERIES_ORDERS, type DecisionMethod, type RpcMethod } from '../core/protocol.ts';
 import { selfCommand, VERSION } from '../core/version.ts';
 import { cmdChecksFind } from './checks-find.ts';
+import { dashboardWords, openInBrowser, ticketWords } from './dashboard.ts';
 import { cmdDoctor } from './doctor.ts';
 import { cmdLogin } from './login.ts';
 import { cmdLogout } from './logout.ts';
@@ -223,6 +227,9 @@ Usage:
       where a token of the project's own is kept (the stores above), which
       then takes the place of the login your git uses; none goes back to that.
       A token the remote refuses is not saved.
+  vigivela config dashboard [port <number> | off] [--json]
+      Show where the page of this machine is, give it another port than 8485,
+      or turn it off. It takes effect at once.
   vigivela doctor [--json]
       Show, without changing anything, what stands in the way of an order on
       this machine (the service, the wall, each coding agent) and, inside a
@@ -285,6 +292,14 @@ Usage:
       the series has stopped.
   vigivela series cancel <seriesId> "<reason>"
       Give the series up: each of its open orders closes as cancelled.
+  vigivela dashboard [--json]
+      Open the page of this machine in your browser: every project, how its
+      orders stand and what needs you. The service serves it, for this machine
+      only. A browser is let in by this command, once, until the service starts
+      again. Without a screen, or over SSH, it prints the address and how to
+      reach it from the machine you sit at.
+  vigivela projects [--json]
+      Show every registered project of this machine and how its orders stand.
   vigivela list [--json]
       Show the current project's orders, newest first. "needs you" marks the
       ones that stand still without you, "ready" a result that waits to be
@@ -684,10 +699,18 @@ async function cmdConfig(args: string[]): Promise<number> {
     emit(json, view, () => format.configView(view));
     return EXIT.ok;
   }
+  if (sub === 'dashboard') {
+    const [value, ...more] = extra;
+    const port = name === 'port' && value !== undefined ? wholeNumber(value, 'port') : name === 'off' && value === undefined ? 0 : null;
+    if (more.length > 0 || settings.some((v) => v !== undefined) || (name !== undefined && port === null)) throw new VigivelaError('usage', 'Usage: vigivela config dashboard [port <number> | off].');
+    const { dashboard } = port === null ? await call<MachineSettingsView>('machine.show', {}) : await call<MachineSettingsView>('machine.change', { dashboard: port, requester: currentUser() });
+    emit(json, dashboard, () => dashboardWords(dashboard));
+    return EXIT.ok;
+  }
   if (sub !== 'executor' || name === undefined || extra.length > 0) {
     throw new VigivelaError(
       'usage',
-      'Usage: vigivela config [delivery [git|gh|glab] [--credential <store>:<name>|none] | executor <name> [--billing <source>] [--credential <store>:<name>] [--model <model>] [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>]].',
+      'Usage: vigivela config [dashboard [port <number> | off] | delivery [git|gh|glab] [--credential <store>:<name>|none] | executor <name> [--billing <source>] [--credential <store>:<name>] [--model <model>] [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>]].',
     );
   }
   let billing = values.billing ?? null;
@@ -872,6 +895,26 @@ function formIn(path: string): string {
     if (!(error instanceof FormError)) throw error;
     throw new VigivelaError('usage', `The form in ${path} cannot be placed. ${error.message}`);
   }
+}
+
+async function cmdProjects(args: string[]): Promise<number> {
+  const { values, positionals } = parse(() => parseArgs({ args, allowPositionals: true, strict: true, options: { json: { type: 'boolean' } } }));
+  if (positionals.length > 0) throw new VigivelaError('usage', 'vigivela projects takes no arguments.');
+  const result = await call<ProjectList>('projects.list', {});
+  emit(values.json ?? false, result, () => format.projectList(result));
+  return EXIT.ok;
+}
+
+async function cmdDashboard(args: string[]): Promise<number> {
+  const { values, positionals } = parse(() => parseArgs({ args, allowPositionals: true, strict: true, options: { json: { type: 'boolean' } } }));
+  if (positionals.length > 0) throw new VigivelaError('usage', 'vigivela dashboard takes no arguments. Its port: vigivela config dashboard port <number>.');
+  const ticket = await call<DashboardTicket>('dashboard.open', {});
+  if (values.json) emit(true, ticket, () => '');
+  else {
+    const opened = await openInBrowser(ticket.file);
+    emit(false, ticket, () => ticketWords(ticket, opened));
+  }
+  return EXIT.ok;
 }
 
 async function cmdList(args: string[]): Promise<number> {
@@ -1193,6 +1236,10 @@ async function main(argv: string[]): Promise<number> {
       return cmdSubmit(rest);
     case 'series':
       return cmdSeries(rest);
+    case 'dashboard':
+      return cmdDashboard(rest);
+    case 'projects':
+      return cmdProjects(rest);
     case 'list':
       return cmdList(rest);
     case 'wait':

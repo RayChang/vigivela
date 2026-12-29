@@ -102,7 +102,7 @@ for (const [key, value] of Object.entries(process.env)) {
   else if (key.startsWith('CLAUDE') || key.startsWith('VIGIVELA_')) dropped.push(key);
   else env[key] = value;
 }
-Object.assign(env, { VIGIVELA_STATE_DIR: join(base, 'state'), VIGIVELA_RUNTIME_DIR: join(base, 'run'), VIGIVELA_WALL: wall, VIGIVELA_NO_AUTOSTART: '1', VIGIVELA_CODEX: join(base, 'no-codex'), ...(wallRead === null ? {} : { VIGIVELA_WALL_READ: wallRead }) });
+Object.assign(env, { VIGIVELA_STATE_DIR: join(base, 'state'), VIGIVELA_RUNTIME_DIR: join(base, 'run'), VIGIVELA_WALL: wall, VIGIVELA_NO_AUTOSTART: '1', VIGIVELA_DASHBOARD: 'off', VIGIVELA_CODEX: join(base, 'no-codex'), ...(wallRead === null ? {} : { VIGIVELA_WALL_READ: wallRead }) });
 const modelKeys = Object.keys(env).filter((k) => /ANTHROPIC|OPENAI|GEMINI|GOOGLE_API/i.test(k));
 
 // What is printed and written leaves out the temporary path and the name of
