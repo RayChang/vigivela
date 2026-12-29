@@ -4,7 +4,7 @@ Vigivela is a CLI tool for managing work within a project. You submit a request,
 
 A local background service keeps track of each order after you leave. It clarifies the request into criteria you agree to, has a coding agent do the work behind a sandbox wall, checks the result against the order, and keeps a report of what was checked, which criteria passed and what remains open.
 
-This is version 0.8.0: it runs fully with Claude Code or Codex CLI signed in on a subscription, on Linux and on macOS. See the [release notes](https://github.com/RayChang/vigivela/releases/tag/v0.8.0); the first version was [0.1.0](https://github.com/RayChang/vigivela/releases/tag/v0.1.0).
+This is version 0.8.1: it runs fully with Claude Code or Codex CLI signed in on a subscription, on Linux and on macOS. See the [release notes](https://github.com/RayChang/vigivela/releases/tag/v0.8.1); the first version was [0.1.0](https://github.com/RayChang/vigivela/releases/tag/v0.1.0).
 
 ## How it works
 
@@ -114,7 +114,7 @@ vigivela init
 vigivela submit "On the settings page, the Save button stays disabled after a valid change."
 ```
 
-`init` shows what it found and asks where results go, which command starts the project's page, whether Vigivela may deliver by itself, and whether it may try the commands that look like the project's checks. Each question has an answer proposed. For requests, plain `git` with the login you already have is enough. Where `gh` or `glab` is installed, signed in and fits the remote, `init` proposes it; it is used only if you agree, or name it later (`vigivela config delivery`).
+`init` shows what it found and asks where results go, which command starts the project's page, whether Vigivela may deliver by itself, and whether it may try the commands that look like the project's checks. Each question has an answer proposed; the page's command is looked for in the project's `package.json` and in those of its packages. For requests, plain `git` with the login you already have is enough. Where `gh` or `glab` is installed, signed in and fits the remote, `init` proposes it; it is used only if you agree, or name it later (`vigivela config delivery`).
 
 It looks for checks in what your CI runs (GitHub Actions, GitLab CI) and in the scripts of `package.json`, `Makefile` and `justfile`, tries each behind the sandbox without a network, and says why one did not pass. `vigivela checks find` does the same later, for example once the first orders have given a new project its scripts. Finding was tried on real projects in JavaScript and TypeScript (Bun, npm, pnpm), Python and Make, and running what was found on some of the first two; GitLab CI, `just`, Go and Rust are covered by tests only. You can still write `.vigivela/checks.json` yourself, and `vigivela checks accept` puts it in force.
 
