@@ -26,8 +26,8 @@ Asked for by the user on 2026-12-29: "dashboard 可以排成 0.8.0", with an out
 - [x] 2b: the glass controls and Tailwind in the build, behind `src/web/glass.tsx`
 - [x] Batch A (2c a project's page, 2d an order's page): refused by a fresh verifier with six faults, the worst that the card of the second reader left out what waits for the owner; worked in, and looked at again by the verifier of slice 3
 - [x] 3: who may write, every cause of waiting, choices, the owner's language; refused by a fresh verifier with nine faults, all worked in and looked at in the browser; the verifier of batch B looks at them again
-- [ ] Batch B (4 figures, 5 adding, 6 removing), a fresh verifier
-- [ ] 7: motion, phone, the documents and the skill
+- [x] Batch B (4 figures, 5 adding, 6 removing): refused by two fresh verifiers, with fourteen faults in the figures and in adding, and ten in removing; all worked in. The worst: checks that passed were saved only while the page stayed open; an order placed at the moment of a removal was deleted with the rest; files that git ignores went without a word where a result still waited
+- [x] 7: motion, phone, README, the specification and the skill; looked at in both languages, at 390, 1000, 1440 and 1920 px
 - [ ] By hand on the Mac, and with Bun 1.3.14
 - [ ] A fresh `dispatch-verifier`, then `bun run build`, `bun run typecheck` and `bun run test` once on Linux and once on the Mac
 
@@ -45,6 +45,13 @@ Dispatch: not split for the design. Whether the slices are is decided with the p
 - The page's language and the agents' are two things: the page follows the browser, the agents the machine's setting. The switch sets both; a page in Chinese on a machine without the setting offers it once. A third language set by the command is left alone by the switch.
 - The walk through the page needs a browser on the machine (`test/helpers/browser.ts`) and is skipped with a word where there is none.
 
+- Without a graphics card the glass is left out and the plain look shown, by asking WebGL who draws (`src/web/glass.tsx`): drawn by a processor, one glass tab bar took more than the rest of its page.
+- The colours of models are six that a person with any of the common colour blindnesses can tell apart, checked against both grounds; none is orange, green or red. A seventh model and what follows are "others".
+- The bars, the totals and the tables of usage come from one reading of the calls (`sharesOf`), so they cannot differ; they were compared with a copy of the real database.
+- Checks that the owner had tried on the page are saved by the service when the trying ends (`checks.try` with `save`), as an act of its own in the journal with the page as its caller.
+- A removal marks the project first. From then on `requireProject` refuses, `insertOrder` refuses, and the engine starts neither a trying nor a replay; what a person had begun before that (a result being taken in, or sent back) is still written down, which the removal waits for.
+- A table that is added later and holds something of a project makes `test/unit/removals.test.ts` fail until `src/store/removals.ts` deletes from it.
+
 ## Open items
 
 - The instructions of a point the owner judges are not in their language: only the title, the question and its answers were agreed on.
@@ -52,4 +59,4 @@ Dispatch: not split for the design. Whether the slices are is decided with the p
 
 - The sketch is drawn from one moment of a real project. The contents of six of the seven kinds of waiting are examples, not records.
 - A series, and an order that depends on another, are named in the rows of the design and not drawn in the sketch.
-- What the motion costs on a real graphics card and on a machine without one (slice 7).
+- What the motion costs on a real graphics card. Without one: `trials/results.md`, 12.

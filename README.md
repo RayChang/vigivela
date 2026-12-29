@@ -114,13 +114,14 @@ vigivela init
 vigivela submit "On the settings page, the Save button stays disabled after a valid change."
 ```
 
-`init` shows what it found and asks where results go, which command starts the project's page, whether Vigivela may deliver by itself, and whether it may try the commands that look like the project's checks. Each question has an answer proposed. For requests, plain `git` with the login you already have is enough; `gh` and `glab` are used only if you name them (`vigivela config delivery`).
+`init` shows what it found and asks where results go, which command starts the project's page, whether Vigivela may deliver by itself, and whether it may try the commands that look like the project's checks. Each question has an answer proposed. For requests, plain `git` with the login you already have is enough. Where `gh` or `glab` is installed, signed in and fits the remote, `init` proposes it; it is used only if you agree, or name it later (`vigivela config delivery`).
 
 It looks for checks in what your CI runs (GitHub Actions, GitLab CI) and in the scripts of `package.json`, `Makefile` and `justfile`, tries each behind the sandbox without a network, and says why one did not pass. `vigivela checks find` does the same later, for example once the first orders have given a new project its scripts. Finding was tried on real projects in JavaScript and TypeScript (Bun, npm, pnpm), Python and Make, and running what was found on some of the first two; GitLab CI, `just`, Go and Rust are covered by tests only. You can still write `.vigivela/checks.json` yourself, and `vigivela checks accept` puts it in force.
 
 In a terminal `submit` stays until the work starts: it asks what is unclear and shows you the order as a form. Ctrl+C leaves earlier, and the order goes on. `vigivela submit --form` prints an empty form to fill in yourself. Keep the order ID to follow the order:
 
 ```sh
+vigivela dashboard            # all of this in your browser
 vigivela list                 # the orders of this project
 vigivela status <orderId>     # state, the question or decision waiting for you, the next action
 vigivela wait <orderId>       # returns when the order needs you or is closed
@@ -181,6 +182,12 @@ The program gets one JSON object on its standard input, whose `text` is a whole 
 When Claude Code reaches a usage limit of the subscription (the five-hour or the weekly one), the order uses none of its attempts: the service waits until the limit resets and goes on by itself.
 
 **Extra usage costs money.** If usage credits (extra usage) are turned on for your Claude account, Claude Code goes on past the plan's limits at pay-as-you-go prices, and Vigivela cannot tell from Claude Code when that happens. Turn them off, or set a monthly spending limit, in your Claude account if you want a subscription's work never to cost more.
+
+## In your browser
+
+`vigivela dashboard` opens a page that the service serves on this machine: your projects, the orders of each, and every step of an order with where it is now. Where an order waits for you, the page says what to do next and takes your answer or decision there, as the command would. It counts orders and tokens by model, and shows what the tokens would cost at list prices; that is a conversion to compare by, and no bill. A project can be added there, which asks what `vigivela init` asks, or removed with every order of it. New orders are placed from a conversation or with `vigivela submit`. The page is in English and in Traditional Chinese; the switch also has the agents write an order's title and their questions in Chinese beside the English.
+
+Only a browser that `vigivela dashboard` opened is let in, until the service starts again. The page listens on `127.0.0.1`, port 8485, and nowhere else. Over SSH the command prints what to type on your own machine. `vigivela config dashboard port <number>` gives it another port, and `vigivela config dashboard off` turns it off. Where no sandbox wall is in force the page only shows, and names the command to run in its place.
 
 ## Orders from a conversation
 

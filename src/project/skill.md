@@ -61,7 +61,7 @@ This is about each order that begins at once; those that depend on others begin 
 - **It is held up or closed.** Tell the user why, and what they can do.
 - **It has started.** This order is done with.
 
-After an answer or a yes, wait again. Once all of these have started, tell the user the IDs, that they can close this conversation, and what is still to come: which orders begin after which, and which saved ones wait for what. Where `vigivela submit` ended by saying that nothing tells them when an order needs them, say that too, with how they find out.
+After an answer or a yes, wait again. Once all of these have started, tell the user the IDs, that they can close this conversation, and what is still to come: which orders begin after which, and which saved ones wait for what. They can also follow all of it in their browser, and answer and decide there: `vigivela dashboard`, in their own terminal. Where `vigivela submit` ended by saying that nothing tells them when an order needs them, say that too, with how they find out.
 
 Go on watching an order only when the user asks for that: `vigivela wait <order ID>` ends when it needs them, when its result is ready to be merged, or when it is closed.
 
@@ -85,7 +85,7 @@ An order can stop or end without a result. Say what it lacked, and what the user
 ## What the user decides
 
 - **At their word about that very order**, you run `submit`, `series submit`, `series go-on`, `series add`, `series cancel`, `approve`, `return`, `cancel`, `retry`, `fail` and `fault`. A yes to one order is a yes to that one only. `--at` takes the state version of the status that they were told about.
-- **They do these themselves, in their own terminal**; give them the command: `take`, `push`, `open` and any merge; `init`, `setup`, `login`, `logout`, `policy`, `checks`, `service stop`, and `config` with anything after it.
+- **They do these themselves, in their own terminal**; give them the command: `take`, `push`, `open` and any merge; `dashboard`; `init`, `project remove`, `setup`, `login`, `logout`, `policy`, `checks`, `service stop`, and `config` with anything after it.
 - **Where a report says that the project has checks to be found**, tell them so: without an accepted check, results are judged by reading alone. `vigivela checks find` in their terminal finds the project's own checks, asks once, and tries them.
 
 ## When a command fails
