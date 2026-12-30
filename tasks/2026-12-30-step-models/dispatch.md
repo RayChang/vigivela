@@ -1,6 +1,6 @@
 # Who builds what
 
-For the slices of `design.md`, by the `dispatch` skill. **Waits for the user's approval.** One chain, one working tree (`feature/step-models`, from this branch), so one slice after the other and no parallel batch.
+For the slices of `design.md`, by the `dispatch` skill. **Approved by the user on 2026-12-30** ("照分工表開始動工"). One chain, one working tree (`feature/step-models`, from this branch), so one slice after the other and no parallel batch.
 
 | # | Task | Route | Tier / model | Effort | Batch | Files | Acceptance |
 |---|---|---|---|---|---|---|---|
