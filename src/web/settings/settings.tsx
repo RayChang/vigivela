@@ -212,7 +212,7 @@ function Checks({ settings, own, title, words, children }: { settings: ProjectSe
   return (
     <div className="add-card">
       <Row icon="list" title={title} ask={own.checksAsk}>
-        {list.length === 0 ? <p className="dim">{own.checksNone}</p> : <ul className="check-list plain">{list.map((check) => <li key={check.name}><code>{check.run.join(' ')}</code><span className="dim">{check.name}</span></li>)}</ul>}
+        {list.length === 0 ? <p className="dim">{own.checksNone}</p> : <ul className="check-list plain">{list.map((check) => <li key={check.name}><code>{check.run.join(' ')}</code><span className="dim">{check.name}{check.outside ? ` · ${own.outsideWall}` : ''}</span></li>)}</ul>}
         {!checks.upToDate ? <><p className="warn">{checks.file.status === 'missing' ? own.checksGone : own.checksChanged}</p><Command text={command} words={words} /></> : list.length > 0 && <><p className="dim">{own.checksEdit}</p><Command text={command} words={words} /></>}
         {children}
       </Row>

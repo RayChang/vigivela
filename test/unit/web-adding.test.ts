@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import type { ChecksTried, FoundCheck, MachineConnection, ProgramFound, TriedCheck } from '../../src/core/contracts.ts';
 import type { AddingLook } from '../../src/core/page-views.ts';
 import { executorSent, initCommand, initSent, isAnswered, NOTHING_PICKED, planOf, policySent, stepsTo, waysOf } from '../../src/web/adding/plan.ts';
-import { checkRows } from '../../src/web/adding/trying.ts';
+import { checkRows, toLetOutside } from '../../src/web/adding/trying.ts';
 
 const connection = (executor: MachineConnection['executor'], status: MachineConnection['status'], billingSource: string | null): MachineConnection => ({ executor, status, billingSource, program: executor, version: '1', detail: null });
 const program = (name: 'gh' | 'glab', state: ProgramFound['state'], remote: string | null = 'origin'): ProgramFound => ({ name, remote, state, detail: null, login: `${name} auth login`, install: 'https://example.invalid' });
@@ -122,4 +122,15 @@ test('each command waits, runs, passed or did not pass; after the end what was l
   assert.deepEqual(checkRows(found, null).map((r) => r.state), ['waits', 'waits', 'waits']);
   assert.deepEqual(checkRows(found, state('b', null)).map((r) => r.state), ['passed', 'running', 'waits']);
   assert.deepEqual(checkRows(found, state(null, 't')).map((r) => r.state), ['passed', 'not', 'not']);
+});
+
+test('every end-to-end test that the yes covers is shown before it, those that wait last, and none that has the yes already', () => {
+  const found = [
+    { name: 'test', kind: 'test', turn: 1 },
+    { name: 'e2e-smoke', kind: 'e2e', turn: 3 },
+    { name: 'e2e', kind: 'e2e', turn: 1 },
+    { name: 'web-e2e', kind: 'e2e', turn: 1, outside: true },
+  ] as FoundCheck[];
+  assert.deepEqual(toLetOutside(found).map((c) => c.name), ['e2e', 'e2e-smoke']);
+  assert.deepEqual(toLetOutside(found.slice(0, 1)), []);
 });

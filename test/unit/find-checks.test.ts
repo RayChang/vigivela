@@ -9,6 +9,7 @@ function project(texts: Record<string, string | object>, { prefix = '', tools = 
     names: async (dir) => [...new Set([...files.keys()].filter((path) => dir === '' || path.startsWith(`${dir}/`)).map((path) => path.slice(dir === '' ? 0 : dir.length + 1).split('/')[0] as string))],
     text: async (path) => files.get(path) ?? null,
     prefix,
+    all: async () => [...files.keys()].filter((path) => prefix === '' || path.startsWith(`${prefix}/`)).map((path) => path.slice(prefix === '' ? 0 : prefix.length + 1)),
     tools: new Set(tools),
   };
 }
@@ -20,7 +21,7 @@ const left = async (files: FoundIn): Promise<string[]> => (await findChecks(file
 test('scripts are found by name, with the manager of the lock file, and parts of a kind wait', async () => {
   const files = project({ 'package.json': scripts({ lint: 'eslint .', typecheck: 'tsc', test: 'vitest run', 'test:unit': 'vitest run unit', 'test:watch': 'vitest', 'format:check': 'prettier --check .', format: 'prettier --write .', dev: 'vite', check: 'biome check --apply .', build: 'vite build' }), 'pnpm-lock.yaml': '' });
   assert.deepEqual(await shown(files), ['1 lint pnpm run lint', '1 types pnpm run typecheck', '1 test pnpm run test', '1 format pnpm run format:check', '1 build pnpm run build', '3 test pnpm run test:unit']);
-  assert.deepEqual(await left(files), ['test:watch: by its name it does not end by itself, needs a browser, or changes something', 'check: it changes something, or cannot fail']);
+  assert.deepEqual(await left(files), ['test:watch: by its name it does not end by itself, or changes something', 'check: it changes something, or cannot fail']);
   assert.deepEqual((await findChecks(files, ['lint'])).found.map((c) => c.name), ['lint-2', 'typecheck', 'test', 'format-check', 'build', 'test-unit']);
   assert.deepEqual(await shown(project({ 'package.json': scripts({ test: 'jest' }, { packageManager: 'yarn@4.1.0' }), 'package-lock.json': '' })), ['1 test yarn run test']);
   assert.deepEqual(await left(project({ 'package.json': scripts({ test: 'echo "Error: no test specified" && exit 1' }) })), ['test: an empty script']);
@@ -157,4 +158,71 @@ test('a configured tool gives its usual command, from the environment of the pro
   assert.deepEqual(await shown(project(python, { tools: ['pytest'] })), ['1 test .venv/bin/pytest', '1 lint ruff check', '1 types mypy .']);
   assert.deepEqual(await shown(project({ ...python, '.github/workflows/ci.yml': flow('      - run: pytest tests -q\n') }, { tools: ['pytest'] })), ['1 test .venv/bin/pytest tests -q', '1 lint ruff check', '1 types mypy .', '2 test .venv/bin/pytest']);
   assert.deepEqual(await shown(project({}, { also: ['go.mod', 'Cargo.toml'] })), ['1 test go test ./...', '1 lint go vet ./...', '1 test cargo test']);
+});
+
+test('end-to-end tests are a kind of their own: by the name of a script or a target, by the tool it starts, by what the CI runs', async () => {
+  const names = project({ 'package.json': scripts({ test: 'vitest run', 'test:e2e': 'node e2e/run.js', 'test:e2e:smoke': 'playwright test --grep @smoke', 'test:e2e:ui': 'playwright test --ui', 'e2e:server': 'node server.js', 'e2e:install': 'playwright install' }) });
+  assert.deepEqual(await shown(names), ['1 test npm run test', '1 e2e npm run test:e2e', '3 e2e npm run test:e2e:smoke']);
+  assert.deepEqual((await left(names)).map((l) => l.split(':').slice(0, -1).join(':')), ['test:e2e:ui', 'e2e:server', 'e2e:install']);
+  assert.deepEqual(await shown(project({ 'package.json': scripts({ test: 'cypress run', acceptance: 'wdio run wdio.conf.ts', 'cy:open': 'cypress open' }) })), ['1 e2e npm run test', '3 e2e npm run acceptance']);
+  assert.deepEqual(await shown(project({ Makefile: 'e2e:\n\tgo test ./e2e/...\ntest:\n\tgo test ./internal/...\n' })), ['1 e2e make e2e', '1 test make test']);
+  assert.deepEqual(await shown(project({ justfile: 'test-e2e:\n  pytest tests/e2e\n' })), ['1 e2e just test-e2e']);
+  // In whatever language: the word or the tool says it.
+  const line = async (run: string): Promise<string[]> => shown(project({ '.github/workflows/ci.yml': flow(`      - run: ${run}\n`) }));
+  for (const run of ['npx playwright test --project chromium', 'pytest tests/e2e -q', 'go test ./e2e/...', 'cargo test --test e2e', './gradlew e2eTest', 'mvn verify -Pe2e', 'dotnet test tests/App.E2E', 'yarn cypress run', 'flutter test integration_test', 'bash scripts/run-e2e.sh', './tests/e2e/all.sh'])
+    assert.deepEqual(await line(run), [`1 e2e ${run}`], run);
+  // What fetches the browser is no part of the test.
+  const ci = project({ 'package.json': scripts({ 'test:e2e': 'playwright test' }), '.github/workflows/ci.yml': flow('      - run: |\n          npx playwright install --with-deps chromium\n          npm run test:e2e\n') });
+  assert.deepEqual([await shown(ci), await left(ci)], [['1 e2e npm run test:e2e'], []]);
+});
+
+test('end-to-end tests of a part of the project are found by the settings of their tool and by its scripts, and wait where the whole project has a command', async () => {
+  const web = { 'package.json': scripts({ test: 'vitest run' }), 'apps/web/package.json': scripts({ e2e: 'playwright test', test: 'vitest' }), 'apps/web/playwright.config.ts': 'export default {}', 'apps/web/e2e/a.spec.ts': '' };
+  assert.deepEqual(await shown(project(web)), ['1 test npm run test', "1 e2e bash -c cd 'apps/web' && npm run e2e"]);
+  const [, found] = (await findChecks(project(web))).found;
+  assert.deepEqual([found?.name, found?.from, found?.settings], ['apps-web-e2e', ['apps/web/package.json, script e2e'], ['apps/web/playwright.config.ts']]);
+  assert.deepEqual(await shown(project({ ...web, 'package.json': scripts({ e2e: 'turbo run e2e' }) })), ['1 e2e npm run e2e', "3 e2e bash -c cd 'apps/web' && npm run e2e"]);
+  // Settings that no script speaks of: the usual command of the tool, by the manager of the project.
+  const bare = { 'pnpm-lock.yaml': '', 'package.json': scripts({}), 'e2e/playwright.config.ts': '', 'site/cypress.config.js': '', 'node_modules/x/playwright.config.ts': '', 'test/fixtures/a/cypress.json': '' };
+  assert.deepEqual(await shown(project(bare)), ['1 e2e pnpm exec playwright test --config e2e/playwright.config.ts', '1 e2e pnpm exec cypress run --project site']);
+  assert.deepEqual(await shown(project({ 'playwright.config.ts': '', 'bun.lock': '' })), ['1 e2e bunx playwright test']);
+  // Settings that a command has to name say no command; a script that names them rests on them.
+  const ci = project({ 'package.json': scripts({ e2e: 'playwright test -c playwright.ci.config.ts' }), 'playwright.ci.config.ts': '' });
+  assert.deepEqual((await findChecks(ci)).found.map((c) => [c.run.join(' '), c.settings]), [['npm run e2e', ['playwright.ci.config.ts']]]);
+  assert.deepEqual(await shown(project({ 'playwright.ci.config.ts': '' })), []);
+  // It runs where its packages are.
+  assert.deepEqual(await shown(project({ 'web/package.json': scripts({}), 'web/tests/wdio.conf.ts': '' })), ["1 e2e bash -c cd 'web' && npx wdio run tests/wdio.conf.ts"]);
+  // One that needs a phone is said, and not tried.
+  assert.deepEqual(await left(project({ '.detoxrc.js': '' })), ['.detoxrc.js: it needs a phone or a simulator']);
+  // The project is one directory of the repository: what lies beside it is not its own.
+  assert.deepEqual(await shown(project({ 'web/playwright.config.ts': '', 'other/playwright.config.ts': '' }, { prefix: 'web' })), ['1 e2e npx playwright test']);
+});
+
+// Each of these stood in a project that is public on GitHub.
+test('what looks at a deployed site, gets something ready, or is another name for the same tests is told from the tests themselves', async () => {
+  const deployed = 'it looks at what is deployed somewhere, and not at the result of an order';
+  assert.deepEqual(await left(project({ 'package.json': scripts({ 'uat-smoke': 'playwright test -c playwright.uat.config.ts', 'e2e:staging': 'playwright test', e2e: 'BASE_URL=https://app.example.com playwright test' }) })), [`uat-smoke: ${deployed}`, `e2e:staging: ${deployed}`, `e2e: ${deployed}`]);
+  assert.deepEqual(await shown(project({ 'package.json': scripts({ e2e: 'BASE_URL=http://localhost:3000 playwright test' }) })), ['1 e2e npm run e2e']);
+  // One whole of a directory comes first, the other names wait, and no more than three of them.
+  const many = scripts({ e2e: 'playwright test', 'test-e2e': 'npm run seed && npm run e2e', 'test-playwright': 'playwright test', 'cypress:run:chrome': 'cypress run', 'test:slomo': 'playwright test', 'lint:e2e': 'eslint e2e', 'check-types:e2e': 'tsc -p e2e' });
+  assert.deepEqual((await left(project({ 'package.json': many }))).at(-1), 'test:slomo: enough others would show the same');
+  assert.deepEqual(await shown(project({ 'package.json': many })), ['1 e2e npm run e2e', '3 e2e npm run test-e2e', '3 e2e npm run test-playwright', '3 e2e npm run cypress:run:chrome']);
+  // A script that hands on to one of another package is a part.
+  assert.deepEqual(await shown(project({ 'package.json': scripts({ 'e2e:docs': 'pnpm --filter e2e-docs run e2e' }) })), ['3 e2e npm run e2e:docs']);
+  // Parts at the top do not stand before the whole of a directory below.
+  const below = project({ 'package.json': scripts({ 'test:docker': 'playwright test --project=docker' }), 'web/package.json': scripts({ 'test:e2e': 'playwright test' }) });
+  assert.deepEqual(await shown(below), ["1 e2e bash -c cd 'web' && npm run test:e2e", '3 e2e npm run test:docker']);
+  // Tests that lie in a directory of that name are such tests, whatever runs them.
+  assert.deepEqual(await shown(project({ 'e2e/package.json': scripts({ test: 'vitest run', 'test:web': 'vitest run web', build: 'tsc' }) })), ["1 e2e bash -c cd 'e2e' && npm run test", "3 e2e bash -c cd 'e2e' && npm run test:web"]);
+  const ci = (step: string): FoundIn => project({ 'package.json': scripts({ 'e2e:setup': 'node e2e/setup.js', 'e2e:docs': 'node run.js', e2e: 'playwright test' }), '.github/workflows/ci.yml': flow(step) });
+  assert.deepEqual(await shown(project({ '.github/workflows/ci.yml': flow('      - run: pnpm test\n        working-directory: ./e2e\n') })), ["1 e2e bash -c cd 'e2e' && pnpm test"]);
+  // The CI and the script of that directory are one command, however each is written.
+  const both = project({ 'e2e/package.json': scripts({ test: 'vitest run' }), '.github/workflows/ci.yml': flow('      - run: npm test\n        working-directory: e2e\n') });
+  assert.deepEqual((await findChecks(both)).found.map((c) => [c.run[2], c.from.length]), [["cd 'e2e' && npm run test", 2]]);
+  // Among more packages than are read, those with such tests are.
+  const large = Object.fromEntries(Array.from({ length: 80 }, (_, i) => [`packages/a${i}/package.json`, scripts({ build: 'tsc' })]));
+  assert.deepEqual(await shown(project({ ...large, 'packages/web/package.json': scripts({ 'e2e:playwright': 'playwright test' }), 'packages/web/playwright.config.ts': '' })), ["1 e2e bash -c cd 'packages/web' && npm run e2e:playwright"]);
+  // What the CI runs under such a name counts, and what gets it ready does not.
+  assert.deepEqual(await shown(ci('      - run: npm run e2e:docs\n')), ['1 e2e npm run e2e:docs', '2 e2e npm run e2e']);
+  assert.deepEqual(await left(ci('      - run: |\n          npm run e2e:setup\n          npm run e2e\n')), ['e2e:setup: by its name it does not end by itself, or changes something', 'e2e:docs: its name speaks of end-to-end tests, and nothing shows that it runs them', 'npm run e2e:setup ; npm run e2e: several commands that belong together']);
 });

@@ -39,3 +39,17 @@ test('one that is to be put right is registered for no order, offered again, and
   assert.deepEqual(stillToOffer([tests], [{ ...(accepted[1] as (typeof accepted)[number]), expected: 'Mine.' }]).registered, ['test']);
   assert.match(expectedOf('test', tests.run), /^The project's own tests pass: /);
 });
+
+test('end-to-end tests that pass outside the wall are written down so, with the settings they rest on; the yes is kept for a repair', () => {
+  const e2e: FoundCheck = { ...found('e2e', 'e2e', ['make', 'e2e']), settings: ['web/playwright.config.ts'] };
+  const passed = tried(e2e, { outside: true, seconds: 100 });
+  const made = withTried(null, [passed]);
+  assert.deepEqual((JSON.parse(made) as { checks: unknown[] }).checks, [
+    { name: 'e2e', expected: "The project's own end-to-end tests pass: make e2e", run: e2e.run, appliesTo: ['.'], timeoutSeconds: 500, outside: true, dependsOn: ['web/playwright.config.ts'] },
+  ]);
+  assert.equal(parseChecksFile(made)[0]?.outside, true);
+  const waiting = withTried(null, [tried(e2e, { outside: true, passed: false })], ['e2e']);
+  assert.deepEqual(stillToOffer([e2e], parseChecksFile(waiting)).found, [{ ...e2e, outside: true }]);
+  // Behind the wall it is a check like any other.
+  assert.equal(parseChecksFile(withTried(waiting, [tried(e2e, { writes: true })]))[0]?.outside, undefined);
+});

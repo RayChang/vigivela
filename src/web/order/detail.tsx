@@ -56,7 +56,7 @@ function pointsOf(page: OrderPage, own: OrderWords): Point[] {
 function proofOf({ criterion, review }: Point, own: OrderWords): string | null {
   if (!review?.evidence) return null;
   if (review.reviewer.startsWith('person:')) return own.proof.person;
-  if (review.evidence.tool === 'command') return criterion.check.kind === 'command' ? `${own.proof.ran}: ${criterion.check.run.join(' ')}` : own.proof.ran;
+  if (review.evidence.tool === 'command') return criterion.check.kind === 'command' ? `${criterion.check.outside ? own.proof.outside : own.proof.ran}: ${criterion.check.run.join(' ')}` : own.proof.ran;
   return review.evidence.tool === 'evaluator' ? own.proof.read : own.proof.compared;
 }
 

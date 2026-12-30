@@ -621,8 +621,8 @@ export interface ChecksView {
   ordersAgreedBefore?: OrderAgreedBefore[];
 }
 
-// What a check looks at; `all` where one command does several of these.
-export type CheckKind = 'lint' | 'format' | 'types' | 'test' | 'build' | 'all';
+// What a check looks at; `all` where one command does several of these. `e2e`: the tests that use the whole, as a person does.
+export type CheckKind = 'lint' | 'format' | 'types' | 'test' | 'build' | 'all' | 'e2e';
 
 // A command of the project that looks like one of its checks, found by reading its files (project/find-checks.ts).
 export interface FoundCheck {
@@ -634,6 +634,10 @@ export interface FoundCheck {
   from: string[];
   // When it is tried: 1 at once; 2 and 3 (one part of a kind, such as `test:unit`) only while nothing of its kind passed.
   turn: 1 | 2 | 3;
+  // The settings files of the tool of an end-to-end test: what the check rests on.
+  settings?: string[];
+  // The owner said yes to its running outside the wall, or has accepted it so already.
+  outside?: true;
 }
 
 // What looks like a check too and is not tried, with the reason.
@@ -645,15 +649,16 @@ export interface LeftOut {
 
 // Why a command did not pass when it was tried. Only `project` may be a fault of the project's files.
 export interface FailedTry {
-  // `no_tests`: it is one that runs the tests, ended without a fault, and ran none.
-  why: 'program' | 'version' | 'packages' | 'time' | 'no_tests' | 'project';
+  // `no_tests`: it is one that runs the tests, ended without a fault, and ran none. `machine`: an end-to-end test outside
+  // the wall found something else missing, such as a browser, a free port or a database.
+  why: 'program' | 'version' | 'packages' | 'time' | 'no_tests' | 'machine' | 'project';
   // One or two sentences, with the command that helps where there is one.
   say: string;
   // The last lines it printed.
   tail: string[];
 }
 
-// A command that was tried behind the wall, in what an order would be given.
+// A command that was tried, in what an order would be given: behind the wall, or outside it where `outside` says so.
 export interface TriedCheck extends FoundCheck {
   passed: boolean;
   // It passed only in a copy it may write to.

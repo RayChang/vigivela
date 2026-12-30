@@ -55,7 +55,6 @@ export function briefRows(brief: Brief | undefined): [string, string][] {
 // The program of the owner's that is told when an order waits for them, by the name they gave.
 export const notifyProgram = (name: string): string => `vigivela-notify-${name}`;
 
-// Which installed packages are not as the lock file has them, without what to do about it.
 // Why a test of the project is not among its checks, by what came of trying it.
 const NOT_RUN: Record<'en' | 'zh', Record<TestsOfResult['notRun'][number]['why'], string>> = {
   en: {
@@ -64,6 +63,7 @@ const NOT_RUN: Record<'en' | 'zh', Record<TestsOfResult['notRun'][number]['why']
     packages: 'the packages installed were not those of the lock file',
     time: 'it did not end in time',
     no_tests: 'it ended without a fault and ran no test',
+    machine: 'something it needs was missing on the machine',
     project: 'it ran and did not pass',
   },
   zh: {
@@ -72,6 +72,7 @@ const NOT_RUN: Record<'en' | 'zh', Record<TestsOfResult['notRun'][number]['why']
     packages: '安裝的套件和鎖定檔不一致',
     time: '沒有在時限內跑完',
     no_tests: '順利結束，但一個測試都沒有執行',
+    machine: '這台機器少了它需要的東西',
     project: '跑了，但沒有通過',
   },
 };
@@ -83,6 +84,7 @@ export function testsWords({ ran, notRun }: TestsOfResult, language: 'en' | 'zh'
   return ran.length > 0 ? `Not run on this result, of the project's own tests: ${why}` : `None of the project's own tests and checks was run on this result${why === '' ? '' : `. When they were last tried: ${why}`}`;
 }
 
+// Which installed packages are not as the lock file has them, without what to do about it.
 export function staleWords({ lock, count, packages }: StalePackages): string {
   const each = packages.map((p) => `${p.name}${p.in === '' ? '' : ` for ${p.in}`} is ${p.installed ?? 'not installed'}${p.installed === null ? '' : ` and not ${p.wanted}`}`);
   const more = count - packages.length;

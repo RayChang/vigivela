@@ -1,11 +1,11 @@
 // What follows on the same page once the project is added: what of it was not done, and its checks.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { ChecksFound, ChecksTried, InitResult } from '../../core/contracts.ts';
+import type { ChecksFound, ChecksTried, FoundCheck, InitResult } from '../../core/contracts.ts';
 import { Command, Icon, Spin } from '../parts.tsx';
 import { act, ask, Lost, Refused, useStanding } from '../service.ts';
 import type { Words } from '../words.ts';
 import type { AddingWords } from '../words/adding.ts';
-import { checkRows } from './trying.ts';
+import { checkRows, toLetOutside } from './trying.ts';
 
 export interface Part {
   key: 'agent' | 'alone';
@@ -56,6 +56,96 @@ export function After({ added, parts, checks, own, words, onPart }: { added: Ini
   );
 }
 
+// Have the service try them, and follow it until it ends or this page is left. The service saves those that pass when the
+// trying ends, whether this page is still open or not.
+async function tryNow(params: { projectId: string; digest: string; outside?: string[] }, show: (state: ChecksTried) => void, left: () => boolean): Promise<ChecksTried> {
+  const { projectId } = params;
+  let state = await act<ChecksTried>('checks.try', { ...params, save: true });
+  show(state);
+  while (state.endedAt === null && !left()) {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    // A service that does not answer for a moment goes on with it.
+    state = await ask<ChecksTried>('checks.tried', { projectId, tryId: state.tryId }).catch((error) => {
+      if (error instanceof Lost) return state;
+      throw error;
+    });
+    show(state);
+  }
+  return state;
+}
+
+function CheckList({ found, tried, own }: { found: readonly FoundCheck[]; tried: ChecksTried | null; own: AddingWords }): ReactNode {
+  return (
+    <ul className="check-list">
+      {checkRows(found, tried).map(({ check, state, result }) => (
+        <li key={check.name} className={state}>
+          <span className="state">{state === 'running' ? <Spin /> : <Icon name={state === 'passed' ? 'ok' : state === 'failed' ? 'x' : 'minus'} size={13} />}{own.check[state]}</span>
+          <code>{check.run.join(' ')}</code>
+          <span className="dim">{check.name}{check.outside ? ` · ${own.outsideWall}` : ''}</span>
+          {result?.failed && (
+            <>
+              <p lang="en">{result.failed.say}</p>
+              {result.failed.tail.length > 0 && <pre tabIndex={0}>{result.failed.tail.join('\n')}</pre>}
+            </>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// The end-to-end tests that did not pass behind the wall: whether they may run outside it. Nothing is chosen beforehand,
+// and what it opens is said before the button.
+function LetOutside({ projectId, own, mayAct, onSaved }: { projectId: string; own: AddingWords; mayAct: boolean; onSaved: (() => void) | undefined }): ReactNode {
+  const [found, setFound] = useState<ChecksFound | null>(null);
+  const [tried, setTried] = useState<ChecksTried | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const over = useRef(false);
+  useEffect(() => {
+    over.current = false;
+    // Read again: what passed is a check of the project by now, and the list another one.
+    void ask<ChecksFound>('checks.find', { projectId }).then((look) => !over.current && setFound(look), (error) => !over.current && setRefused((error as Error).message));
+    return () => {
+      over.current = true;
+    };
+  }, [projectId]);
+  const asked = toLetOutside(found?.found ?? []);
+  if (!found || asked.length === 0) return refused === null ? null : <p className="refused" role="alert" lang="en">{refused}</p>;
+  const run = async (): Promise<void> => {
+    setBusy(true);
+    setRefused(null);
+    try {
+      const state = await tryNow({ projectId, digest: found.digest, outside: asked.map((check) => check.name) }, setTried, () => over.current);
+      if (state.saved?.length && !over.current) onSaved?.();
+    } catch (error) {
+      setTried(null);
+      setRefused((error as Error).message);
+    }
+    setBusy(false);
+  };
+  const running = tried !== null && tried.endedAt === null;
+  return (
+    <section className="let-outside">
+      <h3>{own.outsideTitle}</h3>
+      <p>{own.outsideWhy}</p>
+      <CheckList found={asked} tried={tried} own={own} />
+      {asked.some((check) => check.turn > 1) && asked.some((check) => check.turn === 1) && <p className="dim">{own.outsideParts(asked.filter((check) => check.turn > 1).map((check) => check.name).join(', '))}</p>}
+      <p className="warn">{own.outsideMeans}</p>
+      {running && <p className="dim">{own.goesOn}</p>}
+      {tried?.problem && <p className="refused" role="alert" lang="en">{tried.problem}</p>}
+      {tried?.saved?.length ? <p className="well" role="status"><Icon name="ok" size={15} />{own.outsideSaved(tried.saved.join(', '))}</p> : tried && !running && !tried.problem && <p role="status">{own.outsideNot}</p>}
+      {refused !== null && <p className="refused" role="alert" lang="en">{refused}</p>}
+      {mayAct && (
+        <div className="pair">
+          {!running && !tried?.saved?.length && <button type="button" className="act act-side" disabled={busy} onClick={() => void run()}>{own.outsideYes}</button>}
+          {running && <button type="button" className="act act-side" onClick={() => void act('checks.stop-trying', { projectId, tryId: tried.tryId }).catch((error) => setRefused((error as Error).message))}>{own.stop}</button>}
+        </div>
+      )}
+    </section>
+  );
+}
+
 type Finding = { found: ChecksFound } | { has: true } | { unaccepted: string } | { failed: string } | null;
 
 export function FindChecks({ projectId, own, words, onSaved }: { projectId: string; own: AddingWords; words: Words; onSaved?: () => void }): ReactNode {
@@ -92,18 +182,7 @@ export function FindChecks({ projectId, own, words, onSaved }: { projectId: stri
     setBusy(true);
     setRefused(null);
     try {
-      // The service saves those that pass when the trying ends, whether this page is still open or not.
-      let state = await act<ChecksTried>('checks.try', { projectId, digest: found.digest, save: true });
-      setTried(state);
-      while (state.endedAt === null && !over.current) {
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        // A service that does not answer for a moment goes on with it.
-        state = await ask<ChecksTried>('checks.tried', { projectId, tryId: state.tryId }).catch((error) => {
-          if (error instanceof Lost) return state;
-          throw error;
-        });
-        setTried(state);
-      }
+      const state = await tryNow({ projectId, digest: found.digest }, setTried, () => over.current);
       if (state.saved?.length && !over.current) onSaved?.();
     } catch (error) {
       setTried(null);
@@ -126,27 +205,14 @@ export function FindChecks({ projectId, own, words, onSaved }: { projectId: stri
       {found && found.found.length > 0 && !skipped && (
         <>
           <p>{own.found(found.found.length)}</p>
-          <ul className="check-list">
-            {checkRows(found.found, tried).map(({ check, state, result }) => (
-              <li key={check.name} className={state}>
-                <span className="state">{state === 'running' ? <Spin /> : <Icon name={state === 'passed' ? 'ok' : state === 'failed' ? 'x' : 'minus'} size={13} />}{own.check[state]}</span>
-                <code>{check.run.join(' ')}</code>
-                <span className="dim">{check.name}</span>
-                {result?.failed && (
-                  <>
-                    <p lang="en">{result.failed.say}</p>
-                    {result.failed.tail.length > 0 && <pre tabIndex={0}>{result.failed.tail.join('\n')}</pre>}
-                  </>
-                )}
-              </li>
-            ))}
-          </ul>
+          <CheckList found={found.found} tried={tried} own={own} />
           {!tried && <p className="dim">{own.runHow}</p>}
           {running && tried?.now === null && <p className="dim"><Spin /> {own.preparing}</p>}
           {running && <p className="dim">{own.goesOn}</p>}
           {tried?.problem && <p className="refused" role="alert"><span lang="en">{tried.problem}</span> {own.stopped}</p>}
           {!running && saved && <p className="well" role="status"><Icon name="ok" size={15} />{own.saved(saved.join(', '))}</p>}
           {!running && !busy && tried && tried.problem === null && !tried.results.some((r) => r.passed) && <p role="status">{own.nonePassed}</p>}
+          {!running && !busy && tried && tried.problem === null && <LetOutside projectId={projectId} own={own} mayAct={mayAct} onSaved={onSaved} />}
         </>
       )}
       {refused !== null && <p className="refused" role="alert" lang="en">{refused}</p>}

@@ -6,8 +6,9 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { cleanup, isAlive, queryDb, runCli } from '../helpers/harness.ts';
-import { acceptChecks, checksFile, decideOk, inState, pendingKind, proposal, report, script, setup, submit, until, type Drill } from '../helpers/orders.ts';
+import type { ChecksFound, ChecksView, ErrorRecord } from '../../src/core/contracts.ts';
+import { canTalk, cleanup, isAlive, openTerminal, queryDb, runCli, type TerminalSession } from '../helpers/harness.ts';
+import { acceptChecks, checksFile, decideOk, inState, pendingKind, proposal, report, script, serviceRpc, setup, submit, until, type Drill } from '../helpers/orders.ts';
 
 afterEach(cleanup);
 
@@ -90,4 +91,44 @@ test('the yes is the owner\'s: taken back after the approval, it is not run and 
   assert.notEqual(refused.code, 0);
   assert.match(refused.stdout + refused.stderr, /e2e/);
   assert.deepEqual(ran(d), []);
+});
+
+test.skipIf(!canTalk)('what is found and does not pass behind the wall is asked about once, with no as the proposed answer, and tried outside only after a yes', async () => {
+  // It needs a database that only a terminal of the owner's knows of.
+  const files = {
+    '.gitignore': '.vigivela/\n',
+    '.github/workflows/ci.yml': ['on: [push]', 'jobs:', '  all:', '    runs-on: ubuntu-latest', '    steps:', '      - run: sh tools/check.sh', '      - run: sh tools/e2e.sh', ''].join('\n'),
+    'tools/check.sh': 'true\n',
+    'tools/e2e.sh': 'if [ -z "$DATABASE" ]; then echo "no database"; exit 1; fi\necho "$DATABASE CI=$CI" >> "$HOME/e2e-ran"\necho "2 passed (0.1s)"\n',
+    'playwright.config.ts': 'export default {};\n',
+  };
+  const d = await setup(script([]), files, 'project', { SHELL: '/bin/sh' });
+  await writeFile(join(home(d), '.profile'), 'export DATABASE=there\n');
+  const ask = async (answer: string): Promise<TerminalSession> => {
+    const t = openTerminal(d.sb, d.project, ['checks', 'find']);
+    await t.waitFor('Run them now, and use those that pass? [Y/n] ');
+    t.send('\n');
+    const said = await t.waitFor('Let it run outside the wall, and try it now? [y/N] ');
+    assert.match(said, /tools-e2e\s+did not pass \([\d.]+ s\)[\s\S]*no database[\s\S]*with nobody asked again:\r?\n +sh tools\/e2e\.sh\r?\n[\s\S]*written by an AI and read by nobody/);
+    t.send(answer);
+    return t;
+  };
+  // The word belongs to an end-to-end test and to nothing else.
+  const found = (await runCli(d.sb, d.project, ['checks', 'find', '--json'])).json<ChecksFound>();
+  assert.deepEqual(found.found.map((c) => [c.name, c.kind, c.settings]), [['tools-check', 'all', undefined], ['tools-e2e', 'e2e', ['playwright.config.ts']]]);
+  const refused = await serviceRpc<ErrorRecord>(d.sb, 'checks.try', { cwd: d.project, digest: found.digest, outside: ['tools-check'] });
+  assert.match(refused.body.error.message, /only end-to-end tests that were found can be tried outside the wall, and tools-check is none/);
+
+  const no = await ask('\n');
+  await no.waitFor('Left out: tools-e2e. No result is held to it.');
+  await no.waitFor('Accepted: tools-check.');
+  assert.equal((await no.end()).code, 0);
+  assert.deepEqual(ran(d), []);
+
+  const yes = await ask('y\n');
+  assert.match(await yes.waitFor('Accepted: tools-e2e.'), /tools-e2e\s+passed outside the wall/);
+  assert.equal((await yes.end()).code, 0);
+  assert.deepEqual(ran(d), ['there CI=1']);
+  const accepted = (await runCli(d.sb, d.project, ['checks', '--json'])).json<ChecksView>().accepted?.checks ?? [];
+  assert.deepEqual(accepted.map((c) => [c.name, c.outside ?? false, c.dependsOn]), [['tools-check', false, []], ['tools-e2e', true, ['playwright.config.ts']]]);
 });

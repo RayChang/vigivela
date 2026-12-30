@@ -1,7 +1,8 @@
 // `vigivela checks find`: the commands of a project that look like its checks, and the trying of them once its owner said
-// yes to the list. Finding only reads. Trying is a person's act and runs behind the wall. What passed is written to the
+// yes to the list. Finding only reads. Trying is a person's act and runs behind the wall; end-to-end tests are tried outside
+// it where that person said so of each of them. What passed is written to the
 // checks file and accepted as every checks file is: by the owner's own command line, or here where the page asked for it.
-import { SCHEMA_VERSION, type ChecksFound, type ChecksTried, type ReportView } from '../core/contracts.ts';
+import { SCHEMA_VERSION, type ChecksFound, type ChecksTried, type FoundCheck, type ReportView } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import type { ChecksTriedParams, ChecksTryParams, ListParams, StatusParams } from '../core/protocol.ts';
 import { digestOf } from '../core/workspace.ts';
@@ -103,7 +104,8 @@ export async function handleChecksTry(ctx: ServiceContext, params: ChecksTryPara
   if (view.digest !== params.digest) {
     throw new VigivelaError('checks_changed', 'Nothing was run: the commands found are not the ones you were shown any more. Look at the list again: vigivela checks find.', { reviewed: params.digest, found: view.digest });
   }
-  if (view.found.length === 0) throw new VigivelaError('invalid_request', 'Nothing was run: there is nothing to try.');
+  const commands = params.outside === null ? view.found : outsideOnly(view.found, params.outside);
+  if (commands.length === 0) throw new VigivelaError('invalid_request', 'Nothing was run: there is nothing to try.');
   const { source, directories } = ctx.wall.builtFrom();
   // The saving is an act of its own, of the same person: it comes minutes later, and may be refused.
   const save = (tried: ChecksTried): string[] => {
@@ -118,12 +120,20 @@ export async function handleChecksTry(ctx: ServiceContext, params: ChecksTryPara
   };
   return ctx.engine.tryChecks(
     project.projectId,
-    view.found,
+    commands,
     start,
     { shown: directories, bySetup: source !== 'environment' },
-    (tryId) => act?.record(ctx.db, { tryId, commit: view.commit, commands: view.found.map(({ name, run }) => ({ name, run })) }),
+    (tryId) => act?.record(ctx.db, { tryId, commit: view.commit, commands: commands.map(({ name, run, outside }) => ({ name, run, ...(outside ? { outside } : {}) })) }),
     params.save ? save : undefined,
   );
+}
+
+// Those the owner lets run outside the wall: end-to-end tests of the list they were shown, and nothing else.
+function outsideOnly(found: readonly FoundCheck[], names: readonly string[]): FoundCheck[] {
+  const some = found.filter((command) => names.includes(command.name));
+  const other = names.find((name) => !some.some((command) => command.name === name && command.kind === 'e2e'));
+  if (other !== undefined) throw new VigivelaError('invalid_request', `Nothing was run: only end-to-end tests that were found can be tried outside the wall, and ${other} is none.`);
+  return some.map((command) => ({ ...command, outside: true }));
 }
 
 export function handleChecksTried(ctx: ServiceContext, params: ChecksTriedParams): ChecksTried {

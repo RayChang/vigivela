@@ -127,7 +127,7 @@ const en = {
   notChecked: 'not checked yet',
   yourTry: 'needs your try',
   laterTry: 'you will try it',
-  proof: { ran: 'A command was run', compared: 'Compared by the service', read: 'Only read', person: 'You judged it' },
+  proof: { ran: 'A command was run', outside: 'A command was run outside the wall', compared: 'Compared by the service', read: 'Only read', person: 'You judged it' },
   howToTry: 'How to try it',
   lastLines: 'Last lines of the command',
 
@@ -264,7 +264,7 @@ const zh: typeof en = {
   notChecked: '還沒檢查',
   yourTry: '要你試',
   laterTry: '之後要你試',
-  proof: { ran: '實際跑過指令', compared: '服務比對過', read: '只有讀過', person: '你判斷的' },
+  proof: { ran: '實際跑過指令', outside: '在隔離環境外實際跑過指令', compared: '服務比對過', read: '只有讀過', person: '你判斷的' },
   howToTry: '怎麼試',
   lastLines: '指令最後幾行輸出',
 

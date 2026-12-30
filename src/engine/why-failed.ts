@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute } from 'node:path';
 import type { FailedTry, StalePackages } from '../core/contracts.ts';
 import { staleWords } from '../core/words.ts';
+import { lackingIn } from './lacking.ts';
 import { installationOf } from './tool-dirs.ts';
 import { findProgram, realPath, SYSTEM_DIRS, within } from './wall.ts';
 
@@ -117,6 +118,19 @@ export async function whyFailed(ended: Ended, machine: Machine): Promise<FailedT
     if (yours === null || there === null || yours === there) continue;
     return { why: 'version', say: `Behind the wall "${name}" is ${there} (${behind}); yours is ${yours}. That may be why. ${toShow(own)}`, tail };
   }
+  return { why: 'project', say: 'It ran and did not pass.', tail };
+}
+
+// The same outside the wall, where nothing is hidden: what is missing there is missing on the machine.
+export function whyFailedOutside(ended: Ended): FailedTry {
+  const tail = lastLines(ended.output);
+  if (ended.timedOut) return { why: 'time', say: `It did not end within ${ended.limitSeconds} seconds.`, tail };
+  if (ended.stale !== null) return { why: 'packages', say: `${staleWords(ended.stale).replace(/^t/, 'T')}. To install them: ${ended.stale.install}`, tail };
+  if (ended.refused !== null) return { why: 'program', say: ended.refused, tail };
+  const absent = missingProgram(ended);
+  if (absent !== null) return { why: 'program', say: `The program "${absent}" is not installed, or not on the PATH of your login shell.`, tail };
+  const lacks = lackingIn(ended.output);
+  if (lacks !== null) return { why: 'machine', say: lacks, tail };
   return { why: 'project', say: 'It ran and did not pass.', tail };
 }
 

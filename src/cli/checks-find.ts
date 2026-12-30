@@ -84,15 +84,16 @@ async function tryAndAccept(cwd: string, found: ChecksFound): Promise<boolean> {
     return false;
   }
   await offerTools({ call, out, yes: async (question) => (await yesNo(question, true)) === true, requester: requester() }, await call<MachineSettingsView>('machine.show', {}));
-  const tried = await tryAll(cwd, found);
+  const tried = await tryAll(cwd, found, null);
   if (tried === null) return false;
-  const toRepair = await askRepairs(tried.results);
-  const passed = tried.results.filter((r) => r.passed);
+  const results = await askOutside(cwd, found, tried.results);
+  const toRepair = await askRepairs(results);
+  const passed = results.filter((r) => r.passed);
   if (passed.length === 0 && toRepair.length === 0) {
     out('\nNone of them passed, so nothing was accepted, and results are judged by reading alone. Once that is put right: vigivela checks find');
     return false;
   }
-  const accepted = await accept(cwd, tried.results, toRepair.map((r) => r.name));
+  const accepted = await accept(cwd, results, toRepair.map((r) => r.name));
   if (passed.length > 0) {
     out(`\nAccepted: ${passed.map((r) => r.name).join(', ')}. ${passed.length === 1 ? 'It is' : 'They are'} run on the result of every order from now on (${CHECKS_FILE}).`);
   } else out('\nNone of them passed, so results are judged by reading alone until one does.');
@@ -104,15 +105,37 @@ async function tryAndAccept(cwd: string, found: ChecksFound): Promise<boolean> {
   return passed.length > 0;
 }
 
-// Each line comes as its command ends. Null when it was stopped: then nothing is saved.
-async function tryAll(cwd: string, found: ChecksFound): Promise<ChecksTried | null> {
+// The end-to-end tests that did not pass behind the wall, once more outside it where their owner says so. No is proposed:
+// it opens the machine to what an agent wrote. Gives the results of all, these among them.
+async function askOutside(cwd: string, found: ChecksFound, results: TriedCheck[]): Promise<TriedCheck[]> {
+  const e2e = found.found.filter((c) => c.kind === 'e2e');
+  if (e2e.length === 0 || results.some((r) => r.kind === 'e2e' && (r.passed || r.outside))) return results;
+  out(`\n${format.outsideQuestion(e2e)}`);
+  const names = e2e.map((c) => c.name);
+  const left = `Left out: ${names.join(', ')}. No result is held to ${names.length === 1 ? 'it' : 'any of them'}. To decide otherwise: vigivela checks find`;
+  const it = names.length === 1 ? 'it' : 'them';
+  if ((await yesNo(`Let ${it} run outside the wall, and try ${it} now? [y/N] `, false)) !== true) {
+    out(left);
+    return results;
+  }
+  const outside = await tryAll(cwd, found, names);
+  if (outside === null) {
+    out(left);
+    return results;
+  }
+  return [...results.filter((r) => r.kind !== 'e2e'), ...outside.results];
+}
+
+// Each line comes as its command ends. Null when it was stopped: then nothing of it is saved. `outside`: the names of those
+// that are tried outside the wall; null for all of what was found, behind it.
+async function tryAll(cwd: string, found: ChecksFound, outside: readonly string[] | null): Promise<ChecksTried | null> {
   let stopped = false;
   const onInterrupt = (): void => {
     stopped = true;
   };
   process.on('SIGINT', onInterrupt);
   try {
-    let state = await call<ChecksTried>('checks.try', { cwd, digest: found.digest }, START_MS);
+    let state = await call<ChecksTried>('checks.try', { cwd, digest: found.digest, ...(outside === null ? {} : { outside }) }, START_MS);
     const { tryId } = state;
     const width = Math.max(...found.found.map((c) => c.name.length));
     out('\nMaking the files ready ...');
@@ -139,7 +162,7 @@ async function tryAll(cwd: string, found: ChecksFound): Promise<ChecksTried | nu
       state = await call<ChecksTried>('checks.tried', { cwd, tryId });
     }
     if (!stopped && state.problem === null) return state;
-    out(`${running === null ? '' : '\n'}${stopped ? 'Stopped.' : state.problem} Nothing was saved.`);
+    out(`${running === null ? '' : '\n'}${stopped ? 'Stopped.' : state.problem}${outside === null ? ' Nothing was saved.' : ''}`);
     return null;
   } finally {
     process.off('SIGINT', onInterrupt);
@@ -168,7 +191,8 @@ async function accept(cwd: string, results: readonly TriedCheck[], toRepair: rea
 
 // Only what ran and did not pass may be a fault of the project. It costs the use of the owner's plan, so no is proposed.
 async function askRepairs(results: readonly TriedCheck[]): Promise<TriedCheck[]> {
-  const some = results.filter((r) => r.failed?.why === 'project');
+  // An end-to-end test that failed behind the wall most likely lacked what the wall keeps away.
+  const some = results.filter((r) => r.failed?.why === 'project' && (r.kind !== 'e2e' || r.outside));
   if (some.length === 0) return [];
   out('\nWhat ran and did not pass may be a fault of the project, which an order can put right. Such an order uses the plan or');
   out('key that pays for the AI. It may also be something missing on this machine, such as a database, which an order cannot.');

@@ -77,7 +77,7 @@ On Linux `localhost`, `/tmp` and the processes are a wall's own already. What wa
 
 *Looking.* `init` and `checks find` look for them in the whole project, sub-projects too: by the settings of the known tools, by what the CI runs, and by scripts with `e2e` in their names, which are left out today. What is found is used as the project has it, with its own command, settings, servers and data; Vigivela puts nothing of its own beside it. Where nothing is found, that is recorded and nobody is asked. Drafting an order looks again, since a project can get such tests later.
 
-*Asking, once for a project.* The owner sees the command and says whether it may run outside the wall. The answer proposed is no. After a yes it is tried once, and what it lacked is named.
+*Asking, once for a project.* *(As built: they are tried behind the wall first, like every other command. One that passes there, as those of many command-line programs do, stays there and nobody is asked. The question comes only for those that did not pass, and names every command the yes covers.)* The owner sees the command and says whether it may run outside the wall. The answer proposed is no. After a yes it is tried once, and what it lacked is named.
 
 | The project has such tests | The order needs one | What happens |
 |---|---|---|
@@ -92,6 +92,8 @@ On Linux `localhost`, `/tmp` and the processes are a wall's own already. What wa
 - Only the accepted command, from the environment of the owner's login shell, which the service's own may differ from. It ends with everything it started.
 - A pass goes on to delivery. A failure goes back to the worker with the output, the known secrets taken out, within the attempts of the order. One that did not run (no test, a port taken, a database that does not start) is told to the owner and is no fault of the worker's. The result counts for the version it ran on and no other.
 - Many projects let the tests use a server that listens already. The owner's own would then be tested in place of the order's work, and pass. So the run is told that it is a CI's (`CI=1`), and does not start where a port that the project names is taken.
+
+*Left out, and listed with the reason (as built):* a command that looks at a deployed site (`uat`, `staging`, `production` in its name, or an address elsewhere in its text), since it would pass or fail whatever an order made; what only sets something up, opens a window or changes what is expected; what needs a phone.
 
 *What the yes means.* The owner agrees to a command, and behind it runs what an agent wrote and nobody has read, with the owner's rights: files, logins, network. The third point of the intent ("It holds") does not hold for this step. The question says so in these words. A change to the tool's settings, or to the script behind the command, goes to a person first; that is a hint and no lock, since the tests themselves can do as much.
 

@@ -9,6 +9,12 @@ export interface CheckRow {
   result: TriedCheck | null;
 }
 
+// The end-to-end tests that are asked about once the trying behind the wall has ended and none of them passed there. Every
+// one is shown before the yes: those that are tried at once first, then those that wait for them.
+export function toLetOutside(found: readonly FoundCheck[]): FoundCheck[] {
+  return found.filter((check) => check.kind === 'e2e' && !check.outside).toSorted((a, b) => a.turn - b.turn);
+}
+
 // `tried` is null before the trying began. A command of a later turn is not run where one of its kind passed.
 export function checkRows(found: readonly FoundCheck[], tried: ChecksTried | null): CheckRow[] {
   return found.map((check) => {

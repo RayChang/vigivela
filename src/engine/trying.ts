@@ -1,18 +1,21 @@
 // Trying the commands that were found to look like a project's checks (project/find-checks.ts), once the owner said yes to
 // the list: one after another, behind the same wall as a check, in a tree made as an order's is. A command sees the files
-// read-only first and then, if it did not pass, a copy it may write to. What came of it is here until the next
-// trying, and is kept (`keep`). The owner's own command line writes and accepts what passed; for the page `save` does.
+// read-only first and then, if it did not pass, a copy it may write to. End-to-end tests have the copy at once, since they
+// all leave something beside them; they run outside the wall only where the owner said yes to that very command. What came
+// of it is here until the next trying, and is kept (`keep`). The owner's own command line writes and accepts what passed; for the page `save` does.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { SCHEMA_VERSION, type ChecksTried, type FoundCheck, type StalePackages, type TriedCheck } from '../core/contracts.ts';
+import { SCHEMA_VERSION, type ChecksTried, type FailedTry, type FoundCheck, type StalePackages, type TriedCheck } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { newId, type ProjectId } from '../core/ids.ts';
 import type { ProcessRecord } from '../executor/process.ts';
 import type { CommandResult } from './command.ts';
 import { testsSeen } from './tests-seen.ts';
-import { lastLines, whyFailed, type Machine } from './why-failed.ts';
+import { lastLines, whyFailed, whyFailedOutside, type Machine } from './why-failed.ts';
 
 export const TRY_LIMIT_SECONDS = 600;
+// Outside the wall: such tests start servers and a browser, and take their time in a large project.
+export const TRY_OUTSIDE_LIMIT_SECONDS = 3600;
 // The command line asks several times a second. One that is gone (a closed terminal) stops asking.
 const UNASKED_MS = 60_000;
 
@@ -37,12 +40,15 @@ export interface TryDeps {
   // The wall lists the ports a system picks at random, which takes time at each start.
   portsCost?: boolean;
   limitMs?: number;
+  outsideLimitMs?: number;
   unaskedMs?: number;
 }
 
 export interface TryPlace {
   // Null when it was stopped before the command began.
   run: (command: readonly string[], options: { writes: boolean; ports: boolean; timeoutMs: number; startedAt: string; onStart: (record: ProcessRecord) => void }) => Promise<CommandResult | null>;
+  // The same outside the wall, in a copy for this run alone.
+  outside: (command: readonly string[], options: { timeoutMs: number; startedAt: string; onStart: (record: ProcessRecord) => void }) => Promise<CommandResult | null>;
   stale: StalePackages | null;
   // Where the process of the command is put on record, for a service that starts after this one was killed.
   dir: string;
@@ -141,6 +147,9 @@ export class CheckTrying {
         const passed = new Set(state.results.filter((r) => r.passed).map((r) => r.kind));
         for (const command of ask.commands) {
           if (command.turn !== turn || (turn > 1 && passed.has(command.kind))) continue;
+          // Where all of the end-to-end tests did not pass behind the wall, a part of them is not tried there either: the
+          // owner is asked first whether they may run outside.
+          if (turn > 1 && command.kind === 'e2e' && !command.outside && ask.commands.some((c) => c.kind === 'e2e' && c.turn === 1)) continue;
           if (signal.aborted) return;
           state.now = command.name;
           const tried = await this.tryOne(command, place, ask, deps);
@@ -154,26 +163,42 @@ export class CheckTrying {
     }
   }
 
+  private async tryOutside(command: FoundCheck, place: TryPlace, deps: TryDeps): Promise<TriedCheck | null> {
+    const timeoutMs = deps.outsideLimitMs ?? TRY_OUTSIDE_LIMIT_SECONDS * 1000;
+    const result = await place.outside(command.run, { timeoutMs, startedAt: deps.now(), onStart: (record) => noteTrying(place, record) });
+    if (result === null || (result.kind === 'ended' && result.stopped)) return null;
+    const ended = result.kind === 'ended' ? result : null;
+    if (ended !== null && !ended.groupGone) deps.log(`trying checks: could not stop a process that ${command.name} left running`);
+    const tests = ended === null ? null : testsSeen(ended.outputTail);
+    const well = ended !== null && ended.exitCode === 0 && !ended.timedOut;
+    const failed = well
+      ? tests === 0 ? noTests(ended.outputTail) : null
+      : whyFailedOutside({ run: command.run, refused: result.kind === 'not_started' ? result.reason : null, exitCode: ended?.exitCode ?? null, timedOut: ended?.timedOut ?? false, output: ended?.outputTail ?? '', limitSeconds: timeoutMs / 1000, stale: place.stale });
+    return { ...command, passed: failed === null, writes: false, seconds: Math.round((ended?.durationMs ?? 0) / 100) / 10, tests, failed };
+  }
+
   private async tryOne(command: FoundCheck, place: TryPlace, { machine }: TryAsk, deps: TryDeps): Promise<TriedCheck | null> {
+    if (command.outside) return this.tryOutside(command, place, deps);
     const limitMs = deps.limitMs ?? TRY_LIMIT_SECONDS * 1000;
-    for (const writes of [false, true]) {
+    const isTest = command.kind === 'test' || command.kind === 'e2e';
+    for (const writes of command.kind === 'e2e' ? [true] : [false, true]) {
       const start = (ports: boolean): Promise<CommandResult | null> => place.run(command.run, { writes, ports, timeoutMs: limitMs, startedAt: deps.now(), onStart: (record) => noteTrying(place, record) });
       const result = await start(true);
       if (result === null || (result.kind === 'ended' && result.stopped)) return null;
       const ended = result.kind === 'ended' ? result : null;
       if (ended !== null && !ended.groupGone) deps.log(`trying checks: could not stop a process that ${command.name} left running`);
       const seconds = Math.round((ended?.durationMs ?? 0) / 100) / 10;
-      const tests = ended === null || command.kind !== 'test' ? null : testsSeen(ended.outputTail);
+      const tests = ended === null || !isTest ? null : testsSeen(ended.outputTail);
       if (ended !== null && ended.exitCode === 0 && !ended.timedOut) {
         if (tests !== 0) {
           const tried: TriedCheck = { ...command, passed: true, writes, seconds, tests, failed: null };
           if (deps.portsCost !== true || seconds > SECONDS_TO_REPEAT) return tried;
           const without = await start(false);
           if (without === null || (without.kind === 'ended' && without.stopped)) return null;
-          const same = without.kind === 'ended' && without.exitCode === 0 && !without.timedOut && (command.kind !== 'test' || testsSeen(without.outputTail) === tests);
+          const same = without.kind === 'ended' && without.exitCode === 0 && !without.timedOut && (!isTest || testsSeen(without.outputTail) === tests);
           return same ? { ...tried, ports: false } : tried;
         }
-        return { ...command, passed: false, writes: false, seconds, tests, failed: { why: 'no_tests', say: 'It ended without a fault and ran no test, so its passing would show nothing.', tail: lastLines(ended.outputTail) } };
+        return { ...command, passed: false, writes: false, seconds, tests, failed: noTests(ended.outputTail) };
       }
       // A copy to write in helps neither one that never began nor one that did not end.
       if (ended !== null && !ended.timedOut && !writes) continue;
@@ -185,6 +210,16 @@ export class CheckTrying {
     }
     return null;
   }
+}
+
+const noTests = (output: string): FailedTry => ({ why: 'no_tests', say: 'It ended without a fault and ran no test, so its passing would show nothing.', tail: lastLines(output) });
+
+// What is kept of a trying outside the wall: it was about the end-to-end tests alone, and what the one before says of the
+// other commands still holds.
+export function withEarlier(tried: ChecksTried, before: ChecksTried | undefined): ChecksTried {
+  if (before === undefined) return tried;
+  const again = new Set(tried.results.map((r) => r.name));
+  return { ...tried, problem: before.problem, results: [...before.results.filter((r) => !again.has(r.name)), ...tried.results] };
 }
 
 // --- What a killed service leaves ---------------------------------------------------

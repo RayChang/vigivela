@@ -314,7 +314,9 @@ export type ChecksAcceptParams = InProject & {
 // `digest` is that of the list the person said yes to; any other list is refused.
 // `save`: the owner agreed that those that pass are the project's checks from then on, so the service makes them that when
 // the trying ends, whether anybody still asks or not.
-export type ChecksTryParams = InProject & { digest: string; save: boolean };
+// `outside`: the names of the end-to-end tests that the owner lets run outside the wall. Only these are tried then, there,
+// and accepted as such where they pass.
+export type ChecksTryParams = InProject & { digest: string; save: boolean; outside: string[] | null };
 
 export type ChecksTriedParams = InProject & { tryId: string };
 
@@ -678,7 +680,7 @@ export function parseChecksTryParams(raw: unknown): ChecksTryParams {
   const obj = asObject(raw);
   const digest = canonicalDigest(str(obj, 'digest'));
   if (digest === null) throw invalid('"digest" must be the digest of the commands you were shown.');
-  return { ...inProject(obj), digest, save: obj.save === true };
+  return { ...inProject(obj), digest, save: obj.save === true, outside: obj.outside === undefined ? null : strList(obj, 'outside') };
 }
 
 export function parseChecksTriedParams(raw: unknown): ChecksTriedParams {

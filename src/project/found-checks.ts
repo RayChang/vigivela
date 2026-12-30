@@ -10,10 +10,11 @@ const SAID: Readonly<Record<CheckKind, string>> = {
   test: 'tests',
   build: 'build',
   all: 'full check',
+  e2e: 'end-to-end tests',
 };
 
 export function expectedOf(kind: CheckKind, run: readonly string[]): string {
-  const passes = kind === 'test' ? "The project's own tests pass" : `The project's own ${SAID[kind]} passes`;
+  const passes = `The project's own ${SAID[kind]} ${kind === 'test' || kind === 'e2e' ? 'pass' : 'passes'}`;
   const said = `${passes}: ${run.join(' ')}`;
   return said.length > MAX_EXPECTED_CHARS ? `${said.slice(0, MAX_EXPECTED_CHARS - 1)}…` : said;
 }
@@ -35,7 +36,7 @@ export function stillToOffer(found: readonly FoundCheck[], accepted: readonly Re
     if (same === undefined) {
       if (room > 0) offered.push(command);
       room -= 1;
-    } else if (waitsForRepair(same)) offered.push({ ...command, name: same.name });
+    } else if (waitsForRepair(same)) offered.push({ ...command, name: same.name, ...(same.outside ? { outside: true as const } : {}) });
     else registered.push(same.name);
   }
   return { found: offered, registered };
@@ -50,12 +51,13 @@ export function withTried(text: string | null, results: readonly TriedCheck[], t
   for (const tried of results) {
     if (!tried.passed && !toRepair.includes(tried.name)) continue;
     const timeoutSeconds = timeoutFor(tried.seconds);
-    const measured = { appliesTo: tried.passed ? [WHOLE_PROJECT] : [], ...(timeoutSeconds === DEFAULT_TIMEOUT_SECONDS ? {} : { timeoutSeconds }), ...(tried.writes ? { writes: true } : {}) };
+    const measured = { appliesTo: tried.passed ? [WHOLE_PROJECT] : [], ...(timeoutSeconds === DEFAULT_TIMEOUT_SECONDS ? {} : { timeoutSeconds }), ...(tried.outside ? { outside: true } : tried.writes ? { writes: true } : {}), ...(tried.settings === undefined ? {} : { dependsOn: tried.settings }) };
     const waiting = file.checks.find((check) => check.name === tried.name);
     if (waiting !== undefined) {
       // What was measured when it failed says nothing of it now.
       delete waiting.timeoutSeconds;
       delete waiting.writes;
+      delete waiting.outside;
       Object.assign(waiting, measured);
     } else file.checks.push({ name: tried.name, expected: expectedOf(tried.kind, tried.run), run: tried.run, ...measured });
   }

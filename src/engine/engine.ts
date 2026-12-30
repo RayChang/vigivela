@@ -197,7 +197,7 @@ import { additionsOf, admissionVerdict, agreedSentence, changeVerdict, extension
 import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS } from './arbiter.ts';
 import { carryOver, objectionText, withAgreement } from './negotiation.ts';
 import { changedIn, holdsScripts, runsByName, scriptsPoint, SCRIPTS_POINT } from './changed-scripts.ts';
-import { CheckTrying, leftTrying, noteTrying, type TryAsk, type TryPlace } from './trying.ts';
+import { CheckTrying, leftTrying, noteTrying, withEarlier, type TryAsk, type TryPlace } from './trying.ts';
 import type { Machine } from './why-failed.ts';
 import { evaluatorCriteria, failedBeside, findingsInProject, judgedReviews, judgeFailureSentence, judgeRequest, judgmentConclusion, leftToPerson, RUN_CAP, RUN_EMPTY, RUN_NOT_ALLOWED, RUNS_PER_CALL, runSeconds, type CallRun, type JudgmentConclusion } from './judging.ts';
 import { SHIPPED_DIGEST } from './shipped-cases.ts';
@@ -1019,6 +1019,8 @@ export class Engine {
       (existsSync(this.workBase) ? readdirSync(this.workBase) : []).map(async (name) => {
         const process = leftTrying(join(this.workBase, name))?.process;
         if (process) await this.settleLeftover(process, `process ${process.pid} of the checks that were being tried`, null, { tryId: name });
+        // One outside the wall may have left more than its group.
+        if (process) await stopMarked(name);
       }),
     );
     // The same for check commands: a review that was cut short runs again from
@@ -6358,7 +6360,7 @@ export class Engine {
     const limitMs = testTimes(process.env).try_limit_ms;
     return this.checkTrying.begin(
       { projectId, commands, machine: { ...wall, path: process.env.PATH ?? '', home: process.env.HOME ?? homedir(), hidden: this.serviceDirs }, save },
-      { place: (tryId, signal) => this.placeToTry(projectId, root, start, tryId, signal), now: this.now, log: this.log, keep: (tried) => keepTry(this.db, tried), portsCost: process.platform === 'darwin' && this.wall.containment.mode === 'srt' && process.env.VIGIVELA_WALL_PORTS !== 'usual', ...(limitMs === undefined ? {} : { limitMs }) },
+      { place: (tryId, signal) => this.placeToTry(projectId, root, start, tryId, signal), now: this.now, log: this.log, keep: (tried) => keepTry(this.db, commands.every((c) => c.outside) ? withEarlier(tried, lastTry(this.db, projectId)) : tried), portsCost: process.platform === 'darwin' && this.wall.containment.mode === 'srt' && process.env.VIGIVELA_WALL_PORTS !== 'usual', ...(limitMs === undefined ? {} : { limitMs, outsideLimitMs: limitMs }) },
       onStart,
     );
   }
@@ -6391,6 +6393,7 @@ export class Engine {
       root,
       stale: staleIn(locksIn(files), files),
       run: (command, options) => this.runWalled(command, { projectId, projectRoot: root, source: files, read: start?.prefix === '' ? [start.gitDir] : [], signal, ...options }),
+      outside: (command, options) => this.runOutside(command, { projectId, projectRoot: root, source: files, signal, runId: tryId, ...options }),
       drop: () => dropTree().then(() => this.dropWorkCopy(copy)),
     };
   }

@@ -32,6 +32,11 @@ async function started(answers: Record<string, (writes: boolean, signal: AbortSi
         ran.push(writes ? `${name} in a copy` : name);
         return (answers[name] as NonNullable<(typeof answers)[string]>)(writes, signal);
       },
+      outside: async (run) => {
+        const name = `${(run[1] as string).replace('.sh', '')} outside`;
+        ran.push(name);
+        return (answers[name] as NonNullable<(typeof answers)[string]>)(false, signal);
+      },
       drop: () => Promise.resolve((dropped += 1)),
     });
   const { tryId } = trying.begin({ projectId: project, commands, machine, save }, { place, now: () => 'now', log: (m) => void log.push(m), ...more });
@@ -152,4 +157,24 @@ test('a place that cannot be made is said, and what a killed service left is fou
   assert.equal(leftTrying(dir), null);
   noteTrying({ dir, root: '/p' });
   assert.deepEqual(leftTrying(dir), { root: '/p', process: null });
+});
+
+test('end-to-end tests are tried in a copy behind the wall, and outside it only where their owner said so; their parts wait for that', async () => {
+  const said = (tests: number): CommandResult => ended(0, { outputTail: `  ${tests} passed (2.1s)\n` });
+  const [e2e, smoke] = [command('e2e', 'e2e'), command('e2e-smoke', 'e2e', 3)];
+  // They write their traces beside them, so a read-only place shows nothing.
+  const inside = await started({ lint: () => ended(0), e2e: () => ended(1), 'e2e-smoke': () => said(1) }, [command('lint', 'lint'), e2e, smoke]);
+  assert.deepEqual((await inside.over()).results.map((r) => [r.name, r.passed]), [['lint', true], ['e2e', false]]);
+  assert.deepEqual(inside.ran, ['lint', 'e2e in a copy']);
+  assert.deepEqual((await (await started({ e2e: () => said(4) }, [e2e])).over()).results.map((r) => [r.passed, r.writes, r.tests]), [[true, true, 4]]);
+
+  const yes = (c: FoundCheck): FoundCheck => ({ ...c, outside: true });
+  const outside = await started({ 'e2e outside': () => said(0), 'e2e-smoke outside': () => said(1) }, [yes(e2e), yes(smoke)]);
+  const { results } = await outside.over();
+  assert.deepEqual(outside.ran, ['e2e outside', 'e2e-smoke outside']);
+  assert.deepEqual(results.map((r) => [r.name, r.passed, r.writes, r.outside, r.failed?.why ?? null]), [['e2e', false, false, true, 'no_tests'], ['e2e-smoke', true, false, true, null]]);
+
+  // What the machine lacks is no fault of the project.
+  const lacks = await started({ 'e2e outside': () => ended(1, { outputTail: "Error: browserType.launch: Executable doesn't exist at /x/chrome\n" }) }, [yes(e2e)]);
+  assert.equal((await lacks.over()).results[0]?.failed?.why, 'machine');
 });

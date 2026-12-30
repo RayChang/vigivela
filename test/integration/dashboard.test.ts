@@ -9,6 +9,7 @@
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { existsSync, rmSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type { DashboardTicket, DashboardView, DoctorView, ErrorRecord, InitPreview, MachineSettingsView, ProjectList } from '../../src/core/contracts.ts';
 import type { Changes, OrderPage, ProjectPage, ProjectsPage } from '../../src/core/page-views.ts';
@@ -142,7 +143,7 @@ test.skipIf(BROWSER === undefined)(`in a browser the owner answers what an order
     ]),
     {},
     'project',
-    { VIGIVELA_DASHBOARD: String(freePort()) },
+    { VIGIVELA_DASHBOARD: String(freePort()), SHELL: '/bin/sh' },
   );
   const orderId = await submit(d, 'show the prices');
   await until(d, orderId, 'the question', pendingKind('answer_question'));
@@ -214,5 +215,16 @@ test.skipIf(BROWSER === undefined)(`in a browser the owner answers what an order
   const preview = await cli<InitPreview>(d.sb, ['init', d.project, '--preview']);
   assert.deepEqual(preview.saved?.contextSources.map((s) => s.path), ['AGENTS.md']);
   assert.match((await runCli(d.sb, d.project, ['journal'])).stdout, /\(asked through the page of the service\) {2}checks\.accept .*done/);
+
+  // End-to-end tests found since: they do not pass behind the wall, and run outside it after a word of their own.
+  await writeFile(`${d.sb.env.HOME}/.profile`, 'export DATABASE=there\n');
+  await writeFiles(d.project, { '.github/workflows/ci.yml': 'on: [push]\njobs:\n  all:\n    steps:\n      - run: sh check.sh\n      - run: sh e2e.sh\n', 'e2e.sh': 'test -n "$DATABASE" && echo "1 passed (0.1s)"\n' });
+  await click('.add-card button', '再找找其他檢查');
+  await click('.checks-found button', '試跑');
+  await there('.let-outside', '沒有人看過');
+  assert.doesNotMatch(queryDb<{ checks: string }>(d.sb, 'SELECT checks FROM project_check_sets ORDER BY rowid DESC LIMIT 1')[0]?.checks ?? '', /e2e/);
+  await click('.let-outside button', '允許在隔離環境外執行');
+  await there('.check-list.plain', '在隔離環境外');
+  assert.match(queryDb<{ checks: string }>(d.sb, 'SELECT checks FROM project_check_sets ORDER BY rowid DESC LIMIT 1')[0]?.checks ?? '', /e2e\.sh[^}]*"outside":true/);
   assert.deepEqual(at.errors, []);
 });

@@ -73,6 +73,7 @@ form.line{display:flex;gap:8px;max-width:520px}form.line input{flex:1}
   .check-list li{grid-template-columns:minmax(0,1fr)}
   .check-list li>p,.check-list pre{grid-column:1}
 }
+.let-outside{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;justify-items:start;width:100%;margin-top:6px;padding-top:16px;border-top:1px solid var(--line)}.let-outside>ul{display:grid;gap:12px;width:100%}.let-outside h3{font-size:16px;line-height:1.4}
 
 /* What only the settings have. */
 .adding fieldset.all{display:contents}

@@ -26,7 +26,7 @@ Design: `design.md`. Trials: `trials/results.md`. Branch `feature/worker-makes-f
   - [x] The user's word on it (2026-12-30); it is in the specification
 - [ ] Slice 5, end-to-end tests (P5), before slices 3 and 4 by the user's word of 2026-12-30
   - [x] 5.1 An accepted check with `"outside": true` runs at the review, outside the wall, after every other check has passed; no agent, no replay of a known-bad case and no trial of the evaluator can start it
-  - [ ] 5.2 `init` and `checks find` find such tests (settings of the known tools, CI, scripts with `e2e` in the name, sub-projects), ask apart with no as the proposed answer, and try them once outside after a yes
+  - [x] 5.2 `init`, `checks find` and the page find such tests (settings of the known tools, CI, scripts with `e2e` in the name, sub-projects), try them behind the wall first, and ask only about those that do not pass there, with no as the proposed answer; after a yes they are tried once outside. The finder was held against some twenty public projects in several languages by reading them (nothing of them was run): it now leaves out what tests a deployed site and what only gets something ready
   - [ ] 5.3 "It did not run" is told apart from "it failed": a port taken, a browser or a database missing go to the owner; a changed script or setting is shown to a person before it runs
   - [ ] 5.4 The wording for the specification, put to the user
   - [ ] 5.5 P5a: a browser for the evaluator where the project has no such tests

@@ -4,12 +4,15 @@
 // Words inside a script prove nothing of what it does; what protects the owner when a command is tried is the wall.
 import { posix } from 'node:path';
 import type { CheckKind, FoundCheck, LeftOut } from '../core/contracts.ts';
+import { amongE2e, e2eByName, e2eLine, lineOf, partsIn, runIn, usualRun, type E2e } from './find-e2e.ts';
 import { scriptOf } from './run-by-name.ts';
 
 // The files as an order would find them. Paths are from the top of the repository, or of the project where it is in none.
 export interface FoundIn {
   names: (dir: string) => Promise<readonly string[]>;
   text: (path: string) => Promise<string | null>;
+  // Every file of the project, from its own directory.
+  all: () => Promise<readonly string[]>;
   // Where the project lies below that top: '' or a relative path.
   prefix: string;
   // The programs in the project's own Python environment (`.venv/bin`), which git does not keep.
@@ -22,6 +25,8 @@ export interface Findings {
 }
 
 const MAX_FOUND = 40;
+// Of end-to-end tests, which take their time, those that wait for the others.
+const MAX_E2E_PARTS = 3;
 const MAX_LINE_CHARS = 2_000;
 
 const NAMES: readonly (readonly [CheckKind, RegExp])[] = [
@@ -35,7 +40,7 @@ const NAMES: readonly (readonly [CheckKind, RegExp])[] = [
 // A name that is one part of a kind: `test:unit` beside `test`.
 const PART = /^(tests?|lint|type-?check)[:_-](?!check$)/;
 const NOT_A_CHECK = /[:_-](watch|ui|coverage|e2e|browser|update|debug|open|headed|dev|fix|write)\b/;
-const INSTALL = /^(npm|pnpm|yarn|bun) (ci|install|i)\b|^yarn$|^(python3? -m )?pip3? install\b|^uv sync\b|^poetry install\b|^bundle install\b|^corepack (enable|prepare)\b/;
+const INSTALL = /^(npm|pnpm|yarn|bun) (ci|install|i)\b|^yarn$|^(python3? -m )?pip3? install\b|^uv sync\b|^poetry install\b|^bundle install\b|^corepack (enable|prepare)\b|^(?:(?:npx|bunx|yarn|pnpm exec|pnpm) )?(?:--?[\w-]+ )*(?:playwright|cypress) install\b/;
 // Lines that change nothing of what the ones beside them show.
 const NO_MATTER = /^set [-+][a-z]+( pipefail)?$|^echo [^>`$]*$/;
 const CHANGES = /(^|\s)--(remote|watch|fix|write|apply|update\w*|snapshot-update|ui)\b|\|\|\s*(true|exit 0|:)(\s|$)/;
@@ -60,7 +65,7 @@ const FILE = /^(?:(?:bash|sh) )?(\.?[\w./-]*(test|lint|check)[\w.-]*\.sh)$/;
 const LOCKS = [['bun.lock', 'bun'], ['bun.lockb', 'bun'], ['pnpm-lock.yaml', 'pnpm'], ['yarn.lock', 'yarn'], ['package-lock.json', 'npm']] as const;
 
 const WHY = {
-  name: 'by its name it does not end by itself, needs a browser, or changes something',
+  name: 'by its name it does not end by itself, or changes something',
   empty: 'an empty script',
   changes: 'it changes something, or cannot fail',
   formatter: 'a formatter that is not told to check',
@@ -73,9 +78,19 @@ const WHY = {
   outside: 'it runs outside the project',
   shell: 'it is written for another shell',
   long: 'it is too long',
+  phone: 'it needs a phone or a simulator',
+  enough: 'enough others would show the same',
+  deployed: 'it looks at what is deployed somewhere, and not at the result of an order',
+  unclear: 'its name speaks of end-to-end tests, and nothing shows that it runs them',
 } as const;
 
-const kindOf = (name: string): CheckKind | null => NAMES.find(([, names]) => names.test(name))?.[0] ?? null;
+// What a script or a target checks, by its name and by what it says. `e2e`: what is known of it as an end-to-end test.
+function kindOf(name: string, body?: string): { kind: CheckKind; e2e: E2e | null } | null {
+  const e2e = e2eByName(name, body);
+  if (e2e !== null) return { kind: 'e2e', e2e };
+  const kind = NAMES.find(([, names]) => names.test(name))?.[0];
+  return kind === undefined ? null : { kind, e2e };
+}
 const record = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : value === undefined || value === null ? [] : [value]);
 
@@ -90,17 +105,21 @@ function unfit(command: string): string | null {
 }
 
 // What a line of the CI checks; null where it is not one command that is known.
-function recognise(line: string): CheckKind | null {
+function recognise(line: string, scripts: Readonly<Record<string, string>> = {}): CheckKind | null {
   const command = line.replace(/^(\w+=[\w./:,-]*\s+)+/, '');
+  if (e2eLine(command)) return 'e2e';
   const file = FILE.exec(command);
   if (file) return file[2] === 'lint' ? 'lint' : file[2] === 'test' ? 'test' : 'all';
   const target = /^(?:make|just) ([\w:-]+)$/.exec(command);
-  if (target) return kindOf(target[1] as string);
+  if (target) return trusted(kindOf(target[1] as string));
   const tool = TOOL.exec(command);
   if (tool) return TOOLS[tool[1] as string] ?? null;
   const script = scriptOf(command.split(' '));
-  return script === null ? null : kindOf(script.name);
+  return script === null ? null : trusted(kindOf(script.name, scripts[script.name]));
 }
+
+// The CI runs it, so that a name that speaks of end-to-end tests is enough; not so where the name says that it is no test.
+const trusted = (known: ReturnType<typeof kindOf>): CheckKind | null => (known === null || (known.e2e !== null && typeof known.e2e !== 'string' && known.e2e.no !== 'unclear') ? null : known.kind);
 
 // The commands of a step, whose lines share one shell: lines that go on are joined, a plain chain is taken apart, and
 // installing is dropped, since an order's tree has its packages.
@@ -123,6 +142,8 @@ interface Command {
   part: boolean;
   // What the check may be called.
   called: string;
+  // Where below the top of the project it runs.
+  dir?: string;
 }
 
 // `taken`: the names that checks of the project have already.
@@ -169,32 +190,38 @@ export async function findChecks(files: FoundIn, taken: readonly string[] = []):
   // Why a script is no check, by what it says; null where it may be one, and where nobody knows it.
   const scriptUnfit = (body: string | undefined): string | null => (body === undefined ? null : NO_TEST.test(body) || body.trim() === '' ? WHY.empty : unfit(body));
 
+  // Why something found by its name is no check, by the name.
+  const nameUnfit = (name: string, e2e: E2e | null): string | null => (e2e === null ? (NOT_A_CHECK.test(name) ? WHY.name : null) : typeof e2e === 'string' ? null : WHY[e2e.no]);
+
   const own = await packageAt('');
   const manager = own.manager ?? LOCKS.find(([lock]) => names.has(lock))?.[1] ?? 'npm';
   for (const [name, body] of Object.entries(own.scripts)) {
-    const kind = kindOf(name);
-    if (kind === null) continue;
+    const known = kindOf(name, body);
+    if (known === null) continue;
     const from = `package.json, script ${name}`;
-    const why = NOT_A_CHECK.test(name) ? WHY.name : scriptUnfit(body);
+    const why = nameUnfit(name, known.e2e) ?? scriptUnfit(body);
     if (why !== null) leave(name, from, why);
-    else add({ kind, run: [manager, 'run', name], from, ci: false, part: PART.test(name), called: name });
+    else add({ kind: known.kind, run: [manager, 'run', name], from, ci: false, part: known.e2e === null ? PART.test(name) : known.e2e === 'part', called: name });
   }
 
   // --- What the CI runs
 
   const fromCi = async (step: string, dir: string | null, from: string, lets: boolean, otherShell: boolean): Promise<void> => {
     const lines = commandsOf(step);
-    if (lines.every((line) => recognise(line) === null && !/\b(test|tests|lint|check|typecheck|pytest|vitest|tsc)\b/.test(line))) return;
+    const there = posix.relative(files.prefix === '' ? '.' : files.prefix, posix.normalize(dir ?? '.'));
+    const beside = there === '..' || there.startsWith('../') || posix.isAbsolute(dir ?? '');
+    const scripts = beside ? {} : (await packageAt(there)).scripts;
+    if (lines.every((line) => recognise(line, scripts) === null && !/\b(test|tests|lint|check|typecheck|pytest|vitest|tsc|e2e)\b/.test(line))) return;
     const all = lines.join(' ; ');
     if (lets) return leave(all, from, WHY.allowed);
     if (otherShell) return leave(all, from, WHY.shell);
-    if (lines.length > 1 && lines.some((line) => recognise(line) === null)) return leave(all, from, WHY.several);
+    if (lines.length > 1 && lines.some((line) => recognise(line, scripts) === null)) return leave(all, from, WHY.several);
     if (dir !== null && CI_VALUE.test(dir)) return leave(all, from, WHY.value);
-    const place = posix.relative(files.prefix === '' ? '.' : files.prefix, posix.normalize(dir ?? '.'));
-    if (place === '..' || place.startsWith('../') || posix.isAbsolute(dir ?? '')) return leave(all, from, WHY.outside);
-    const { scripts } = await packageAt(place);
+    if (beside) return leave(all, from, WHY.outside);
+    const place = there;
     for (const line of lines) {
-      const kind = recognise(line);
+      const seen = recognise(line, scripts);
+      const kind = seen === 'test' && amongE2e(place) ? 'e2e' : seen;
       const script = scriptOf(line.split(' '));
       const why =
         /;|&$|[^|]\|[^|]/.test(line.replace(QUOTED, 'x')) ? WHY.pipe
@@ -210,12 +237,12 @@ export async function findChecks(files: FoundIn, taken: readonly string[] = []):
       const words = line.split(' ');
       const known = script !== null && script.plain && scripts[script.name] !== undefined;
       const run =
-        shell ? ['bash', '-c', place === '' ? line : `cd '${place.replaceAll("'", `'\\''`)}' && ${line}`]
         // The same command as the script's own, however the CI writes it.
+        shell ? (place === '' ? ['bash', '-c', line] : runIn(place, known ? `${script.manager} run ${script.name}` : line))
         : known ? [script.manager, 'run', script.name]
         : files.tools.has(words[0] as string) ? [`.venv/bin/${words[0]}`, ...words.slice(1)]
         : words;
-      add({ kind, run, from, ci: true, part: false, called: place === '' ? called : `${place} ${called}` });
+      add({ kind, run, from, ci: true, part: false, called: place === '' ? called : `${place} ${called}`, ...(place === '' ? {} : { dir: place }) });
     }
   };
 
@@ -291,12 +318,12 @@ export async function findChecks(files: FoundIn, taken: readonly string[] = []):
       const end = lines.findIndex((l, n) => n > i && l !== '' && !/^\s/.test(l));
       const body = lines.slice(i + 1, end === -1 ? undefined : end).join('\n');
       for (const name of heads) {
-        const kind = kindOf(name);
-        if (kind === null) continue;
+        const known = kindOf(name, body);
+        if (known === null) continue;
         const from = `${file}, target ${name}`;
-        const why = NOT_A_CHECK.test(name) ? WHY.name : unfit(body);
+        const why = nameUnfit(name, known.e2e) ?? unfit(body);
         if (why !== null) leave(`${program} ${name}`, from, why);
-        else add({ kind, run: [program, name], from, ci: false, part: PART.test(name), called: name });
+        else add({ kind: known.kind, run: [program, name], from, ci: false, part: known.e2e === null ? PART.test(name) : known.e2e === 'part', called: name });
       }
     }
   };
@@ -324,6 +351,47 @@ export async function findChecks(files: FoundIn, taken: readonly string[] = []):
   }
   if (names.has('Cargo.toml')) usual('test', ['cargo', 'test'], 'Cargo.toml');
 
+  // --- End-to-end tests of a part of the project, and the settings of their tools
+
+  const { packages: below, settings } = partsIn(await files.all());
+  const isE2e = (c: Command): boolean => c.kind === 'e2e';
+  // One for the whole project comes before those of its parts.
+  const whole = commands.some((c) => isE2e(c) && !c.part && (c.dir ?? '') === '');
+  const holds = (dir: string, path: string): boolean => dir === '' || path === dir || path.startsWith(`${dir}/`);
+  for (const dir of below) {
+    for (const [name, body] of Object.entries((await packageAt(dir)).scripts)) {
+      const e2e = e2eByName(name, body, dir);
+      if (e2e === null) continue;
+      const from = `${dir}/package.json, script ${name}`;
+      const why = nameUnfit(name, e2e) ?? scriptUnfit(body);
+      if (why !== null) leave(`${dir} ${name}`, from, why);
+      else add({ kind: 'e2e', run: runIn(dir, `${manager} run ${name}`), from, ci: false, part: whole || e2e === 'part', called: `${dir} ${name}`, dir });
+    }
+  }
+  // A command of the same part, or of the whole project, runs what the settings are for already.
+  const byName = commands.filter(isE2e);
+  for (const { path, dir, usual: command } of settings) {
+    const owner = ['', ...below].filter((at) => holds(at, dir)).toSorted((a, b) => b.length - a.length)[0] as string;
+    if (command === 'phone') leave(path, path, WHY.phone);
+    else if (command !== null && !whole && !byName.some((c) => holds(owner, c.dir ?? ''))) {
+      const run = usualRun(manager, command, owner === '' ? path : posix.relative(owner, path));
+      add({ kind: 'e2e', run: owner === '' ? run : runIn(owner, lineOf(run)), from: path, ci: false, part: false, called: `${dir} ${command.run[0]}`, dir });
+    }
+  }
+  // What the CI runs counts whatever it is called. Of the others one name for all of a directory's comes first: the rest may
+  // be the same tests again.
+  const first = new Set<string>();
+  for (const c of commands.filter(isE2e)) {
+    const at = c.dir ?? '';
+    if (c.ci) c.part = false;
+    else if (first.has(at)) c.part = true;
+    else if (!c.part) first.add(at);
+  }
+  const more = commands.filter((c) => isE2e(c) && c.part).slice(MAX_E2E_PARTS);
+  for (const c of more) commands.splice(commands.indexOf(c), 1);
+  if (more[0] !== undefined) leave(more.map((c) => c.called).join(', '), more[0].from, WHY.enough);
+  const restsOn = (c: Command): string[] => (isE2e(c) ? settings.filter(({ usual: command, dir }) => command !== 'phone' && holds(c.dir ?? '', dir)).map(({ path }) => path) : []);
+
   for (const command of commands.splice(MAX_FOUND)) leave(command.run.join(' '), command.from, `more than ${MAX_FOUND} were found`);
   const used = new Set<string>(taken);
   const found = commands.map((c): FoundCheck => {
@@ -332,7 +400,8 @@ export async function findChecks(files: FoundIn, taken: readonly string[] = []):
     for (let n = 2; used.has(name); n++) name = `${base}-${n}`;
     used.add(name);
     const rival = !c.ci && commands.some((other) => other.ci && other.kind === c.kind);
-    return { name, kind: c.kind, run: c.run, from: froms.get(c) as string[], turn: c.ci ? 1 : c.part ? 3 : rival ? 2 : 1 };
+    const rests = restsOn(c);
+    return { name, kind: c.kind, run: c.run, from: froms.get(c) as string[], turn: c.ci ? 1 : c.part ? 3 : rival ? 2 : 1, ...(rests.length === 0 ? {} : { settings: rests }) };
   });
   return { found: found.toSorted((a, b) => a.turn - b.turn), leftOut };
 }

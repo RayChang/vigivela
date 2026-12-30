@@ -537,7 +537,7 @@ export function checksFound(v: ChecksFound): string {
   const list = (some: readonly FoundCheck[], heading: string): void => {
     if (some.length === 0) return;
     lines.push(heading);
-    for (const c of some) lines.push(`  ${c.name.padEnd(width)}  ${commandLine(c.run)}`, `  ${' '.repeat(width)}    from ${c.from.join('; ')}`);
+    for (const c of some) lines.push(`  ${c.name.padEnd(width)}  ${commandLine(c.run)}${c.outside ? '  (outside the wall, as you accepted it)' : ''}`, `  ${' '.repeat(width)}    from ${c.from.join('; ')}`);
   };
   list(v.found.filter((c) => c.turn === 1), 'These commands of the project look like its checks. They were found by reading its files; nothing was run.');
   list(v.found.filter((c) => c.turn > 1), 'Tried only where nothing else of their kind passes:');
@@ -547,14 +547,32 @@ export function checksFound(v: ChecksFound): string {
   return lines.join('\n');
 }
 
+// Before an owner lets a command run outside the wall: what runs, when, and what that opens.
+export function outsideQuestion(commands: readonly FoundCheck[]): string {
+  const [first, then] = [commands.filter((c) => c.turn === 1), commands.filter((c) => c.turn > 1)];
+  const listed = (some: readonly FoundCheck[]): string[] => some.map((c) => `  ${commandLine(c.run)}`);
+  const [these, they] = commands.length === 1 ? ['It is an end-to-end test', 'It'] : ['These are end-to-end tests', 'They'];
+  return [
+    `${these}, and did not pass behind the wall. Such tests often need what the wall keeps away: a database, a browser, the network.`,
+    `${they} can run outside the wall instead, on the result of every order, once every other check has passed, with nobody asked again:`,
+    ...listed(first),
+    ...(first.length > 0 && then.length > 0 ? ['Tried only where that does not pass:'] : []),
+    ...listed(then),
+    'What it runs was written by an AI and read by nobody. Outside the wall it has your own rights: it can reach your files, your',
+    'logins and the network. Vigivela starts nothing but this command, and ends what it leaves running; more does not protect you.',
+    'So let it use a database and keys that are for tests only.',
+  ].join('\n');
+}
+
 export function triedLine(r: TriedCheck): string {
-  if (!r.passed) return `did not pass (${r.seconds} s)`;
+  if (!r.passed) return `did not pass${r.outside ? ' outside the wall' : ''} (${r.seconds} s)`;
+  if (r.outside) return `passed outside the wall (${r.seconds} s)`;
   return `passed (${r.seconds} s)${r.writes ? '; it writes in the project, so it runs in a copy' : ''}`;
 }
 
 export function failedLines(r: TriedCheck): string[] {
   if (r.failed === null) return [];
-  return [`    ${r.failed.say}`, ...(r.failed.why === 'project' || r.failed.why === 'version' || r.failed.why === 'time' || r.failed.why === 'no_tests' ? r.failed.tail.map((line) => `    | ${line}`) : [])];
+  return [`    ${r.failed.say}`, ...(r.failed.why === 'project' || r.failed.why === 'version' || r.failed.why === 'time' || r.failed.why === 'no_tests' || r.failed.why === 'machine' ? r.failed.tail.map((line) => `    | ${line}`) : [])];
 }
 
 // After an acceptance: which orders under way it reaches.
