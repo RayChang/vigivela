@@ -6,7 +6,7 @@ tags: [decisions, secrets, executors, containment, open-source]
 status: seedling
 sources: [tasks/2026-12-12-real-executors/todo.md, tasks/2026-12-14-machine-setup/design.md, docs/vigivela-implementation-spec.md]
 created: 2026-12-13
-updated: 2026-12-17
+updated: 2026-12-30
 ---
 
 # Where a key is kept
@@ -54,7 +54,7 @@ Every registered project's directory is listed for each call, not only that of t
 - A secrets directory made while a process of that project already runs behind a wall is not covered for that process. `init` makes it, so it is there before any order.
 - A directory named `.vigivela/secrets` anywhere but at the root of a registered project is an ordinary directory.
 - With the wall turned off a process runs as the user and reads what the user reads, and an executor's process has the service's environment, the variable of an `env` reference included.
-- The wall on a Mac has to hide the directory as the two Linux engines do before `file` counts as protected there.
+- On a Mac the wall hides the directory as the two Linux engines do, since 2026-12-14 ([[decisions/sandbox-runtime-wall]]).
 
 ## See also
 

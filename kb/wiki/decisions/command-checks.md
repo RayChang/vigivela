@@ -7,7 +7,7 @@ aliases: ["command check", "standing check", "registered check", "checks.json"]
 status: developing
 sources: [tasks/2026-12-12-acceptance-check-hardening/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-21-checks-accepted-mid-review/todo.md]
 created: 2026-12-12
-updated: 2026-12-29
+updated: 2026-12-30
 ---
 
 # Checks that run a command, standing checks and protected files
@@ -24,7 +24,9 @@ On 2026-12-12 the user decided six questions (D1–D6 in `tasks/2026-12-12-accep
 
 **Why a file in the project:** it is versioned and reviewable with the code it checks. **Why a digest:** the owner accepts the bytes they read; a file that changed between reading and accepting is refused (`checks_changed`).
 
-**Outdated in part since 0.7.0** ([[decisions/finding-checks]]): at the end of `init` the owner may agree, in one answer, to have found commands tried and accepted. **Decision (implementation).** Acceptance is its own command and is never part of `vigivela init`. The spec says that initialization grants no permission to execute project content; accepting checks is that permission, so it is asked for separately and explicitly. Every accepted set is kept (`project_check_sets`, append-only); the latest is in force. An empty list deregisters every check.
+**Decision (implementation).** Acceptance is asked for by itself, never taken along with something else. At first it was its own command only; since 0.7.0 the end of `vigivela init` may ask for it too, in one question of its own that covers the commands on the list ([[decisions/finding-checks]]). The spec says that initialization grants no permission to execute project content; accepting checks is that permission, so it is asked for separately and explicitly. Every accepted set is kept (`project_check_sets`, append-only); the latest is in force. An empty list deregisters every check.
+
+> **Status: Outdated** (2026-12-30) — was: acceptance is never part of `vigivela init`; now: `init` may ask for it at its end, as said above.
 
 **Decision (implementation).** A command runs only when two things agree: the approved revision carries it, and the owner's accepted checks still carry the same command under that name. A review leaves a criterion unverified, without running anything, when they do not. The accepted checks are read when each command would start, not once when the review begins, so a change the owner accepts while a review runs reaches every command of it that has not started (since 2026-12-21; before, a review held to the checks it began with, `tasks/2026-12-21-checks-accepted-mid-review/todo.md`).
 
@@ -34,9 +36,13 @@ On 2026-12-12 the user decided six questions (D1–D6 in `tasks/2026-12-12-accep
 
 **Why both:** the person who approved the revision saw one command; the owner who changed the registration withdrew it. Running either the old or the new command would run something one of them did not agree to for this order.
 
+**A check accepted later joins the orders under way** (since 0.6.2). A standing check that the owner accepts after an order was agreed is taken over by every order whose work is not done, without a new revision and without asking again ([[decisions/orders-under-way]]).
+
+**The worker may have the checks run while it works** (since 0.6.0), by name and no other command. What counts is still the run at the review ([[decisions/worker-runs-checks]]).
+
 ## How a command runs
 
-**Defaults the user accepted.** Without a shell (an argument vector), in the project root, as the leader of its own process group, with a time limit per check (300 seconds by default, 3,600 at most). The environment is reduced to `PATH`, `HOME`, `USER`, `LOGNAME`, `TMPDIR`, `TZ` and the locale variables, so no key or token in the service's environment reaches a check. Exit 0 within the limit passes; anything else fails. The evidence is the exit status, the duration, and the size, digest and last 2,000 characters of the output.
+**Defaults the user accepted.** Without a shell (an argument vector), in the project root (for an order with a branch, in its own tree), behind the wall, as the leader of its own process group, with a time limit per check (300 seconds by default, 3,600 at most). The environment is reduced to `PATH`, `HOME`, `USER`, `LOGNAME`, `TMPDIR`, `TZ` and the locale variables, so no key or token in the service's environment reaches a check. Exit 0 within the limit passes; anything else fails. The evidence is the exit status, the duration, and the size, digest and last 2,000 characters of the output.
 
 **Decision (user, D6).** A command is never run again until it passes. One run per review, also when several criteria name the same check: they share the run and its evidence. A check the owner marks `unstable` runs twice; runs that disagree leave the criterion `unverified`, which blocks for a person.
 
@@ -80,15 +86,16 @@ On 2026-12-12 the user decided six questions (D1–D6 in `tasks/2026-12-12-accep
 
 - A process that a check command starts outside its process group is not stopped.
 - The warnings in a request for approval are written when the draft is proposed. When the accepted checks change afterwards, the approval is refused where it matters (see above), but the text of the waiting request is not rewritten. Rewriting it, with a new state version, is the cleaner design and is not built.
-- Only the mediated `publish` is guarded. An executor with direct access to the workspace can still change a test file, and a review does not notice it. Close this before a real executor is connected (plan §3): record the versions of the protected files at approval and compare them at review.
-- The service and the CLI trust the OS user. An executor running as that user could accept checks or approve a revision through the CLI. Close this with the first real adapter as well.
-- A command has the file access of the service's OS user; only environment variables are withheld.
+- With the wall turned off, a check's command has the file access of the service's OS user, and only environment variables are withheld.
+  > **Status: Outdated** (2026-12-30) — was: this holds always, an executor with direct access can change a test file unnoticed, and one running as the user could accept checks through the CLI; now: an executor that edits files works in a copy whose protected files are not brought in, the wall hides the project and the home from it, and a decision needs the control token, which the wall hides too ([[decisions/autonomous-delivery]]). A comparison of the protected files at review, as once planned, was not found in `src/` (searched 2026-12-30).
 - The end of a command's output is stored as evidence and sent to the executor on failure. A command that prints a secret stores it.
 - `appliesTo` and `dependsOn` are paths (a file, or a directory with everything under it). There are no patterns.
 
 ## See Also
 
 - [[decisions/finding-checks]]
+- [[decisions/worker-runs-checks]]
+- [[decisions/orders-under-way]]
 - [[decisions/autonomous-delivery]] (since 2026-12-12 a write must also land inside the deliverables)
 - [[decisions/acceptance-hardening]]
 - [[decisions/engine-and-acceptance]]

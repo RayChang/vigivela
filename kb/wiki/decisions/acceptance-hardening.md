@@ -7,12 +7,12 @@ aliases: ["acceptance check hardening", baseline]
 status: developing
 sources: [tasks/2026-12-12-acceptance-check-hardening/todo.md, "https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification/"]
 created: 2026-12-12
-updated: 2026-12-12
+updated: 2026-12-30
 ---
 
 # Acceptance guard, baseline and uncovered misses
 
-On 2026-12-12 the acceptance mechanism of [[decisions/engine-and-acceptance]] was compared with an article by the Claude Code team on how they verify agent work. The comparison gave 13 proposals; the task file `tasks/2026-12-12-acceptance-check-hardening/todo.md` lists them all with their status. The user chose to build three at once. This page records what those three decided and why. The proposals not built yet are in that task file's Open items. Later the same day the user decided the open questions; reviewing a candidate again is recorded below, and proposals 4 and 5 are on [[decisions/command-checks]].
+On 2026-12-12 the acceptance mechanism of [[decisions/engine-and-acceptance]] was compared with an article by the Claude Code team on how they verify agent work. The comparison gave 13 proposals; the task file `tasks/2026-12-12-acceptance-check-hardening/todo.md` lists them all with their status. The user chose to build three at once. This page records what those three decided and why. The proposals not built at that date are in that task file's Open items; what is open today is in `tasks/open-items.md`. Later the same day the user decided the open questions; reviewing a candidate again is recorded below, and proposals 4 and 5 are on [[decisions/command-checks]].
 
 ## What the comparison found
 
@@ -33,7 +33,7 @@ The article's points that the mechanism already met: the reviewer is not the aut
 
 **Why `return` is not guarded:** returned work gets a new attempt and a new review, so nothing is accepted on the changed files. The rejection stays bound to the versions the person was shown.
 
-**Why the automatic closure is unchanged:** with no human criterion the review closes the order in the same step that read the files. There is no waiting period in which they can change.
+**Why the automatic closure is unchanged:** with no human criterion the review closes the order in the same step that read the files. There is no waiting period in which they can change. That is so where results go straight into the project. A result on a branch waits to be taken in, and there the commit fixes its content ([[decisions/order-delivery]]).
 
 ## The tool criteria run before work, as a baseline
 
@@ -69,7 +69,7 @@ When a revision is proposed (the first approval, and a change proposed during a 
 
 - **Resolved** (2026-12-12) May one candidate be reviewed more than once? — [[decisions/acceptance-hardening]]
 - **Resolved** (2026-12-12) Where do owner-written checks live so that the executor cannot change them, and who may add a check that runs a command? — [[decisions/command-checks]]
-- **Open** (2026-12-12) How does a review notice that a protected file was changed outside the mediated write? — needs: the first real executor adapter (plan §3); see "Known limits" on [[decisions/command-checks]]
+- **Resolved** (2026-12-30) How does a review notice that a protected file was changed outside the mediated write? It is prevented and not noticed: an executor that edits files works in a copy, the import leaves out what the agreement does not deliver, and the wall keeps the project from it — [[decisions/autonomous-delivery]] ("Built: walls"). With the wall off nothing notices it.
 
 ## See Also
 

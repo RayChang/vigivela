@@ -6,7 +6,7 @@ tags: [decisions, executors, billing, containment]
 status: seedling
 sources: [tasks/2026-12-20-subscription-limit-wait/spec.md, tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-17-claude-login-renewal/design.md, tasks/2026-12-17-claude-login-renewal/todo.md, tasks/2026-12-17-live-subscription-runs/todo.md, tasks/2026-12-19-answer-shape-recovery/todo.md, tasks/2026-12-19-usage-record/spec.md, tasks/2026-12-19-live-usage-check/todo.md, tasks/2026-12-19-check-name-pattern/todo.md]
 created: 2026-12-13
-updated: 2026-12-21
+updated: 2026-12-30
 ---
 
 # Claude Code as a project's executor
@@ -15,17 +15,17 @@ Stage 4 of autonomous delivery ([[decisions/autonomous-delivery]]) connects real
 
 ## The order of the slices
 
-Claude Code with the wall off comes first, then the new wall engine, then the model API, then the billing and recovery drills. The wall in force has no network and the agent calls its model itself, so the agent cannot run behind it. The largest unknown was whether a real agent fills the product's records in the agreed shape, and that could be learned at once where a person decides every gate. Rejected: building the wall engine first, which would have delayed that answer behind the larger piece of work.
+Claude Code with the wall off comes first, then the new wall engine, then the model API, then the billing and recovery drills. The wall of that time had no network and the agent calls its model itself, so the agent could not run behind it; the wall with a way out came next ([[decisions/sandbox-runtime-wall]]). The largest unknown was whether a real agent fills the product's records in the agreed shape, and that could be learned at once where a person decides every gate. Rejected: building the wall engine first, which would have delayed that answer behind the larger piece of work.
 
 ## Who pays is agreed, and checked before every call
 
-The owner chooses the executor by stating the billing source the program reports (`subscription:<plan>` or `api_key:<where the key comes from>`). The choice records it. Before each call the adapter asks the program again; on another source the agent is not started and the order waits for the owner. The service reads only the names that make up the source: no account name, address or organization enters a record, and the login itself is never read or passed on. Rejected: recording whatever the program reports at the moment of the choice, which would make the choice an agreement to something the owner may not have seen.
+The owner chooses the executor by stating the billing source the program reports (`subscription:<plan>` or `api_key:<where the key comes from>`). The choice records it. Before each call the adapter asks the program again; on another source the agent is not started and the order waits for the owner. The service reads only the names that make up the source: no account name, address or organization enters a record, and the login itself is never read or passed on. Since the limit of a subscription is waited out, the field that names the account is read once more, only to make a fingerprint of it with a key kept in the state directory: a change of account ends a limit. Rejected: recording whatever the program reports at the moment of the choice, which would make the choice an agreement to something the owner may not have seen.
 
 ## What the agent is given
 
-One process per call, non-interactive, with the request on its standard input and one JSON answer in a shape the adapter supplies. The agent's own customizations are off, so what it knows of the project is what the service selected as context and what it reads there. It has reading tools at intake and reading and editing tools for the work, in the work copy, and no tool that runs a command. The limits and capabilities of a proposal are the owner's, taken from the choice; the answer's shape has no field for them. A check that runs a command is only ever the name of a registered check.
+One process per call (a second where the answer has to be corrected, below), non-interactive, with the request on its standard input and an answer in a shape the adapter supplies, read since 2026-12-21 from a stream of JSON lines. The agent's own customizations are off, so what it knows of the project is what the service selected as context and what it reads there. It has reading tools at intake and reading and editing tools for the work, in the work copy, and no tool that runs a command of its choice. The limits and capabilities of a proposal are the owner's, taken from the choice; the answer's shape has no field for them. A check that runs a command is only ever the name of a registered check.
 
-Why no command tool: with the wall off a command would run as the user with everything the user can reach. Editing tools are held to the working directory by the agent's own rules, and the import brings in only the deliverables whatever was written.
+Why no command tool: with the wall off a command would run as the user with everything the user can reach. Editing tools are held to the working directory by the agent's own rules, and the import brings in only the deliverables whatever was written. Since 0.6.0 there is one tool more, `run_check`: the service runs an accepted check by name behind a wall of its own ([[decisions/worker-runs-checks]]).
 
 ## Two reasons more for an executor to be unavailable
 
@@ -48,11 +48,11 @@ Rejected:
 
 ## The first version's live runs (2026-12-18)
 
-Step 5 of the first version ran every role on Claude Code on a subscription, under the basic policy, behind the wall, on Linux and on a Mac, from setup's own sign-in (`tasks/2026-12-17-live-subscription-runs/todo.md`). Round 2: every scenario as foreseen and a clean canary run, 29 of 29 checks on each machine, in about four minutes. Round 3: five orders six hours apart on one service, all succeeded with no sign-in between, the login renewed by itself when the token had run out. The first version's acceptance ("runs fully on a Claude Code subscription") holds on both machines; the Acme pilot is the last step.
+Step 5 of the first version ran every role on Claude Code on a subscription, under the basic policy, behind the wall, on Linux and on a Mac, from setup's own sign-in (`tasks/2026-12-17-live-subscription-runs/todo.md`). Round 2: every scenario as foreseen and a clean canary run, 29 of 29 checks on each machine, in about four minutes. Round 3: five orders six hours apart on one service, all succeeded with no sign-in between, the login renewed by itself when the token had run out. The first version's acceptance ("runs fully on a Claude Code subscription") holds on both machines; the Acme pilot was the last step and is done ([[lessons/acme-pilot]]).
 
 ## An answer out of shape is asked for once more (2026-12-19)
 
-An answer of intake or work that the service cannot read is no longer a failed call at once. The adapter runs the service's own parser on the converted answer. Where it refuses, the program is started once more in the same call: through the same wall, with no tools, the same schema and what is left of the call's time limit (at most 300 seconds). It is given the answer and the reason, and is asked for the same answer with only that corrected. The corrected answer must keep the first answer's outcome, because a run without context and tools must not turn a `change` into `done`. An answer whose outcome is not one of the step's is not corrected. Every refused answer is kept with the attempt (masked, at most 64 KiB) and shown by `vigivela status`; no judging role is given it. The judging roles and the model API's worker get no correction run yet. Source: `tasks/2026-12-19-answer-shape-recovery/todo.md`; the lesson is in [[lessons/real-executors]].
+An answer of intake or work that the service cannot read is no longer a failed call at once. The adapter runs the service's own parser on the converted answer. Where it refuses, the program is started once more in the same call: through the same wall, with no tools, the same schema and what is left of the call's time limit (at most 300 seconds). It is given the answer and the reason, and is asked for the same answer with only that corrected. The corrected answer must keep the first answer's outcome, because a run without context and tools must not turn a `change` into `done`. An answer whose outcome is not one of the step's is not corrected. Every refused answer is kept with the attempt (masked, at most 64 KiB) and shown by `vigivela status`; no judging role is given it. The judging roles have one of their own since then, which may not change a verdict or lift a failed criterion (specification, "The judging roles"); the model API's worker has none. Source: `tasks/2026-12-19-answer-shape-recovery/todo.md`; the lesson is in [[lessons/real-executors]].
 
 **The form of a check's name is in the schema (2026-12-19).** The fault that began this, `check:…` given for a registered check's name, is now stopped earlier: the name in a proposal has a `pattern` with the characters a name may have. The program checks it within the run and asks the model again, five attempts in all by its documentation; five failures end the run with `error_max_structured_output_retries`, a failed call without a correction run and without a kept answer. The correction run stays for what the schema does not say, such as a name of more than 64 characters (the length is left out because the model API may refuse a pattern with a long range) or an empty one (an agent may give it where no name is needed). Seen once with the real program and the whole schema: asked for `check:total`, the agent gave `total`, in one run of 14 390 tokens where the same request had taken two and 20 097. Source: `tasks/2026-12-19-check-name-pattern/todo.md`.
 
@@ -76,16 +76,17 @@ An order that met the five-hour or the weekly limit used up its attempts within 
 ## What stays open
 
 - The limit of a subscription is recognised by the program's error status 429. That rests on nine refusals in interactive sessions of one machine (2026-11-18 to 2026-12-13, at the five-hour and the weekly limit) and on one user's report of a run in print mode; Vigivela itself never met it.
-- Behind the wall with a way out ([[decisions/sandbox-runtime-wall]]) the agent runs no commands of its own; since 0.6.0 it may have the accepted checks run by name (`src/executor/claude-control.ts`). Its login read-only was solved by the renewal above; whether the real program renews behind Vigivela's wall day after day is a live check of step 5 of the first version ([[lessons/claude-login-renewal]]).
-- The agent is started with the service's environment. A service started from inside a coding-agent session passes that session's variables on; the live run was made without them.
+- Behind the wall with a way out ([[decisions/sandbox-runtime-wall]]) the agent runs no commands of its own; since 0.6.0 it may have the accepted checks run by name (`src/executor/claude-control.ts`). Its login read-only was solved by the renewal above; that the real program renews behind Vigivela's wall was seen in the five orders six hours apart, above ([[lessons/claude-login-renewal]]).
+- With the wall off the agent is started with the service's environment; behind a wall it gets the short list the wall passes on (`src/engine/wall.ts`). With the wall off, a service started from inside a coding-agent session passes that session's variables on; the live run was made without them.
 - On a Mac, a login of Vigivela's own outside the service's home cannot be written beside by the agent, because the Mac wall moves only directories of the home into the process's own home ([[lessons/claude-login-renewal]]). The default place is in the home. The ways and the recommendation are open item 3 of `tasks/2026-12-17-claude-login-renewal/todo.md`: the wall moves such a directory too. That changes a rule of the Mac wall, so it waits for the user.
 
 ## Open Questions
 
-- **Answered** (2026-12-17) How a subscription's login stays alive for the agent behind the wall: the unmodified program renews it before each walled run, in a narrow wall of its own, on a login of Vigivela's own (above). The trials that found the way are on [[lessons/subscription-login]].
+- **Resolved** (2026-12-17) How a subscription's login stays alive for the agent behind the wall: the unmodified program renews it before each walled run, in a narrow wall of its own, on a login of Vigivela's own — [[decisions/claude-code-executor]] (the section "A login of Vigivela's own, renewed before each walled run"); the trials that found the way are on [[lessons/subscription-login]]
 
 ## See also
 
+- [[decisions/worker-runs-checks]]
 - [[decisions/autonomous-delivery]]
 - [[decisions/sandbox-runtime-wall]]
 - [[decisions/model-api-executor]]

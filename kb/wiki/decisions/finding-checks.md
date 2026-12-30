@@ -6,7 +6,7 @@ tags: [decisions, acceptance, verification, setup]
 status: seedling
 sources: [tasks/2026-12-29-find-project-checks/design.md, tasks/2026-12-29-find-project-checks/cove.md, tasks/2026-12-29-find-project-checks/trials/results.md]
 created: 2026-12-29
-updated: 2026-12-29
+updated: 2026-12-30
 ---
 
 # Finding a project's checks
@@ -15,7 +15,15 @@ An owner who does not write code cannot write `.vigivela/checks.json`, and witho
 
 ## The proof is the run, not the words
 
-What a script is called or holds proves nothing in either direction: a `build` runs `wrangler deploy --dry-run`, a lint names a directory that sounds like a migration. A first finder that left such scripts out lost the lint of a real project. So the finder proposes by where a command stands (what the CI runs comes first), and the wall is what protects the owner while it is tried: no network, and a tree of its own.
+What a script holds does not show whether it is harmful: a `build` runs `wrangler deploy --dry-run`, a lint names a directory that sounds like a migration. A first finder that left such scripts out lost the lint of a real project. So the finder proposes by where a command stands (what the CI runs comes first), and the wall is what protects the owner while it is tried: no network, and a tree of its own.
+
+Names and flags are read for something else: whether a command is a check at all. One that by its name or its flags does not end, changes files or cannot fail (`--watch`, `--fix`, `|| true`) is left out and named with the reason (`src/project/find-checks.ts`).
+
+## Tried where an order would run it
+
+A command is tried in a tree made as an order's is. In the owner's own directory one project's format check named 85 files, and in such a tree 1. It sees the files read-only first and gets a copy it may write to only if that failed, so a check that needs to write is told by the trial (`src/engine/trying.ts`).
+
+Between the list and the trying a script may change. The digest of the list the owner saw is compared again before anything runs (`src/service/checks-found.ts`).
 
 ## One question for two things
 
@@ -29,6 +37,8 @@ A check that is left out because an order touched "other" files is how a fault g
 
 A program cannot tell a fault of the project from something missing on the machine. So a command that failed is only told, or made an order with the check as its criterion and on no other order.
 
+A check that waits for its repair is told by having no paths and by Vigivela's own sentence as its description (`waitsForRepair`, `src/project/found-checks.ts`). Changing those sentences (`SAID`) makes the ones already written into projects look like the owner's.
+
 ## An emptied script
 
 A check that runs `bun run test` proves nothing once an order wrote `"test": "true"`, and comparing that one script is not enough, because it calls others and package managers run `pre…` and `post…` scripts by themselves. All scripts are compared, and what differs is a criterion of its own, `check:SCRIPTS`. Two other ways were left:
@@ -41,3 +51,4 @@ A check that runs `bun run test` proves nothing once an order wrote `"test": "tr
 - [[decisions/command-checks]]
 - [[decisions/worker-runs-checks]]
 - [[decisions/sandbox-runtime-wall]]
+- [[lessons/checks-behind-the-wall]]

@@ -6,7 +6,7 @@ tags: [decisions, interface, security]
 status: seedling
 sources: [tasks/2026-12-29-web-dashboard/design.md, tasks/2026-12-29-web-dashboard/check.md, tasks/2026-12-29-web-dashboard/trials/results.md]
 created: 2026-12-29
-updated: 2026-12-29
+updated: 2026-12-30
 ---
 
 # The page in the browser
@@ -21,20 +21,31 @@ Where no sandbox wall is in force the page only reads: an agent without a wall i
 
 ## It decides, and it places no orders
 
-An answer, an approval, a return, adding and removing a project are taken on the page as by the command, and the journal names the page as the caller. Placing an order stays in the conversation, where what is unclear is asked.
+An answer, an approval, a return, adding and removing a project are taken on the page as by the command, and so are the choice of the AI, the checks, the rules and a few settings of the machine (`PAGE_ACTS`, `src/core/protocol.ts`). The journal names the page as the caller. A click on what has changed meanwhile is refused by the state version, as for the command. Placing an order stays in the conversation, where what is unclear is asked.
+
+Every cause an order can wait for has a type and a sentence on the page (`src/core/causes.ts`): one that is added without a sentence does not compile.
+
+## `gh` and `glab` are proposed where they would work
+
+Installed, logged in, and for the host of the remote. `glab` is asked for the token it has stored and not for its status, because the status calls the service and can take half a minute (`src/engine/programs.ts`). The token is looked at no further and kept nowhere.
+
+A folder is chosen in a chooser of the page's own: the browser's gives no path, and hands over every file in the folder.
 
 ## Removing a project deletes
 
 The user's own decision, against the habit of archiving: the project goes with every order, and one line stays in the journal (which account, when, how many orders; no name and no path). An order placed while the removal runs is refused. Before that a second reader showed that such an order was deleted without a word.
 
-The warning names the requests that are still open at the remote. A request is known by its address, not by its branch: a series may have had one that was closed and another after it.
+A row in `removals` stands from the owner's yes until nothing is left, and the guards against deleting let go only for a project that has one, so a removal cut short by a crash is finished at the next start. The rows go in one transaction, then the files, then the free pages of the database, or the text of the orders would stay on the disk. `test/unit/removals.test.ts` asks the database for its tables, so a new one cannot be forgotten. The key folder of the removed project stays with its owner and stays hidden from every worker.
+
+The warning counts the requests that are still open at the remote. A request is known by its address, not by its branch: a series may have had one that was closed and another after it.
 
 ## Cost is a conversion
 
-Tokens are shown at list prices to compare by. A subscription is billed otherwise, so the page says that it is no bill, and gives a range where something the price depends on is not on record (the length of each request, how long the cache was written for).
+The figure is the program's own where it gives one, else the tokens at list prices (`priceOf`, `src/core/prices.ts`). A subscription is billed otherwise, so the page says that it is no bill, and gives a range where something the price depends on is not on record (the length of each request, how long the cache was written for).
 
 ## See Also
 
+- [[lessons/dashboard]]
 - [[product/product-scope]]
 - [[decisions/finding-checks]]
 - [[decisions/sandbox-runtime-wall]]

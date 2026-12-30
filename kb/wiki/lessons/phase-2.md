@@ -6,7 +6,7 @@ tags: [lessons, testing, langgraph]
 status: seedling
 sources: [tasks/2026-12-11-m1-phase-2/todo.md]
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-30
 ---
 
 # Phase 2 implementation lessons
@@ -59,7 +59,7 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 
 - **Failure mode.** The service stopped leftover executor processes in `recover()`, after the socket already accepted requests. A decision arriving in that window could start a step beside the old process.
 - **Signal.** The independent verifier read the startup order in `src/service/server.ts`.
-- **Tripwire.** Work that must finish before requests are served runs before `Bun.serve`. The restart drill asserts that the leftover is gone as soon as the service reports ready, using a process that ignores SIGTERM so that stopping takes time (mutation M32).
+- **Tripwire.** Work that must finish before requests are served runs before the socket listens (`Bun.listen` in `src/service/server.ts`; `Bun.serve` until protocol 2). The restart drill asserts that the leftover is gone as soon as the service reports ready, using a process that ignores SIGTERM so that stopping takes time (mutation M32).
 
 ## A test executor did the service's job
 

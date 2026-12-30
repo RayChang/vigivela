@@ -6,7 +6,7 @@ tags: [lessons, claude-code, login, containment, testing, delegation]
 status: seedling
 sources: [tasks/2026-12-17-claude-login-renewal/todo.md, tasks/2026-12-17-claude-login-renewal/design.md, tasks/2026-12-17-claude-login-renewal/dispatch.md, tasks/2026-12-17-live-subscription-runs/todo.md]
 created: 2026-12-17
-updated: 2026-12-18
+updated: 2026-12-30
 ---
 
 # Claude Code login renewal lessons
@@ -67,6 +67,12 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** The plan of trial 4 scheduled its natural B2 twelve hours after a renewal, to be sure the access token had run out by itself, and the drills of the hand-made expiry could not say how long a real one lasts. Waiting for the run-out cost a day of the plan.
 - **Signal.** The live runs of step 5 of the first version (`tasks/2026-12-17-live-subscription-runs/todo.md`) saw it four times without trying: a token was still `current` six hours after its renewal and had run out twelve hours after, every time, and one ran out within 9.6 hours. So it lives between 6 and 9.6 hours. The renewal before every run took about 0.7 s and no tokens when the token was current, and about 1.2 to 1.6 s when it renewed.
 - **Tripwire.** The day-long drill (`scripts/live-roles.ts --rounds 5 --every 6h`) has the check "at least one renewal after the first round ended renewed", and its record keeps each renewal's time and outcome, so a change in the token's life shows there.
+
+## A Ctrl+C seen a moment too late left the login reserved
+
+- **Failure mode.** The terminal sends Ctrl+C to `vigivela login` and to the program's own sign-in alike. On a busy machine the command saw the sign-in end first, gave the reservation up as "did not finish", and the late signal found nothing to give up, said "Nothing was changed" and ended the command before the service had the cancel.
+- **Signal.** One failure in a whole run under load. The cause was read from the code; the race itself was not reproduced, its extreme was.
+- **Tripwire.** A reservation is given up once, and whoever asks second waits for the first answer (`giveUpOnce`, `src/cli/login.ts`; `test/unit/login-exchange.test.ts`). A sign-in ended by the signal is a break-off, whichever is seen first.
 
 ## See also
 

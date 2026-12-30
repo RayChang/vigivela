@@ -6,7 +6,7 @@ tags: [lessons, execution, testing]
 status: seedling
 sources: [tasks/2026-12-12-ladder-without-model/todo.md]
 created: 2026-12-12
-updated: 2026-12-12
+updated: 2026-12-30
 ---
 
 # Ladder without a model lessons
@@ -41,7 +41,7 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 
 - **Failure mode.** The service may retry a failed call by itself only where rules give it that gate and a wall is in force. Both were checked when the retry was scheduled. The retry is kept across a restart, and a restart can change both: a service that came back with the wall off still made the retry it had scheduled before. The same record also carried the promised time inside the stored waiting reason, where it would have stayed after the promise was withdrawn.
 - **Signal.** The independent read-only check of the diff, which asked for each automatic act where its permission is read. The restart drill kept the same environment on both sides of the restart, so it could not see it.
-- **Tripwire.** `test/integration/drill-ladder.test.ts`, "a retry that was pending is withdrawn when the service comes back without a wall, or without the rules" (it failed with `closed` where `waiting_for_retry` was expected). For every act that is scheduled now and carried out later, read its permission again where it is carried out, and change something across the restart in the drill. Text that states a promise belongs with the record of the promise, so that it goes when the promise goes.
+- **Tripwire.** `test/integration/drill-ladder.test.ts`, "a retry that was pending is withdrawn when the service comes back without a wall, or when the owner takes the gate back" (it failed with `closed` where `waiting_for_retry` was expected). For every act that is scheduled now and carried out later, read its permission again where it is carried out, and change something across the restart in the drill. Text that states a promise belongs with the record of the promise, so that it goes when the promise goes.
 
 ## A finding rated low by reading took the service down in a drill
 

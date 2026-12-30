@@ -6,7 +6,7 @@ tags: [lessons, authorization, testing]
 status: seedling
 sources: [tasks/2026-12-12-policy-and-rules/todo.md, tasks/2026-12-21-accept-new-basic-policy/todo.md]
 created: 2026-12-12
-updated: 2026-12-21
+updated: 2026-12-30
 ---
 
 # Policy and rules lessons
@@ -15,15 +15,16 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 
 ## Three drills timed out, and each cause was in the drill
 
-- **Failure mode.** Three new drills ended with "Timed out … waiting for closure". The causes were three different mistakes in the drills, none in the code under test. A standing check tested one file (`docs/a.md`) while other orders in the same drill delivered other files, so their reviews failed. An attempt limit of 2 was used up by two change requests, because a change request uses an attempt. A scripted scenario had no step for the second call of a revision after a returned change, because the n-th call uses step n.
+- **Failure mode.** Three new drills ended with "Timed out … waiting for closure". The causes were three different mistakes in the drills, none in the code under test. A standing check tested one file (`docs/a.md`) while other orders in the same drill delivered other files, so their reviews failed. An attempt limit of 2 was used up by two change requests, because a change request used an attempt then. A scripted scenario had no step for the second call of a revision after a returned change, because the n-th call uses step n.
 - **Signal.** The timeout itself says only what was waited for. A throwaway test outside the repository that ran the same scenario and printed the order's status and events showed the real stop in each case within minutes.
-- **Tripwire.** When a drill times out waiting for a state, read the order's status and events before reading the code: the stop is recorded there. In fixtures, a standing check tests what every order of the drill delivers (`test -d docs`, not one file). A drill that requests n changes needs `maxAttempts` of at least n + 1 (`test/integration/drill-policy.test.ts`, "the caps on changes"); `test/integration/drill-revision.test.ts`, "attempt limits count across revisions", fails if that rule changes.
+- **Tripwire.** When a drill times out waiting for a state, read the order's status and events before reading the code: the stop is recorded there. In fixtures, a standing check tests what every order of the drill delivers (`test -d docs`, not one file). What counts against the attempt limit is read from `countAttempts` (`src/engine/claims.ts`) and not remembered; `test/integration/drill-revision.test.ts`, "attempt limits count across revisions, and a request for another agreement uses none of them", fails if the rule changes.
+  > **Status: Outdated** (2026-12-30) — was: a drill that requests n changes needs `maxAttempts` of at least n + 1; now: the first three requests that hand nothing in use no attempt, since 0.5.3.
 
 ## An expectation was written before the rule it rested on was read
 
 - **Failure mode.** A drill expected the service to refuse a widening because "no check reads the added deliverable", in a project whose standing check applies to the whole folder. The baseline counts such a check as reading everything in the folder, so the change was allowed. The drill's expectation contradicted a rule that already existed.
 - **Signal.** The drill received a new revision where it waited for a pending decision.
-- **Tripwire.** `test/unit/policy.test.ts`, "a change the rules allow, and the ones they give to a person": both sides are asserted, with and without a standing check that applies to the folder. The rule is recorded as decision P20 of the task file and is an open item for the user, because the blind judge had pointed at the same place.
+- **Tripwire.** `test/unit/baseline.test.ts`, "a deliverable is read by a check that names it or a file under it, and by nothing else", and `test/unit/policy.test.ts`, "a change inside the structure is still a person's at the floor, beyond the bounds, past a cap, or when what is added cannot be checked". The rule is decision P20 of the task file. Since 0.7.0 a check of the whole project is passed over: it does not show that it reads a certain file (`src/engine/checks.ts`).
 
 ## A table of refusals covered only the refusals the author remembered
 
@@ -35,7 +36,7 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 
 - **Failure mode.** The mutation script changes one source line at a time and restores it. The session was about to end while the script was still running; had it been interrupted between a change and its restore, a deliberately broken rule would have stayed in the working tree, in a file full of other uncommitted work, with nothing to say which line it was.
 - **Signal.** Writing the handoff: "nothing is committed" and "a script is still editing these files" were true at the same time.
-- **Tripwire.** The script restores in `finally`, and has a `check` mode that passes only when every original line is found exactly once and no changed line is found. Run `check` after every run and before any commit. Better still: commit the work under test before starting a run that edits it, so `git diff` shows a leftover.
+- **Tripwire.** Such a script restores in `finally` and has a way to check that every original line is found exactly once and no changed line is found; that check runs after every run and before any commit. (The script of this stage was not kept in the repository.) Better still: commit the work under test before starting a run that edits it, so `git diff` shows a leftover.
 
 ## A scripted order that widens twice took its first step again at its third revision
 

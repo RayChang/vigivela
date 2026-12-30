@@ -6,7 +6,7 @@ tags: [lessons, pilot, acceptance, claude-code]
 status: seedling
 sources: [tasks/2026-12-19-acme-pilot/todo.md, tasks/2026-12-19-answer-shape-recovery/todo.md, tasks/2026-12-20-plain-order-status/todo.md]
 created: 2026-12-19
-updated: 2026-12-20
+updated: 2026-12-30
 ---
 
 # Acme pilot lessons
@@ -29,7 +29,7 @@ Step 6 of the first version: one order on a copy of Acme taken before a bug's hi
 
 - **Failure mode.** After the return, the work call asked for a change that named a registered check by its criterion ID. The service refused the whole answer and dropped the answer and its usage. The order blocked within a minute.
 - **Signal.** The order's `executor_error`, with no usage row and no answer kept.
-- **Tripwire.** Fixed before the pilot went on: one correction run and the kept answers ([[lessons/real-executors]], [[decisions/claude-code-executor]]). The pilot's last attempt answered in shape, so the correction run is still not seen live.
+- **Tripwire.** Fixed before the pilot went on: one correction run and the kept answers ([[lessons/real-executors]], [[decisions/claude-code-executor]]). The pilot's last attempt answered in shape, so the pilot did not show the correction run; the live check of 2026-12-19 did (`tasks/2026-12-19-live-usage-check/todo.md`).
 
 ## A sentence gave a command that the command line refuses
 

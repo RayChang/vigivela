@@ -7,7 +7,7 @@ aliases: ["Mac round lessons", "sandbox-exec lessons"]
 status: seedling
 sources: [tasks/2026-12-14-mac-wall-engine/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-23-release-0.2.3/experiments/results.md]
 created: 2026-12-14
-updated: 2026-12-23
+updated: 2026-12-30
 ---
 
 # Mac wall lessons
@@ -138,7 +138,7 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 
 - **Failure mode.** When Claude Code's login is refused, the adapter's message (`src/executor/claude-code.ts`, the 401 branch) tells the owner that a login that ran out is renewed by using `claude` once as the service's user. On Linux the login is a file in any case. On a Mac Claude Code's documentation says that once the keychain is writable again it moves the credentials back the next time it writes one: a renewal outside the wall may end the file, and the walled agent then finds no login at all. On the first day a start outside the wall rewrote the file and it stayed a file; why is not known.
 - **Signal.** The message of the next-day run, read against that documentation, when the session on the Mac proposed renewing outside the wall as a way forward.
-- **Tripwire.** Advice in a message that differs by system is written and tested per system. Here it comes with the way of renewal the user chooses (open item 2 of the task file): a unit test that the message on darwin does not send the owner to run `claude` outside the wall. Not built yet; until then the open item names the correction.
+- **Tripwire.** Advice in a message that differs by system is written and tested per system. Here the advice no longer differs: since Vigivela has a login of its own, the message names `vigivela login` on both systems, and `test/unit/claude-code.test.ts` holds it to those words.
 
 ## See Also
 - [[decisions/sandbox-runtime-wall]]

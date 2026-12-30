@@ -6,7 +6,7 @@ tags: [decisions, executors, billing, containment, secrets]
 status: seedling
 sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-19-usage-record/spec.md, tasks/2026-12-20-model-api-cost-limits/spec.md]
 created: 2026-12-13
-updated: 2026-12-20
+updated: 2026-12-30
 ---
 
 # The model API as a project's executor
@@ -20,6 +20,8 @@ The route is the provider's Messages API with a loop the service runs, through t
 ## Four tools, no command
 
 The model has `list_files` and `read_file` at intake, and those with `write_file` and `compare_files` for the work. Its answer has the shape the coding agent's has, as structured output. No tool runs a command the model writes: what a command would be for is done by the service, which runs the registered checks on what was delivered. A command tool needs a time limit of its own and the rule that it is offered only where a wall is in force; it is a follow-up.
+
+> **Status: Outdated** (2026-12-30) — was: four tools, none of which has a check run; now: the worker also has `run_check`, which runs an accepted check by name (0.6.0, [[decisions/worker-runs-checks]]), and the evaluator can have commands run behind the wall where the policy allows it (stage 5, [[decisions/judging-roles]]). The worker still cannot run a command it writes itself.
 
 The model reads the project through the service, which shows what a work copy would hold and no more, so a link in the project cannot send a file of the user to the provider. The comparison is the machine's `diff`, started by the service behind the wall, and the service writes its output at the path the model named. The model does not retype a difference: one that passed through a model is no longer the tool's output.
 
@@ -45,9 +47,9 @@ Since 2026-12-20 the service alone decides whether a request is made again. The 
 
 Since 2026-12-19 a request under way when the time limit or the service ends the call also leaves a record of unknown size. Each record names the models that answered, from the attempts the provider lists; where a fallback took over and an attempt has no name, the models are unknown and not guessed. What a record holds is on [[decisions/engine-and-acceptance]].
 
-## Two executors on one machine
+## More than one executor on a machine
 
-With a second executor, the owner can change who works a project while orders are under way. An authorization names the executor it was given for. An order authorized for one is not started while another is chosen: it stays queued, says why, and goes on by itself when its executor is chosen again. An order that has no authorization yet goes on with the executor chosen now. Why: with another executor someone else may pay, and the plan says a change of billing source needs authorization. When the agent's quota is used up, nothing falls back to the model API: the order waits, and the key is not even read. Rejected for now: a decision that authorizes the same agreement again for the new executor; the owner cancels and submits again.
+With a second executor (and since 0.2.0 a third, Codex CLI), the owner can change who works a project while orders are under way. An authorization names the executor it was given for. An order authorized for one is not started while another is chosen: it stays queued, says why, and goes on by itself when its executor is chosen again. An order that has no authorization yet goes on with the executor chosen now. Why: with another executor someone else may pay, and the plan says a change of billing source needs authorization. When the agent's quota is used up, nothing falls back to the model API: the order waits, and the key is not even read. Rejected for now: a decision that authorizes the same agreement again for the new executor; the owner cancels and submits again.
 
 A call that a restart finds cut short is recorded as one call of unknown size. The agent reports what it used only when it ends, and a request to the model that had not returned reported nothing, so without the record an order's total would be a sum that leaves a paid call out.
 

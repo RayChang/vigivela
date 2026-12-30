@@ -7,7 +7,7 @@ aliases: ["Login renewal lessons"]
 status: seedling
 sources: [tasks/2026-12-16-subscription-login-renewal/todo.md, tasks/2026-12-16-first-version/todo.md]
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-30
 ---
 
 # Subscription login lessons
@@ -24,7 +24,7 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 
 - **Failure mode.** With an empty `CLAUDE_CONFIG_DIR`, `claude auth status` answered `loggedIn: true` (`authMethod: oauth_token`). The program had fallen back on `~/.config/anthropic`, the sign-in of Anthropic's `ant` command line, which bills a Console organization. It reads that directory even when its own directory holds a login. A wall that leaves it visible hides a missing subscription login behind a paid one.
 - **Signal.** The self-test of trial 1's wall, before any login was used: "logged in" from a directory that held nothing. Refusing reads one directory at a time found the source; the file was not opened.
-- **Tripwire.** A wall around Claude Code hides `~/.config/anthropic`, and a self-test with an empty directory must answer "not logged in" before the wall is used. Vigivela's own walls show nothing of the home but the login file; with the wall off nothing stands in the way (an open item of the task file).
+- **Tripwire.** A wall around Claude Code hides `~/.config/anthropic`, and a self-test with an empty directory must answer "not logged in" before the wall is used. Vigivela's own walls show nothing of the home but the login file; with the wall off nothing stands in the way, and `vigivela doctor` names such a sign-in for attention (`antFinding`, `src/service/doctor.ts`).
 
 ## A renewal call wrote the account's skills into the login's directory and ran without its lock
 

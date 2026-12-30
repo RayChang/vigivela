@@ -1,10 +1,10 @@
 # Vigivela Wiki — Index
 
-> Auto-maintained. Last updated: 2026-12-20
+> Auto-maintained. Last updated: 2026-12-30
 
 ## root
 
-- [[overview|Vigivela knowledge base overview]] — How the product connects requests, orders, reports, acceptance evidence, and recovery tied to a specific revision.
+- [[overview|Vigivela knowledge base overview]] — What Vigivela is as of 0.8.2: how an order runs from the request to the merge, what keeps it honest without a person, and which page tells each part.
 
 ## product
 
@@ -21,7 +21,7 @@
 
 ## integrations
 
-- [[integrations/execution-routes|Work sources and executors]] — Several interfaces can submit an order. Project authorization, available capabilities, and budget determine how it can run.
+- [[integrations/execution-routes|Work sources and executors]] — Where orders come from, and the three executors of which a project chooses one: Claude Code, Codex CLI or the model API.
 
 ## decisions
 
@@ -30,10 +30,10 @@
 - [[decisions/engine-and-acceptance|Order engine, claims and independent acceptance]] — Phase 2 engine: SQLite is official, claims are fenced, proposed changes open a new revision, executor processes are stopped, and the service checks artifacts itself.
 - [[decisions/acceptance-hardening|Acceptance guard, baseline and uncovered misses]] — A person's acceptance is refused when a reviewed file changed; tool criteria run before work as a baseline; a missed defect may name no criterion.
 - [[decisions/command-checks|Checks that run a command, standing checks and protected files]] — The owner registers commands and accepts them by digest; the service runs them once per review, attaches standing checks by the deliverables and guards the files they rest on.
-- [[decisions/autonomous-delivery|Autonomous delivery, strict scope and the work copy]] — A person is the last resort while an order is worked. Executors write only what the work order delivers; one that edits files itself works in a copy the service imports from, and every process the service starts for it runs behind a wall.
-- [[decisions/sandbox-runtime-wall|The wall with a way out (sandbox runtime)]] — The default wall engine: it hides what the bubblewrap wall hides and lets a process reach the hosts its adapter names; the agent behind it finds its login read-only and runs no commands of its own.
+- [[decisions/autonomous-delivery|Autonomous delivery, strict scope and the work copy]] — A person is the last resort while an order is worked. Executors write only what the order delivers, in a copy, behind a wall; the owner's rules decide what needs no person.
+- [[decisions/sandbox-runtime-wall|The wall with a way out (sandbox runtime)]] — The default wall engine: it hides what the bubblewrap wall hides and lets a process reach only the hosts its adapter names, on Linux and on a Mac.
 - [[decisions/claude-code-executor|Claude Code as a project's executor]] — Chosen per project with an agreed billing source, started once per call with its own customizations off, and never behind a wall that cannot give it its hosts.
-- [[decisions/model-api-executor|The model API as a project's executor]] — The service calls the model outside the wall and carries out what it asks for through its own checks; the key is a reference read at each call, who pays includes the address called, and an authorization does not carry over to another executor.
+- [[decisions/model-api-executor|The model API as a project's executor]] — The service calls the model outside the wall and carries out what it asks for through its own checks; the key is a reference, and an authorization holds for one executor only.
 - [[decisions/key-stores|Where a key is kept]] — A key stays where its owner keeps it and the service holds a reference: no store is required over another, and the directory of the project's key file is kept from every executor.
 - [[decisions/judging-roles|The judging roles (resolver, evaluator, arbiter)]] — Stage 5 gives three gates to roles that judge: each is a separate call, the service checks what it returns, and a person stays the fallback.
 - [[decisions/machine-setup|Setting up a machine (setup, doctor, the try-out)]] — What is true of a machine is settled once and kept as machine settings with their history; the payer is always the owner's word, and a default is saved only after a try-out answered or was declined.
@@ -41,6 +41,11 @@
 - [[decisions/finding-checks|Finding a project's checks]] — Vigivela proposes checks from the CI and the scripts, runs them once at the owner's word and accepts those that pass; an emptied script is a criterion of its own.
 - [[decisions/dashboard|The page in the browser]] — The service serves a page on its own machine; why a key in memory lets a browser in, what the page may decide, why removing a project deletes its orders, and that cost is a conversion.
 - [[decisions/orders-that-stop|What real orders showed, and what a call is told]] — Skills are named and opened when needed, questions have an allowance of their own, ready is not in need, a copy takes short turns, and what a check hides stays out of every output
+- [[decisions/orders-under-way|What reaches an order that is under way]] — A check accepted later is added beside the agreement, one that writes runs in a copy, packages are compared with the lock file, and a busy service is waited for.
+- [[decisions/order-delivery|From an order to a request that the owner merges]] — Each order has a worktree and a branch, is sent with plain git, and is seen as merged by its content; secrets and pipelines are looked at before anything leaves.
+- [[decisions/delivering-by-itself|Delivering with nobody asked]] — One switch; what makes it bearable is a second look at every order, evaluators that passed a trial, and saying plainly what was not confirmed.
+- [[decisions/order-series|Orders that belong together]] — Orders say what they depend on and come out as one line of commits and one request; why no directory is shared and no merge commit is made.
+- [[decisions/agent-order-skill|Placing orders from a conversation]] — `vigivela skill` lets Claude Code and Codex CLI place orders at the user's word; orders are in English, and no worker sees the skill.
 - [[decisions/owner-notices|Telling the owner that an order waits]] — A command that ends when an order waits serves everybody; a program the owner names is run once for each wait, told only fixed sentences, and can change nothing.
 
 ## lessons
@@ -63,6 +68,10 @@
 - [[lessons/subscription-login|Subscription login lessons]] — Pitfalls found while finding out how Claude Code's subscription login can stay alive behind the wall, each with its signal and a tripwire.
 - [[lessons/owner-notices|Owner notices lessons]] — Pitfalls found while telling the owner of a waiting order and handing them one that an error stopped, each with its signal and a tripwire.
 - [[lessons/sending-results|Sending results lessons]] — Pitfalls found where an accepted result is committed, searched for secrets and sent, each with its signal and a tripwire.
+- [[lessons/order-series|Order series lessons]] — Pitfalls found where the results of several orders are put on top of each other, each with its signal and a tripwire.
+- [[lessons/checks-behind-the-wall|Checks behind the wall lessons]] — Pitfalls found where a project's checks are found, tried and told of behind the wall, each with its signal and a tripwire.
+- [[lessons/dashboard|The page in the browser lessons]] — Pitfalls found while the service learned to serve a page and the page learned to add projects, each with its signal and a tripwire.
+- [[lessons/test-machines|The suite and its machines lessons]] — What made the tests slow or red without a fault of the program, each with its signal and a tripwire.
 
 ## Sources (4)
 
@@ -72,4 +81,4 @@
 - [[summaries/vigivela-understanding]] — An early explainer that follows one order from intake to closure.
 
 ---
-**Total: 13 pages**
+**Total: 50 pages**

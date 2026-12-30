@@ -6,7 +6,7 @@ tags: [lessons, testing, delegation, containment]
 status: seedling
 sources: [tasks/2026-12-14-judging-roles/todo.md, tasks/2026-12-14-judging-roles/dispatch.md, tasks/2026-12-15-judging-roles-mac-round/todo.md, tasks/2026-12-15-judging-roles-live-findings/todo.md]
 created: 2026-12-15
-updated: 2026-12-20
+updated: 2026-12-30
 ---
 
 # Judging roles lessons
@@ -173,7 +173,7 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 
 - **Failure mode (kept from happening).** The provider refuses a request whose answer schema has more than 24 optional properties or more than 16 with a union type. A stand-in takes any schema, so one field too many would have kept every test green and failed every call of a role at the provider.
 - **Signal.** Reading the provider's page while reviewing the new schemas; the largest has 12 and 1.
-- **Tripwire.** `test/unit/role-schemas.test.ts` counts both for every schema the service sends and holds them to the limits, and asserts that no tool is declared strict (a strict tool's schema counts too). What only the real service enforces is written down as a test of the numbers the moment it is read.
+- **Tripwire.** `test/unit/role-schemas.test.ts` counts both for every schema the service sends and holds them to the limits; `test/unit/model-api.test.ts` asserts that no tool is declared strict (a strict tool's schema counts too). What only the real service enforces is written down as a test of the numbers the moment it is read.
 
 ## A brief that stated a fact and left out what follows from it
 

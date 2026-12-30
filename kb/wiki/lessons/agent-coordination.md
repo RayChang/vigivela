@@ -6,7 +6,7 @@ tags: [lessons, delegation, mac, reporting]
 status: seedling
 sources: [tasks/2026-12-23-release-0.2.0/todo.md, tasks/2026-12-23-release-codex/todo.md, tasks/2026-12-17-basic-policy-roles/todo.md, tasks/2026-12-14-machine-setup/todo.md, tasks/2026-12-19-live-usage-check/todo.md, tasks/open-items.md, tasks/2026-12-21-basic-policy-token-limits/todo.md, tasks/2026-12-23-codex-live-faults/todo.md]
 created: 2026-12-17
-updated: 2026-12-23
+updated: 2026-12-30
 ---
 
 # Agent coordination lessons
@@ -45,7 +45,7 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 
 ## A drill run without the suite's time limit failed as if the product had
 
-- **Failure mode.** Asked to run only the drills a task names, the session ran `bun test <files>` and not the suite's own command, which gives each test 30 seconds (`bun test --timeout 30000`, `package.json`). A drill of the stand-in of Claude Code took 5.09 seconds, was cut off at Bun's default of 5, and went on after its service was stopped: it failed with "No vigivela service answers", an error that reads like a fault of the product.
+- **Failure mode.** Asked to run only the drills a task names, the session ran `bun test <files>` and not the suite's own command, which gives each test 30 seconds (`bun test --timeout 30000`, now in `scripts/test-suite.ts`). A drill of the stand-in of Claude Code took 5.09 seconds, was cut off at Bun's default of 5, and went on after its service was stopped: it failed with "No vigivela service answers", an error that reads like a fault of the product.
 - **Signal.** The time beside the failure was just over 5000 ms, and the error came as an "Unhandled error between tests" after the test had ended. With `--timeout 30000` the same files passed, 60 of 60 (`tasks/2026-12-21-basic-policy-token-limits/todo.md`).
 - **Tripwire.** A test file run on its own is run with the suite's limit: `bun test --timeout 30000 <files>`. A failure near 5000 ms, or one reported between tests, is first checked against the time limit, before any hypothesis about the product.
 - **Repeated on 2026-12-23.** The sentence above did not stop it: a run of four test files without the limit timed out two drills of the Claude login exchange, and one went on to start the program from a temporary directory already removed. Bun reports that as `ENOENT ... posix_spawn '<program>'`, naming the program, not the missing directory. `test/helpers/isolate-home.ts` now calls `setDefaultTimeout(30_000)`, but that holds only for a run of one file: Bun resets it between files, and a 5.5 s probe run after `test/unit/executors.test.ts` was still cut at 5 s, while `vi.setConfig` is refused and a test cannot see the command's `--timeout`. A run of several files still needs `bun test --timeout 30000 <files>`; a failure near 5000 ms is checked against the limit first.

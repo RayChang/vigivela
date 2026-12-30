@@ -6,7 +6,7 @@ tags: [lessons, executors, testing]
 status: seedling
 sources: [tasks/2026-12-12-real-executors/todo.md, tasks/2026-12-14-flaky-lock-and-bridge-tests/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-14-openai-executor/todo.md, tasks/2026-12-15-openai-dropped-connection/todo.md, tasks/2026-12-19-answer-shape-recovery/todo.md, tasks/2026-12-19-usage-record/todo.md, tasks/2026-12-19-slow-answer-masking/todo.md, tasks/2026-12-23-codex-live-qualification/todo.md, tasks/2026-12-23-codex-live-faults/todo.md, tasks/2026-12-24-codex-minimum-version/todo.md]
 created: 2026-12-13
-updated: 2026-12-24
+updated: 2026-12-30
 ---
 
 # Real executor lessons
@@ -17,7 +17,7 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 
 - **Failure mode.** The user was told that the wall for the Mac could wait while real executors were connected. The wall in force gives a process no network, and a coding agent calls its model itself, so behind that wall the agent cannot run at all. The first slice therefore runs the agent with the wall off, where every gate is a person's, and the new wall engine became the second slice.
 - **Signal.** Reading the specification's "What the wall does not do" while planning the slice, before any code.
-- **Tripwire.** Before saying that two stages are independent, name what each one's process needs from the other (network, files, login). The drill "with a wall that gives no network the agent is not started" (`test/integration/drill-claude-code.test.ts`) fails the day an agent is started behind a wall that cannot give it its hosts.
+- **Tripwire.** Before saying that two stages are independent, name what each one's process needs from the other (network, files, login). The drill "behind a wall that gives no network the agent is not started, and the order says why" (`test/integration/drill-claude-code.test.ts`) fails the day an agent is started behind a wall that cannot give it its hosts.
 
 ## The agent refuses to write under a directory named `.claude`
 
@@ -29,7 +29,7 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 
 - **Failure mode.** With `ANTHROPIC_API_KEY` set, the program bills that key and no longer the subscription login. A service started from a shell that happens to hold the variable would spend money the owner never agreed to.
 - **Signal.** `claude auth status` with a made-up value in the variable reported `api_key` and the variable's name, with no model call made.
-- **Tripwire.** The owner states the billing source when choosing the executor, and each call compares before the agent is started (drill "a changed billing source starts no agent until the owner agrees").
+- **Tripwire.** The owner states the billing source when choosing the executor, and each call compares before the agent is started (drill "a billing source other than the one the owner agreed to starts no agent; the order waits until it is back or agreed to").
 
 ## Twice a drill timed out because the stand-in picked the wrong step
 
@@ -119,7 +119,7 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 
 - **Failure mode.** The client was given the key and the address in code, which stops it reading a key or an address from the environment. It still read two other variables of the service: one adds headers to every request, and an `Authorization` among them replaced the key the owner chose; the other sets a log level, and at its most detailed the client wrote every request, the project's text included, to the service's output.
 - **Signal.** Reading the client's constructor while writing the drill "a key among the service's variables is not used", then an experiment against a listener on the loopback.
-- **Tripwire.** The drill "the key is a reference everywhere but in one header" (`test/integration/drill-model-api.test.ts`) starts the service with both variables set and expects the stored key at the listener and no request in the service's output. Before adopting a client of a provider, read what its constructor takes from the environment, not only what its documentation lists.
+- **Tripwire.** The drill "the key is a reference everywhere but in one request header" (`test/integration/drill-model-api.test.ts`) starts the service with both variables set and expects the stored key at the listener and no request in the service's output. Before adopting a client of a provider, read what its constructor takes from the environment, not only what its documentation lists.
 
 ## The header that carries the key was guessed
 

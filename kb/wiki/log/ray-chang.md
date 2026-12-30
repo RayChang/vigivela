@@ -4,6 +4,23 @@
 
 ---
 
+## [2026-12-30] verify | Drift audit: the whole wiki against the code at 0.8.2
+- Scope: every decision, contract, delivery, integration, product and lesson page. Skipped: `summaries/` (they follow the raw sources).
+- Drifts fixed, each with what it was and is on its page: autonomous-delivery (stages 4 and 5 are built; the default wall), sandbox-runtime-wall and claude-code-executor (the login is renewed; checks by name), model-api-executor (`run_check`), judging-roles (what changes where nobody is asked), engine-and-acceptance, command-checks, acceptance-hardening, runtime-and-service (protocol 2), sqlite-record, machine-setup, key-stores, order-and-report, order-lifecycle, task-acceptance, product-scope, execution-routes; and the tripwires of twelve lesson pages (renamed tests, a rule on attempts that no longer holds).
+- `overview.md` rewritten: it told the design of 2026-12-11.
+- Open questions: resolved 6 (a missing installation; attempts of a change request; remarks beside the criteria; a protected file changed at review; two that were marked "Answered"), narrowed 5, opened 1.
+- A fresh reader compared the new pages, the overview and each correction with the code: 13 sentences said too much or too little, all put right the same day.
+- Not checked: habits (what a brief says), statements of how the real agents and macOS behave at run time.
+
+## [2026-12-30] capture | What 0.3.0 to 0.8.2 decided and taught
+- Decisions (new): [[decisions/order-delivery]], [[decisions/delivering-by-itself]], [[decisions/order-series]], [[decisions/agent-order-skill]], [[decisions/orders-under-way]].
+- Lessons (new): [[lessons/order-series]], [[lessons/checks-behind-the-wall]], [[lessons/dashboard]], [[lessons/test-machines]].
+- Added to: [[decisions/orders-that-stop]] (free requests, more attempts, `--from`, the main line), [[decisions/finding-checks]], [[decisions/dashboard]], [[decisions/runtime-and-service]] (`service-address`), [[lessons/claude-login-renewal]].
+
+## [2026-12-30] lint | Health check: 0 errors, 0 warnings, 1 info
+- Mode: structural
+- Before: 4 warnings (an alias used twice, three resolved questions without a place), 3 orphans, two index lines too long.
+
 ## [2026-12-29] capture | The page in the browser
 - `decisions/dashboard.md` (new): who is let in, what the page may do, why removing deletes, and how open requests are counted.
 - `product/product-scope.md`: "a web interface is deferred" is outdated in part.

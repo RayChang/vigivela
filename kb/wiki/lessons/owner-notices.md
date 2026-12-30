@@ -6,7 +6,7 @@ tags: [lessons, notices, recovery, testing]
 status: seedling
 sources: [tasks/2026-12-20-notify-waiting-owner/spec.md, tasks/2026-12-20-notify-waiting-owner/todo.md]
 created: 2026-12-20
-updated: 2026-12-20
+updated: 2026-12-30
 ---
 
 # Owner notices lessons
@@ -29,7 +29,7 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 
 - **Failure mode.** A field was added to two public records, and the tests run before the commit were those of the code around it. The contract tests failed only in the whole suite, on both machines, about forty minutes later.
 - **Signal.** `test/contract/machine-settings.test.ts` and `setup.test.ts`: one key more than listed.
-- **Tripwire.** A change of `src/core/contracts.ts` or `src/core/protocol.ts` runs `bun test test/contract/` before the commit; it takes under ten seconds.
+- **Tripwire.** A change of `src/core/contracts.ts` or `src/core/protocol.ts` runs `bun run build && bun test --timeout 30000 test/contract/` before the commit. The build comes first because a test that starts the program refuses one older than `src/`.
 
 ## The block closed one kind of open call and not the other
 

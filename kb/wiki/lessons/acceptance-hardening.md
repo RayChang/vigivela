@@ -6,7 +6,7 @@ tags: [lessons, acceptance, testing]
 status: seedling
 sources: [tasks/2026-12-12-acceptance-check-hardening/todo.md, tasks/2026-12-12-autonomous-delivery-design/todo.md]
 created: 2026-12-12
-updated: 2026-12-12
+updated: 2026-12-30
 ---
 
 # Acceptance hardening lessons
@@ -95,13 +95,14 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 
 - **Failure mode.** In the same draft the worker set the mark "this criterion needs a person", chose the kind of block that decides who is asked, and its prose reached the arbiter inside the text of a proposed change. A policy could also switch off one item of the list that was described as impossible to switch off.
 - **Signal.** The same review, asking of every gate: who writes the value this decision reads?
-- **Tripwire.** For each input of a gate, name its writer; a value written by an executor is a claim and only routes toward a person, never away from one. The drill planned for it: a contract test that the arbiter's request has no field for text an executor wrote (design §15, stage 5).
+- **Tripwire.** For each input of a gate, name its writer; a value written by an executor is a claim and only routes toward a person, never away from one. `test/unit/roles.test.ts`, "the arbiter request has no field for text an executor wrote".
 
 ## A guard was dropped because a newer mechanism seemed to cover it
 
 - **Failure mode.** The draft removed the step of the write guard that refuses a path under a standing check the approved revision does not carry, on the ground that strict scope at import covers it. It does not: the owner can accept a new standing check after the approval, and the deliverable is then inside the scope and outside the check.
 - **Signal.** The same review, which walked the order of events (approve, then `checks accept`, then write) instead of comparing the two rules as written.
-- **Tripwire.** Before removing a guard, list the events that can happen between the decision it protects and the write, and keep a drill for each. The drill planned here: a path under a standing check accepted after the approval is left out at import (design §15, stage 1).
+- **Tripwire.** Before removing a guard, list the events that can happen between the decision it protects and the write, and keep a drill for each. `test/integration/drill-import-scope.test.ts`, "a path under a standing check that the owner accepted after the approval is brought in, and the check is run on it".
+  > **Status: Outdated** (2026-12-30) — was: such a path is left out at import; now: an order whose work is not done takes the new check over, so the file is brought in and the check runs on it (0.6.2, [[decisions/orders-under-way]]).
 
 ## See Also
 
