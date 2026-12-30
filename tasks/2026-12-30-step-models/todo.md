@@ -17,7 +17,8 @@ Asked for by the user on 2026-12-30 ("開始設計各步驟用不同模型"). Th
 - [x] Changed at the user's word the same day: a large order is worked by a stronger model or split, and the owner is told ("大型：重構、搬遷、新架構 這類的任務就提醒會用更強的模型去做或拆成小訂單"). How it was read: told before placing, no stop, a switch of its own because of the price
 - [x] The user's word on them, 2026-12-30 ("可以，預設關閉，規格書照這份草稿"), with one thing added: work starts at medium effort, gets more as the order goes, and another model last
 - [x] Changed at the user's word the same day: all levels up to `max` before another model ("「中等 → 高 → 超高 -> MAX -> Ultra」 最後才換模型", then "那最高就只到 MAX")
-- [ ] The verifier on that change
+- [x] The verifier on that change: FAIL, six findings (below); five worked in, one is the user's to decide
+- [ ] The user's word: a sixth attempt, so that the resolver is still asked (design, "Open")
 - [ ] Enter them slice by slice with the code
 - [ ] Build, after `feature/worker-makes-files` is on `develop`
 
@@ -113,3 +114,7 @@ FAIL, no serious finding, six of medium weight and three small ones; worked in a
 ## Verifier on the effort of the work (2026-12-30)
 
 FAIL, one serious finding, five of medium weight and one small; worked in and not read by it again. The serious one: the next attempt would have copied the model's name from the last, so that a switch turned off in the middle of an order was not obeyed. The record keeps the step now and the model is looked up anew. The others: what follows a stronger model that is not to be had, a fourth step, which looks are at which effort, what `medium` by name changes for whom, that this comes with the update for everybody, a twelfth sentence of the specification, and two more ways back that do not count.
+
+## Verifier on the steps up to `max` (2026-12-30)
+
+FAIL, one serious finding, three of medium weight and two small ones. The serious one: with five attempts and five rounds the attempts are used up before the resolver is asked; left to the user, with a sixth attempt recommended. Worked in and not read by it again: the steps after the stronger model's first, the effort of the second look in the draft, a number of attempts that was not named is settled at the draft and not at the choice (which also keeps three attempts under the rules of today), and the two doublings of the time limit do not add up.
