@@ -34,7 +34,18 @@ Design: `design.md`. Trials: `trials/results.md`. Branch `feature/worker-makes-f
   - [ ] 5.7 Pictures of the steps for the owner on the page of an order
 - [ ] Slices 3, 4 and 6 (see the design, "Order of work")
 
-## Results (2026-12-30, slices 1 and 2; nothing of it is merged)
+## Results (2026-12-30)
+
+**Released as 0.8.4 on the user's word ("approve 發佈 0.8.4"): slices 1, 2 and 5 but for 5.7.** The whole suite at `ec27468`, the last change before the version was entered:
+
+- Linux: exit 0, 1920 pass, 27 skipped, 0 fail, 306.9 s of 350.7 s.
+- Mac, one commit of a test earlier (`99fc1b2`): 1896 pass, 51 skipped, 0 fail, 145 s of 156.3 s. It ends red for time alone: eight files are over their own ceilings (`repository`, `remote`, `command-room`, and the drills `deliver-by-itself`, `order-request`, `order-branch`, `series`, `place-order`), the same on a quiet machine. The user was told and had it released so. Four of them run alone took what their growth explains; why they take 1.4 to 1.8 times that beside the others is open.
+
+What made Linux slow was no test: 1,202 processes that earlier runs had left (`4e70daa`). 351 s with them, 302 s without.
+
+**Not tried:** an end-to-end test of a real project outside the wall through Vigivela; the browser with Codex, with a model API, or on a Mac with a real model; a page that needs a database.
+
+**Earlier the same day:**
 
 **The whole suite with 5.1 to 5.5 and 0.8.3 merged (2026-12-30).** Linux: 1919 pass, 26 skipped, 0 fail, 355.5 s, 5 s over the ceiling of the whole run (a warning; not measured again). Mac: 1895 pass, 50 skipped, 0 fail, 130 s. It ends red there as before the change: `drill-order-branch`, `drill-series`, `repository` and the one test of `drill-find-checks` are over their own ceilings. The new files were entered in the budget after that run, and the assertion on the briefs in `model-api.test.ts` was run by itself.
 
