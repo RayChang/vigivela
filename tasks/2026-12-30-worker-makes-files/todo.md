@@ -30,7 +30,7 @@ Design: `design.md`. Trials: `trials/results.md`. Branch `feature/worker-makes-f
   - [x] 5.3 "It did not run" is told apart from "it failed": where it failed twice, it is run once more on the files from before the order. It fails there too: the owner is asked, with what the output names (a port taken, a browser or a database missing). It passes there: the worker is told. A changed script, setting or named file is shown to a person before the command runs (cause `check_changed`), and their retry counts for that very change
   - [ ] 5.4 The wording for the specification, put to the user (`spec-wording-e2e.md`)
   - [x] 5.5 P5a: a browser for the evaluator where the project has no such tests: page, browser and chrome-devtools-mcp behind one wall; for Claude Code, Codex CLI and the model API; `doctor` says what is missing
-  - [ ] 5.6 The whole way with a real model through Vigivela, on the user's word: a harder page, and one that tries to talk the evaluator into a pass
+  - [x] 5.6 The whole way with a real model through Vigivela, on the user's word: ten orders, among them a page with a login and several pages, and two that try to talk the evaluator into a pass (`live/results.md`). The five wrong results were sent back
   - [ ] 5.7 Pictures of the steps for the owner on the page of an order
 - [ ] Slices 3, 4 and 6 (see the design, "Order of work")
 
