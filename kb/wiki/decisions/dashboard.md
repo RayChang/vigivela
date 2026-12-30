@@ -4,7 +4,7 @@ summary: "The service serves a page on its own machine that shows the orders, sa
 category: decisions
 tags: [decisions, interface, security]
 status: seedling
-sources: [tasks/2026-12-29-web-dashboard/design.md, tasks/2026-12-29-web-dashboard/check.md, tasks/2026-12-29-web-dashboard/trials/results.md]
+sources: [tasks/2026-12-30-project-settings-page/todo.md, tasks/2026-12-29-web-dashboard/design.md, tasks/2026-12-29-web-dashboard/check.md, tasks/2026-12-29-web-dashboard/trials/results.md]
 created: 2026-12-29
 updated: 2026-12-30
 ---
@@ -24,6 +24,12 @@ Where no sandbox wall is in force the page only reads: an agent without a wall i
 An answer, an approval, a return, adding and removing a project are taken on the page as by the command, and so are the choice of the AI, the checks, the rules and a few settings of the machine (`PAGE_ACTS`, `src/core/protocol.ts`). The journal names the page as the caller. A click on what has changed meanwhile is refused by the state version, as for the command. Placing an order stays in the conversation, where what is unclear is asked.
 
 Every cause an order can wait for has a type and a sentence on the page (`src/core/causes.ts`): one that is added without a sentence does not compile.
+
+## A project's settings are the questions of its adding, asked again
+
+Added in 0.8.3: until then nothing on the page led to what was answered when a project was added. The page shows the same rows, filled with what is in force, and **proposes nothing**: `init` would take a document it finds, or a program that is ready, and a page that nobody touched would then have something to save. `src/web/settings/plan.ts` works out what is changed, and only that is sent, in up to three requests that stop at the first refusal.
+
+What a change does to orders under way is said beside each one, since the rules differ: where results go stays as it was when the order was placed, the program that makes the requests does not, and the number of attempts is part of what was agreed to.
 
 ## `gh` and `glab` are proposed where they would work
 

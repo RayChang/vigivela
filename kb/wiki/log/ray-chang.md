@@ -4,6 +4,10 @@
 
 ---
 
+## [2026-12-30] capture | A page for a project's settings
+- [[decisions/dashboard]]: why the page proposes nothing, and why it says what each change does to orders under way.
+- `overview.md`: as of 0.8.3.
+
 ## [2026-12-30] verify | Drift audit: the whole wiki against the code at 0.8.2
 - Scope: every decision, contract, delivery, integration, product and lesson page. Skipped: `summaries/` (they follow the raw sources).
 - Drifts fixed, each with what it was and is on its page: autonomous-delivery (stages 4 and 5 are built; the default wall), sandbox-runtime-wall and claude-code-executor (the login is renewed; checks by name), model-api-executor (`run_check`), judging-roles (what changes where nobody is asked), engine-and-acceptance, command-checks, acceptance-hardening, runtime-and-service (protocol 2), sqlite-record, machine-setup, key-stores, order-and-report, order-lifecycle, task-acceptance, product-scope, execution-routes; and the tripwires of twelve lesson pages (renamed tests, a rule on attempts that no longer holds).
