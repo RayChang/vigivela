@@ -174,3 +174,21 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - [[decisions/sandbox-runtime-wall]]
 - [[lessons/real-executors]]
 - [[lessons/isolated-work-import]]
+
+## A trial of the wall without the hidden state directory is not the product
+
+- **Failure mode.** 0.8.4 was released with `bun run` broken behind the Mac's wall. The files of a run lie in the service's state directory, which is hidden, and the directories above them answered "not there". Bun looks through the directories above its own for settings, passes over one it may not read, and gives up at one that is not there: `CouldntReadCurrentDirectory`. The trials on real projects had built the wall with nothing hidden, and the tests of the room had their project beside the state directory.
+- **Signal.** The owner's first `vigivela checks find` after the update: ten of eleven checks failed with the same words, each in the same few seconds.
+- **Tripwire.** The room in `test/unit/command-room.test.ts` has its project in the state directory and runs a script of `package.json`. A trial on a real project goes through the built `vigivela` with a state directory of its own, not through the wall alone. A directory above what is shown is closed as "not permitted", never as "not there" (`macCovers`, `macRoomRules`).
+
+## A run's files are a linked worktree, and tools look for the main one
+
+- **Failure mode.** Turborepo keeps its cache in the main worktree when it runs in a linked one, which is the owner's own checkout. The wall refused the write and the task failed.
+- **Signal.** The first real project with Turborepo, taken through the whole of `vigivela checks find`: `failed to create directory .../.turbo/cache` with the path of the project and not of the run.
+- **Tripwire.** `walledEnvironment` names a cache in the run's own temporary directory for every command (unit test in `test/unit/wall.test.ts`). When a tool writes to a path of the project itself, read its documentation on worktrees first.
+
+## A test directory with a telling name changes what tools do
+
+- **Failure mode.** Biome reported 12 warnings in a copy below `~/.cache` and none elsewhere: it passes over directories named `.cache`, so it did not see which packages the project uses. It looked like a fault of the wall.
+- **Signal.** The same commit and the same version passed on another machine; a copy in a directory named `.cache` failed there too, and one in `.hidden` did not.
+- **Tripwire.** Before a difference is laid to the wall, run the command outside the wall in the same place, and in a place shaped like the real one (`~/.local/state/vigivela/work/<run>/tree`).

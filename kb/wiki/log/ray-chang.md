@@ -4,6 +4,9 @@
 
 ---
 
+## [2026-12-30] capture | What the first real project showed after 0.8.4
+- [[lessons/mac-wall]]: three entries (a trial without the hidden state directory, linked worktrees and Turborepo's cache, a test directory named `.cache`).
+
 ## [2026-12-30] capture | What building the open room of a project's command taught
 - Pages updated: [[lessons/mac-wall]] (five entries: a pattern for services, a server and the local network, `netstat` from a compiled program, the length of the rules, a test and the owner's clipboard), [[lessons/checks-behind-the-wall]] (three: sockets in what is shown, logins by other variables, a saving that hid a flaky check)
 - Decisions: [[decisions/sandbox-runtime-wall]] (a project's command has a room of its own), [[decisions/command-checks]] (a command that fails is run once more; the rule of one run is outdated)

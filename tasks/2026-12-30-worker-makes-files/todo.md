@@ -34,6 +34,23 @@ Design: `design.md`. Trials: `trials/results.md`. Branch `feature/worker-makes-f
   - [ ] 5.7 Pictures of the steps for the owner on the page of an order
 - [ ] Slices 3, 4 and 6 (see the design, "Order of work")
 
+## After the release: 0.8.4 on a real project on a Mac (2026-12-30)
+
+The owner's first `vigivela checks find` there failed in ten of eleven checks. Two faults, both of the wall, both put right on the branch and not released:
+
+- [x] `bun run` ended with `CouldntReadCurrentDirectory` (`01a5425`). Reproduced with a small project in a hidden state directory; the room's test went red with the same words before the change
+- [x] Turborepo wrote to the project's own checkout (`01f8da2`)
+- [x] The whole of `vigivela checks find` on a copy of that project, through the built program with a state directory of its own: what passes outside the wall passes behind it. What is left is the project's: a test that depends on the version of Bun, and two that need a database
+- [ ] The whole suite on both machines with both changes
+- [ ] The user's word: a release, and one more variable in the specification's sentence on a command's environment (Acceptance and observation)
+
+Follow-ups, not begun:
+
+- `outsideEnvironment` (`src/engine/outside.ts`): outside the wall Turborepo still writes to the owner's checkout.
+- `test:db` needs a database as an end-to-end test does, and is not offered to run outside: only what is found as an end-to-end test is.
+- When every check fails with the same words, `checks find` could say so once and stop asking for an order for each.
+- A trial of a check has ten minutes. An end-to-end suite of a real project takes about nineteen.
+
 ## Results (2026-12-30)
 
 **Released as 0.8.4 on the user's word ("approve 發佈 0.8.4"): slices 1, 2 and 5 but for 5.7.** The whole suite at `ec27468`, the last change before the version was entered:
