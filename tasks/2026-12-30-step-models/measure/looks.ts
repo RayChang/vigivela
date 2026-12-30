@@ -1,7 +1,7 @@
 // Which second look an order gets, worked out with the product's own lookChoices.  Usage: bun looks.ts
 // "today" is the list the engine gives now, for the same order worked by the usual model. "then" is rule 3 of the design.
-// Exits 1 where they differ although planning has no model of its own.
-import { claudeTable, codexTable, lookChoices, type ModelTable } from '../../../src/executor/looks.ts';
+// Exits 1 where they differ although planning has no model of its own, or where the second look at a large order is weaker than its work.
+import { claudeTable, codexTable, lookChoices, weakerThanWork, type ModelTable } from '../../../src/executor/looks.ts';
 
 interface Order {
   name: string;
@@ -44,5 +44,17 @@ for (const [agent, table, list] of agents) {
     if (differs && !o.planning) bad += 1;
     console.log(`${agent} | ${o.name} | ${differs ? `today ${today} | then ${then}` : `the same: ${then}`}`);
   }
+}
+// A large order: drafted by the usual model, worked by the one a tier above. The second look must not be weaker than the work.
+for (const [agent, table, usual, stronger] of [
+  ['Claude, subscription', agents[0]![1], 'claude-opus-5-6', 'claude-fable-5-2'],
+  ['Claude, key', agents[1]![1], 'claude-opus-5-6', 'claude-fable-5-2'],
+  ['model API', agents[2]![1], 'claude-opus-5-6', 'claude-fable-5-2'],
+  ['Codex', agents[3]![1], 'gpt-6.2-sol', 'gpt-6.3-astra'],
+] as const) {
+  const first = lookChoices({ work: [usual, stronger], named: null }, table)[0]!;
+  const weaker = weakerThanWork(first.model, [usual, stronger], table);
+  if (weaker) bad += 1;
+  console.log(`${agent} | a large order | ${choices([usual, stronger], table)}${weaker ? ' | WEAKER than the work' : ''}`);
 }
 process.exit(bad === 0 ? 0 : 1);

@@ -1,6 +1,6 @@
 # Each step its own model, the work's by the order, and both looks at once
 
-Status: **agreed by the user on 2026-12-30, all three points at the end.** Item 15 of `tasks/open-items.md`. Nothing is built. Branch `docs/design-role-models`, from `develop` at `86e6a61` (0.8.3).
+Status: **agreed by the user on 2026-12-30, all three points at the end.** Changed by them the same day: a large order is worked by a stronger model or split, and they are told ("Large orders" in part C). Item 15 of `tasks/open-items.md`. Nothing is built. Branch `docs/design-role-models`, from `develop` at `86e6a61` (0.8.3).
 
 The user, 2026-12-30: "開始設計各步驟用不同模型". What led to it: judging takes about four tenths of the time the models work on an order. Later that day they named two sources for choosing the model of the work, which part C rests on: Anthropic's "Which Claude model should you build with?" (<https://claude.dev/blog/which-claude-model-should-you-build-with/>, 2026-11-09, "the article" below) and the `dispatch` skill they made from it (<https://github.com/RayChang/agent-skills>, `references/tiers.md`). The same day they had the design verified (`/cove`): against the code by a reader who had not seen it, and against outside sources. What that changed is in `todo.md`.
 
@@ -12,7 +12,7 @@ The user, 2026-12-30: "開始設計各步驟用不同模型". What led to it: ju
 |---|---|---|---|
 | A | Both looks at a result run at the same time | Shorter orders: at most 36 of 275 minutes in the orders measured | Nothing: the same two looks |
 | B | The owner may name a model for the planning, beside the work's | A stronger model where the order is decided, or less quota | Depends on what is named; the looks stay |
-| C | The work's model follows the order: clear work may go to a lighter one, and comes back to the usual one when that fails | Less quota, perhaps less time | Not known. Off until the owner turns it on; both looks stay those of today |
+| C | The work's model follows the order: clear work may go to a lighter one, and comes back to the usual one when that fails; large work may go to a stronger one, or is split | Less quota for clear orders; the model that suits it for a large one | Not known for clear orders. Each is off until the owner turns it on; no look gets weaker |
 
 **The first look gets no model of its own.** That is a step less than the item asks for, and the reasons are under "Not taken". **A model for each step mainly saves quota, and only A surely saves time.**
 
@@ -72,22 +72,22 @@ Measured: the 12 orders on this server, 2026-12-19 to 2026-12-28, all with Claud
 
 **Rules that hold whatever is named:**
 
-1. **A named model is on record and nothing takes its place unseen.** Today only the adapter of a second look does that: `ClaudeCodeExecutor` keeps `model` as its own, and forbids the program another one (`NO_OTHER_MODEL`), only where `look` is set. The adapters for the planning and for the lighter work do both too. The usual one stays as it is, so its trial and canaries stay valid.
+1. **A named model is on record and nothing takes its place unseen.** Today only the adapter of a second look does that: `ClaudeCodeExecutor` keeps `model` as its own, and forbids the program another one (`NO_OTHER_MODEL`), only where `look` is set. The adapters for the planning and for the lighter and the stronger work do both too. The usual one stays as it is, so its trial and canaries stay valid.
 2. **A model that is not to be had stops nothing.** The planning gives way to the usual model, the call that was refused uses no attempt, and the report says so. "You hit your Sonnet limit" is both a limit and a model that is not to be had; the second wins, as it does for the looks.
 3. **The second look follows from the strongest model of a list, as today** (`strongest`, `src/executor/looks.ts`). Today the list has the models that every attempt of the order reported, the draft's included, so it holds too where the owner changed `model` on the way. Two things change in it. Where planning has a model of its own, the draft's is left out: Opus that planned is not Opus that worked. Where a lighter model did work (part C), the usual model is put in, so the list never gets weaker by it.
-4. **Fable on a subscription is told before it is saved.** On Pro all of it is paid beyond the plan, and on Max what goes beyond half of the weekly limit can be. Claude Code asks nobody in a call that is not interactive. The service takes Fable by itself on no subscription; where the owner names it, for the planning or as `model`, the command and the page say this first.
+4. **Fable on a subscription is told before it is saved.** On Pro all of it is paid beyond the plan, and on Max what goes beyond half of the weekly limit can be. Claude Code asks nobody in a call that is not interactive. The service takes Fable by itself on no subscription; where the owner names it, for the planning or as `model`, or lets large orders be worked by a stronger model, the command and the page say this first.
 5. **Within one agent.** No other provider and no other agent (the user, 2026-12-23).
 
 **What takes one model for granted today** (read), and what becomes of it:
 
 | Where | Today | Then |
 |---|---|---|
-| `src/service/executors.ts` | One adapter for a project | One more for the planning and one for the lighter work, where they apply: the same settings, another model, rule 1 |
+| `src/service/executors.ts` | One adapter for a project | One more for the planning, one for the lighter and one for the stronger work, where they apply: the same settings, another model, rule 1 |
 | `attemptCircumstances` | Records the project's model for every attempt | The model that the attempt was asked for |
 | `secondLookers` | Is given the models of all attempts | Is given the list of rule 3 |
-| Settings page (`src/web/settings/plan.ts`) | Sends `model` and the limits | Sends the planning model and the switch of part C as they are kept, or a change of anything else would drop them |
-| `choiceView`, `config --json` | Tell one model | Tell the planning's and the switch as well (additive) |
-| `vigivela setup` and `init` | Compare a project's choice with the machine's by agent, model, payer and key (`projectsWithOtherChoice`, `sameChoice`); `init` may put the machine's in its place (`recordDefault`) | They compare as today, because the machine has no word on the two. Where `init` puts the machine's choice in place and the agent stays the same, the two are sent along and kept |
+| Settings page (`src/web/settings/plan.ts`) | Sends `model` and the limits | Sends the planning model and the switches of part C as they are kept, or a change of anything else would drop them |
+| `choiceView`, `config --json` | Tell one model | Tell the planning's and the switches as well (additive) |
+| `vigivela setup` and `init` | Compare a project's choice with the machine's by agent, model, payer and key (`projectsWithOtherChoice`, `sameChoice`); `init` may put the machine's in its place (`recordDefault`) | They compare as today, because the machine has no word on these. Where `init` puts the machine's choice in place and the agent stays the same, they are sent along and kept |
 
 The first look's adapter, its trial (`acceptStandingOf`) and the early trials (`tryEvaluators`) stay as they are, because the first look does.
 
@@ -99,7 +99,7 @@ The first look's adapter, its trial (`acceptStandingOf`) and the early trials (`
 
 **Both sources choose the model by the kind of work,** not by the step alone, and an order is where Vigivela knows the kind. A model fixed for a project is too strong for its small orders or too weak for its hard ones, and an owner who does not read code cannot say which an order is.
 
-**Off until the owner turns it on**, per project: "Clear orders may be worked by a lighter model" (`--lighter-work`). The usual model is then the most the work gets, as it is what the owner agreed to. The sources do not wholly agree here: the article recommends Sonnet for well-scoped everyday work, such as a feature built against a spec, but where a stronger model leads it says to keep code edits with that one. That is one more reason for "off".
+**Off until the owner turns it on**, per project: "Clear orders may be worked by a lighter model" (`--lighter-work`). With that alone the usual model is the most the work gets. The sources do not wholly agree here: the article recommends Sonnet for well-scoped everyday work, such as a feature built against a spec, but where a stronger model leads it says to keep code edits with that one. That is one more reason for "off".
 
 **The draft says of what kind the work is, with its reason.** The words are the skill's tiers:
 
@@ -107,7 +107,7 @@ The first look's adapter, its trial (`acceptStandingOf`) and the early trials (`
 |---|---|---|
 | Clear | An addition or a repair inside something that exists, the cause known, what is to be done agreed, and how one sees that it is done | One tier below the usual model: Sonnet where it is Opus, Terra where it is Sol |
 | Usual | Everything else, and whatever is in doubt | The usual model |
-| Large | A major refactor, a migration, a new architecture | The usual model. The draft says that a stronger one, or a series of smaller orders, would suit it. It is told and never taken: the skill lets no costlier model be taken unasked |
+| Large | A major refactor, a migration, a new architecture | One tier above the usual model: Fable where it is Opus, Astra where it is Sol; or split into smaller orders. See "Large orders" |
 
 - **A clear text of the order is not enough.** Both sources say so: a migration or work on speed can be written down clearly and still need the stronger model. The instructions for the draft name these, and a fault whose cause is not known.
 - **The smallest tier never does the work** (Haiku, Luna). The sources give it search, logs and summaries, where a mistake is cheap to see, and the article calls small models less suited to long work with tools. So where the usual model is Sonnet or Terra the switch does nothing, and the command and the page say so.
@@ -115,6 +115,16 @@ The first look's adapter, its trial (`acceptStandingOf`) and the early trials (`
 - **The draft names the point that shows that the work holds,** and an accepted check that runs something settles it. A linter runs too and shows nothing of the kind. The service cannot tell the two apart, so this is the draft's word and the evaluator's to doubt.
 - **The service has the last word, towards the stronger only.** Clear counts where such a point is named and its check is an accepted one, where the order changes nothing that a check rests on (`restedOn`), where the order has no token limit, which the lighter try would use up, and where the usual model is known and has a tier below it that may work. Else the order is usual.
 - **Where no model is named,** the agent's own default is known once a call reports it. The draft's does, unless planning has a model of its own. In that one case the switch asks the owner to name `model`, and until then every order is usual.
+
+**Large orders.** The user, 2026-12-30: "大型：重構、搬遷、新架構 這類的任務就提醒會用更強的模型去做或拆成小訂單". Both sources give this work to the strongest tier.
+
+- **The owner is told where it costs nothing yet: before the order is placed.** The coding agent that writes orders by `vigivela skill` shows them to its user first. The skill tells it to say so when an order is large, to offer to write it as several that depend on each other (a series), and to say which model works it if it stays one.
+- **An order that arrives large all the same does not stop for it.** The draft names the kind, the reason and how it could be split; the stronger model does the work; `status`, the page and the report say so. Where a person approves the start they read it there, and may split instead. Asking in every case would stop orders that run by themselves.
+- **A switch of its own, off until the owner turns it on:** "Large orders may be worked by a stronger model" (`--stronger-work`). It is their word for the price: Fable costs twice what Opus does for all but what is read from the cache. On a subscription it can also bill beyond the plan, and Vigivela cannot tell when that happens (`USAGE_CREDITS_NOTE`), so the command and the page say this first and name where the credits are turned off. While it is off, the reminder says that the usual model works the order. It is apart from `--lighter-work`, because whoever wants to save quota has not agreed to spend more.
+- **It works every attempt of the order.** Where there is no tier above, or the model is not to be had, the usual model does the work and the report says so.
+- **The second look is as strong as the work without a new rule:** the list of rule 3 has the stronger model in it, so the look is that model with more effort (`measure/looks.ts`).
+- **The first look is weaker than the work here,** since it is the usual model's. So one rule is new: a look by a weaker model than did the work accepts no result by itself. Where the second look comes to nothing, or where a project has one look only, a person decides. Else a result by Fable could be delivered on the word of Opus alone.
+- **Not measured:** none of the 12 orders was called large, since no draft says it yet.
 
 **The lighter model gets one try. When it fails, the usual model does the work from then on.** What ends the try is a closed list:
 
@@ -142,7 +152,7 @@ The first look's adapter, its trial (`acceptStandingOf`) and the early trials (`
 
 **So it pays only while fewer than 47 of 100 orders need one more round because of the lighter model,** if that model uses as many tokens as Opus, and if Opus repairs its work as cheaply as its own. More tokens or dearer repairs lower the 47. One more round also takes some ten minutes. Today, with Opus, 7 of the 11 orders that were worked had more than one attempt, for whatever reason, so there is not much to give away. Sonnet's list price is half of Opus's in every column (Anthropic's price list, 2026-12-30).
 
-**The looks do not get lighter with the work.** The first is made by the usual model, and rule 3 keeps the second. They are the very looks of today, for every agent and way of paying (`measure/looks.ts`).
+**The looks do not get lighter with the work.** The first is made by the usual model, and rule 3 keeps the second. With a lighter model at work they are the very looks of today, for every agent and way of paying (`measure/looks.ts`).
 
 **What the owner sees.** The order's page and `status` name the kind, the reason and the model. `vigivela numbers` tells the orders worked by each model apart: how many passed at the first review, attempts, faults told later, tokens. The article keeps two models only where they beat each one alone, and this is where that shows. With few orders it is a hint and no proof, and the page says from how many it comes.
 
@@ -165,7 +175,8 @@ It can come back if quota becomes the pressing matter. Then the measurement come
 |---|---|---|
 | 1 | A: both looks at once | A drill with the scripted executor in which each look waits for the other to have begun: it ends only if both run together. Unit tests: commands take turns; a look that waits for the other's commands past the limit of one call still ends well, for each agent; an order with a token limit keeps the order; a cancel stops both; a limit met by one look while the other answers, and by both, which counts as one try with the later time; a hold met by either look; a look refused as `login` renews and is asked again; `status` takes the older call |
 | 2 | B: `planningModel` from the command line to the call, and on the settings page in both languages | A drill in which each step's call names the model it was asked with. Unit tests for rules 1 to 4, rule 3 for each agent. The browser walk of `test/integration/dashboard.test.ts` goes through the row |
-| 3 | C: the kind in the draft, the lighter model, the way back to the usual one, the numbers by model | A drill: an order of clear work begins with the lighter model, is sent back and goes on with the usual model, has its three attempts still, and both looks are those of today. Unit tests: each reason for which clear does not count; each row of the closed list, with and without the right to retry, and that it uses no attempt and no round; each thing that leaves the try open; a restart and a person's retry after the end |
+| 3 | C, clear orders: the kind in the draft, the lighter model, the way back to the usual one, the numbers by model | A drill: an order of clear work begins with the lighter model, is sent back and goes on with the usual model, has its three attempts still, and both looks are those of today. Unit tests: each reason for which clear does not count; each row of the closed list, with and without the right to retry, and that it uses no attempt and no round; each thing that leaves the try open; a restart and a person's retry after the end |
+| 4 | C, large orders: the stronger model, the reminder in the skill, `status`, the page and the report | A drill: a large order is worked by the stronger model with the switch on and by the usual one with it off, and says so both times. Unit tests: no tier above; a model that is not to be had; a second look that comes to nothing, and a project with one look, bring a person |
 
 One chain. Who builds it is settled with the `dispatch` skill when the design is agreed; a fresh verifier checks it.
 
@@ -178,5 +189,7 @@ One chain. Who builds it is settled with the `dispatch` skill when the design is
 1. A goes into the same version, first. *Recommended: yes.*
 2. B: the planning gets a model of its own, the first look does not, and there is no setting for how hard a model thinks. *Recommended: yes.*
 3. C as a switch that is off, with one try for the lighter model instead of a second one with more effort as in the `dispatch` skill. *Recommended: yes.*
+
+All three agreed on 2026-12-30. Added by the user the same day: large orders go to a stronger model or are split, and the owner is told.
 
 When agreed, the sentences for `docs/vigivela-implementation-spec.md` are drafted and shown before they are entered.
