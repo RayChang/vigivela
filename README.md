@@ -24,7 +24,7 @@ At `vigivela init` you can say yes to one question: may Vigivela start, check an
 - **What is known to fail is never delivered.** Then, and where a login ended, more money would be spent, or something protected would change, the order stops and asks you.
 - **The merge is always yours.** It says that you took the result in. Whether it is right you find out by trying it (`vigivela open`), and a fault you find later is counted (`vigivela fault`, `vigivela numbers`).
 
-Two evaluators can miss the same fault, and neither opens your page in a browser. Try what matters before you merge it.
+Two evaluators can miss the same fault. They open your page in a browser only where the project has one, has no end-to-end tests of its own, and a browser is found (`vigivela doctor` says so). Try what matters before you merge it.
 
 Without that yes you decide at each of these points. A project policy (`.vigivela/policy.json`, in force only after you accept it) can let the service decide some of them under your rules and record each decision; accepting checks or a policy, a change of billing, a login and anything beyond what the policy allows still come to you.
 
@@ -116,7 +116,7 @@ vigivela submit "On the settings page, the Save button stays disabled after a va
 
 `init` shows what it found and asks where results go, which command starts the project's page, whether Vigivela may deliver by itself, and whether it may try the commands that look like the project's checks. Each question has an answer proposed; the page's command is looked for in the project's `package.json` and in those of its packages. For requests, plain `git` with the login you already have is enough. Where `gh` or `glab` is installed, signed in and fits the remote, `init` proposes it; it is used only if you agree, or name it later (`vigivela config delivery`).
 
-It looks for checks in what your CI runs (GitHub Actions, GitLab CI) and in the scripts of `package.json`, `Makefile` and `justfile`, tries each behind the sandbox without a network, and says why one did not pass. `vigivela checks find` does the same later, for example once the first orders have given a new project its scripts. Finding was tried on real projects in JavaScript and TypeScript (Bun, npm, pnpm), Python and Make, and running what was found on some of the first two; GitLab CI, `just`, Go and Rust are covered by tests only. You can still write `.vigivela/checks.json` yourself, and `vigivela checks accept` puts it in force.
+It looks for checks in what your CI runs (GitHub Actions, GitLab CI) and in the scripts of `package.json`, `Makefile` and `justfile`, tries each behind the sandbox without a network, and says why one did not pass. End-to-end tests that need more, such as a database, are asked about by themselves: after your yes they run outside the sandbox, with your rights, on the result of every order. `vigivela checks find` does the same later, for example once the first orders have given a new project its scripts. Finding was tried on real projects in JavaScript and TypeScript (Bun, npm, pnpm), Python and Make, and running what was found on some of the first two; GitLab CI, `just`, Go and Rust are covered by tests only. You can still write `.vigivela/checks.json` yourself, and `vigivela checks accept` puts it in force.
 
 In a terminal `submit` stays until the work starts: it asks what is unclear and shows you the order as a form. Ctrl+C leaves earlier, and the order goes on. `vigivela submit --form` prints an empty form to fill in yourself. Keep the order ID to follow the order:
 

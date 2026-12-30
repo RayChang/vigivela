@@ -1,6 +1,6 @@
 # Wording proposed for the specification (5.4)
 
-For `docs/vigivela-implementation-spec.md`. **Not agreed yet**: the user decides. It says what is built on the branch, in 0.8.4. The first change is the one that matters: until now every command of a project ran behind the wall.
+Status: **agreed by the user and written into `docs/vigivela-implementation-spec.md` on 2026-12-30**, with the sentences there that said otherwise put right, and more exact than below on when the files from before the order are asked. The specification is what counts from here on. The first change is the one that matters: until now every command of a project ran behind the wall.
 
 ## 1. Walls: the first sentence
 
