@@ -12,7 +12,7 @@ const KINDS = [
   'changed_after_review', 'checks_added', 'clarification_requested', 'goes_on', 'took_over', 'needs_decision', 'no_progress',
   'not_authorized', 'packages_renewed', 'scripts_changed', 'request_closed', 'requeued', 'resolution_requested', 'resolved', 'resumed',
   'review_failed', 'rounds', 'secret_found', 'secret_cleared', 'taken_in', 'temporary_failure', 'executor_unavailable', 'ambiguous_effect',
-  'blocked', 'delivery_failed', 'service_error', 'unverified', 'stop_condition',
+  'blocked', 'delivery_failed', 'service_error', 'unverified', 'stop_condition', 'other_model_ended',
 ] as const;
 export type Kind = (typeof KINDS)[number];
 
@@ -109,7 +109,7 @@ const en = {
     change_rejected: 'You refused the change', changed_after_review: 'Changed after the review, so reviewed again', checks_added: 'Checks were added to the order',
     clarification_requested: 'A question about the order', goes_on: 'Goes on from an earlier order', took_over: 'Took over the files of an earlier order',
     needs_decision: 'A decision of yours is needed', no_progress: 'It did not get further', not_authorized: 'The permission does not cover this',
-    packages_renewed: 'Installed packages were brought up to date', scripts_changed: 'The scripts of the checks were compared',
+    packages_renewed: 'Installed packages were brought up to date', scripts_changed: 'The scripts of the checks were compared', other_model_ended: 'The model named for the planning was not to be had',
     request_closed: 'The request was closed without merging', requeued: 'Put back in the queue', resolution_requested: 'Asked for a way past what blocks it',
     resolved: 'A way past was found', resumed: 'It went on', review_failed: 'The review could not be done', rounds: 'The rounds of review are used up',
     secret_found: 'Something that may be a secret was found', secret_cleared: 'You cleared it to be sent', taken_in: 'You took the result in',
@@ -151,6 +151,7 @@ const en = {
   parts: { approvals: 'approved', clarifications: 'questions answered', corrections: 'sent back' },
   noPart: 'You did not have to step in.',
   untested: "The project's own tests",
+  otherModel: 'Which model was asked',
   unproven: 'Handed over without proof',
   unusual: 'Out of the ordinary',
 };
@@ -246,7 +247,7 @@ const zh: typeof en = {
     change_rejected: '你沒有同意變更', changed_after_review: '驗收後又有改動，重新驗收', checks_added: '訂單加了檢查項目',
     clarification_requested: '對訂單有疑問', goes_on: '接著之前的訂單做', took_over: '接手之前訂單的檔案',
     needs_decision: '需要你決定', no_progress: '卡住了，沒有進展', not_authorized: '授權不包含這件事',
-    packages_renewed: '更新了已安裝的套件', scripts_changed: '比對過檢查用的指令稿',
+    packages_renewed: '更新了已安裝的套件', scripts_changed: '比對過檢查用的指令稿', other_model_ended: '指定用來規劃的模型用不了',
     request_closed: '合併請求沒合併就關掉了', requeued: '重新排隊', resolution_requested: '請 AI 想辦法解決卡住的地方',
     resolved: '找到解法了', resumed: '接著做', review_failed: '沒辦法驗收', rounds: '驗收次數用完了',
     secret_found: '發現疑似密碼或金鑰', secret_cleared: '你確認可以送出', taken_in: '你收下了成果',
@@ -288,6 +289,7 @@ const zh: typeof en = {
   parts: { approvals: '同意', clarifications: '回答問題', corrections: '退回修正' },
   noPart: '你一次都沒有出手。',
   untested: '專案自己的測試',
+  otherModel: '換了模型',
   unproven: '沒有經過證實就交給你的',
   unusual: '不尋常的事',
 };

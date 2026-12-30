@@ -193,13 +193,14 @@ export async function checkAccount(protocol: CodexProtocol, expectedPayer?: stri
 }
 
 // The models the account can ask for, with the efforts of each, as the client lists them. A page that is not understood ends the list.
-export async function modelList(protocol: CodexProtocol): Promise<OfferedModel[]> {
+// `hidden`: with those the client does not offer by itself but takes when they are named.
+export async function modelList(protocol: CodexProtocol, hidden = false): Promise<OfferedModel[]> {
   const found: OfferedModel[] = [];
   let cursor: string | null = null;
   for (let page = 0; page < 10; page++) {
-    const reply = await protocol.request('model/list', { limit: 100, ...(cursor === null ? {} : { cursor }) });
+    const reply = await protocol.request('model/list', { limit: 100, ...(hidden ? { includeHidden: true } : {}), ...(cursor === null ? {} : { cursor }) });
     for (const entry of Array.isArray(reply.data) ? reply.data : []) {
-      if (!isRecord(entry) || typeof entry.model !== 'string' || entry.hidden === true) continue;
+      if (!isRecord(entry) || typeof entry.model !== 'string' || (entry.hidden === true && !hidden)) continue;
       const efforts = (Array.isArray(entry.supportedReasoningEfforts) ? entry.supportedReasoningEfforts : []).flatMap((e) => (isRecord(e) && typeof e.reasoningEffort === 'string' ? [e.reasoningEffort] : []));
       found.push({ model: entry.model, efforts, standard: typeof entry.defaultReasoningEffort === 'string' ? entry.defaultReasoningEffort : null });
     }

@@ -1276,7 +1276,7 @@ export async function handleConfigExecutor(ctx: ServiceContext, params: ConfigEx
   const connections = await ctx.executors.connections(project.projectId);
   const chosenBy = `person:${params.requester ?? 'unknown'}`;
   // The choice as the person made it: a key by its reference only.
-  const said = { executor: params.executor, billing: params.billing, model: params.model, credential: params.credential, maxTokens: params.maxTokens, maxAttempts: params.maxAttempts, callTimeoutSeconds: params.callTimeoutSeconds };
+  const said = { executor: params.executor, billing: params.billing, model: params.model, credential: params.credential, maxTokens: params.maxTokens, maxAttempts: params.maxAttempts, callTimeoutSeconds: params.callTimeoutSeconds, ...(params.planningModel ? { planningModel: params.planningModel } : {}) };
   if (params.executor === 'none') {
     transaction(ctx.db, () => {
       const had = choiceView(latestExecutorChoice(ctx.db, project.projectId)) !== null;
@@ -1309,7 +1309,11 @@ export async function agreedChoice(
   projectRoot: string | null,
   connections: Connections,
 ): Promise<{ executor: string; settings: ChoiceSettings }> {
-  const limits = { budget: { maxTokens: params.maxTokens, maxAttempts: params.maxAttempts ?? DEFAULT_MAX_ATTEMPTS }, callTimeoutSeconds: params.callTimeoutSeconds ?? DEFAULT_CALL_TIMEOUT_SECONDS };
+  const limits = {
+    budget: { maxTokens: params.maxTokens, maxAttempts: params.maxAttempts ?? DEFAULT_MAX_ATTEMPTS },
+    callTimeoutSeconds: params.callTimeoutSeconds ?? DEFAULT_CALL_TIMEOUT_SECONDS,
+    ...(params.planningModel ? { planningModel: params.planningModel } : {}),
+  };
   if (params.executor === MODEL_API) {
     // The owner names where the key is kept, and agrees to who pays: the key
     // at that reference, sent to the address the service calls.

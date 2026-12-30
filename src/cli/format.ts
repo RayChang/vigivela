@@ -59,7 +59,7 @@ import type {
 } from '../core/contracts.ts';
 import { goalIn } from '../core/order-form.ts';
 import type { HealthResult } from '../core/protocol.ts';
-import { briefRows, changeWords, executorName, isReady, languageName, placeWord, requestLabel, requestWord, staleWords, statusRow, testsWords, waitsForOwner } from '../core/words.ts';
+import { briefRows, changeWords, executorName, isReady, languageName, placeWord, requestLabel, requestWord, staleWords, statusRow, testsWords, notToBeHadWords, waitsForOwner } from '../core/words.ts';
 
 // Text without the characters that steer a terminal or turn the order in which a line is read. An agent, a file of the
 // project and a server that answers can write some: whatever is shown to a person goes through here, so that they read what is there.
@@ -971,6 +971,7 @@ export function reportView(v: ReportView): string {
     if (r.finalReview?.leftOut?.length) lines.push(`  left out:       ${leftOutLine(r.finalReview.leftOut)}`);
     for (const c of r.finalReview?.changedScripts ?? []) lines.push(`  checks changed: ${changeWords(c)}`);
     if (r.tests) lines.push(`  tests:          ${testsWords(r.tests, 'en')}.`, ...r.tests.notRun.map((t) => `                  ${t.name}: ${t.say}`));
+    for (const m of r.modelsNotToBeHad ?? []) lines.push(`  model:          ${notToBeHadWords(m, 'en')} ${m.reason}`);
     if (r.autonomy) lines.push(...autonomyLines(r.autonomy));
     if (r.unresolvedCriteria.length > 0) lines.push(`  unresolved:     ${r.unresolvedCriteria.join(', ')}`);
     for (const e of r.exceptions) lines.push(`  exception:      ${e}`);
@@ -1001,6 +1002,7 @@ export function configView(v: ConfigView): string {
     lines.push(`  Paid for by: ${e.billingSource}`);
     if (e.credential !== null) lines.push(`  Key kept at: ${e.credential}`);
     lines.push(`  Model: ${e.model ?? "the executor's default"}`);
+    if (e.planningModel) lines.push(`  Model for the planning: ${e.planningModel}`);
     lines.push(`  Limits proposed for each order: ${e.budget.maxAttempts} attempt(s), ${e.budget.maxTokens === null ? 'no token budget' : `${e.budget.maxTokens} token(s)`}; one call may take ${e.callTimeoutSeconds} second(s)`);
     lines.push(`  Tools at intake: ${e.permissions.intake.join(', ')}`);
     lines.push(`  Tools at work: ${e.permissions.execute.join(', ')} (${e.writes === 'mediated' ? 'each carried out by the service, which decides every write as it is asked for' : 'in a copy of the project'})`);

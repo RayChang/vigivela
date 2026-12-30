@@ -8,7 +8,7 @@ import { CHOICES, INTAKE_ASKS, INTAKE_SCHEMA, OUTPUT_SHOWN, WORK_SCHEMA, ROLE_SC
 import { relaxed, strict } from './codex-schema.ts';
 import { codexTable, lookChoices, weakerThanWork, type LookWish, type OfferedModel } from './looks.ts';
 import { intakeBrief, workBrief } from './model-api.ts';
-import { CodexFailure, CodexFault, CodexProtocol, checkAccount, emptyObservation, runTurn, type TurnObservation } from './codex-protocol.ts';
+import { CodexFailure, CodexFault, CodexProtocol, modelList, checkAccount, emptyObservation, runTurn, type TurnObservation } from './codex-protocol.ts';
 import { PHASE_OF, type ArbiterTools, type ArbitrateRequest, type ArbitrateResponse, type JudgeRequest, type JudgeResponse, type JudgeTools, type NegotiateRequest, type NegotiateResponse, type ResolveRequest, type ResolveResponse, type RoleRequest, type RoleResponse, type RoleTools } from './roles.ts';
 
 export const CODEX_CLI = 'codex-cli';
@@ -30,8 +30,12 @@ const WORK = 'You perform one approved Vigivela work order. ' + LOOK + ' Use rep
 export interface CodexSettings {
   billingSource: string;
   model: string | null;
+  // The model the owner named for the planning, of which `planner()` makes an adapter.
+  planningModel?: string | null;
   budget: Budget;
   callTimeoutSeconds: number;
+  // Set where the model above is one the owner named for a part of the order, which may be a name the account does not have.
+  named?: true;
   // The effort of a second look; null or absent leaves the model's own.
   effort?: string | null;
 }
@@ -50,6 +54,16 @@ type Start = () => Promise<CodexLaunch>;
 export interface CodexFacts { version: string | null; fingerprint: string | null }
 type Failed = Extract<ExecutorResponse, { kind: 'unavailable' | 'error' }>;
 type CallResult = { answer: Record<string, unknown>; seen: TurnObservation } | { failure: Failed; seen: TurnObservation };
+
+// The client opens a thread for any name and fails only at the turn, in words of the provider's: whether the account has the
+// model is asked of its list first. A list that says nothing refuses nothing.
+async function checkOffered(protocol: CodexProtocol, model: string): Promise<void> {
+  const list = await modelList(protocol, true);
+  if (list.length === 0 || list.some((m) => m.model === model)) return;
+  const failure = new CodexFailure('other', `The account's list of models does not have ${model}.`);
+  failure.notOffered = true;
+  throw failure;
+}
 
 export class CodexExecutor implements ExecutorAdapter {
   readonly name = CODEX_CLI;
@@ -123,6 +137,7 @@ export class CodexExecutor implements ExecutorAdapter {
         const protocol = new CodexProtocol(active.channel);
         await protocol.initialize();
         await checkAccount(protocol, this.settings.billingSource);
+        if (this.settings.named && this.settings.model !== null) await checkOffered(protocol, this.settings.model);
         if (cancellation.signal.aborted) throw new Error('stopped');
         const said = kept.record === undefined ? undefined : (text: string): void => kept.record?.step({ kind: 'message', text });
         const answer = await runTurn(protocol, agent, { ...input, schema: strict(input.schema), model: this.settings.model, effort: this.settings.effort ?? null, payer: this.settings.billingSource, version: launch.version }, seen, cancellation.signal, said);
@@ -192,6 +207,12 @@ export class CodexExecutor implements ExecutorAdapter {
     return await this.role(request, tools, signal) as ResolveResponse;
   }
 
+  // The planning is the same client asked for the model the owner named for it.
+  planner(): ExecutorAdapter | null {
+    const model = this.settings.planningModel;
+    return model && model !== this.settings.model ? this.another(model, this.settings.effort ?? null, true) : null;
+  }
+
   // A second look is the same client asked for another model or more effort, from the list of the account. Only the included
   // subscription is used, whatever the model (`checkAccount`).
   async looks(wish: LookWish): Promise<Looks> {
@@ -207,8 +228,8 @@ export class CodexExecutor implements ExecutorAdapter {
   }
 
   // The same client for another model or effort, with what is known of it now: a look can be recorded before it is prepared.
-  private another(model: string | null, effort: string | null): CodexExecutor {
-    const made = new CodexExecutor({ ...this.settings, model, effort }, this.launch, this.look, this.offered);
+  private another(model: string | null, effort: string | null, named = false): CodexExecutor {
+    const made = new CodexExecutor({ ...this.settings, model, effort, planningModel: null, ...(named ? { named } : {}) }, this.launch, this.look, this.offered);
     made.facts = this.facts;
     return made;
   }

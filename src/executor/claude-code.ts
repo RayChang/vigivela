@@ -505,8 +505,11 @@ export interface ClaudeCodeSettings {
   budget: Budget;
   // How long one call may take before the service stops the agent.
   callTimeoutSeconds: number;
-  // Set for a second look: the model above is asked for and no other is taken in its place, with this effort.
-  look?: { effort: string | null };
+  // The model the owner named for the planning, of which `planner()` makes an adapter.
+  planningModel?: string | null;
+  // Set where the model above is named for a part of the order (a second look, the planning): it is asked for and no
+  // other is taken in its place, with this effort.
+  named?: { effort: string | null };
 }
 
 // The limit of one call in seconds: the executor's own, or a drill's shorter one (the test time `call_limit_ms`, honored
@@ -525,7 +528,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
   readonly name = CLAUDE_CODE;
   readonly capabilities: readonly string[] = CAPABILITIES;
   readonly writes = 'work_copy' as const;
-  // Named for a second look alone. Every other call has always been on record as `default`, and a project's canary run speaks for
+  // Set where the model is named for a part of the order. Every other call has always been on record as `default`, and a project's canary run speaks for
   // the evaluator of that name.
   readonly model?: string;
   private readonly settings: ClaudeCodeSettings;
@@ -537,7 +540,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
   // `env` is the service's environment: it says where the program keeps its login.
   constructor(settings: ClaudeCodeSettings, probe: ClaudeCodeProbe, clock: () => number = Date.now, env: NodeJS.ProcessEnv = process.env) {
     this.settings = settings;
-    if (settings.look !== undefined && settings.model !== null) this.model = settings.model;
+    if (settings.named !== undefined && settings.model !== null) this.model = settings.model;
     this.probe = probe;
     this.clock = clock;
     this.env = env;
@@ -652,7 +655,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
       ...(schema === null ? [] : ['--json-schema', JSON.stringify(schema)]),
       '--no-session-persistence',
       ...(this.settings.model === null ? [] : ['--model', this.settings.model]),
-      ...(this.settings.look?.effort ? ['--effort', this.settings.look.effort] : []),
+      ...(this.settings.named?.effort ? ['--effort', this.settings.named.effort] : []),
       ...more,
     ];
   }
@@ -720,7 +723,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     let child: ExecutorChild;
     try {
       const needs = claudeCodeNeeds(this.env, program);
-      const set = { ...(this.settings.look ? { [NO_OTHER_MODEL]: '1' } : {}), ...(tools ? { [TOOL_LIMIT_VARIABLE]: String(limitMs) } : {}) };
+      const set = { ...(this.settings.named ? { [NO_OTHER_MODEL]: '1' } : {}), ...(tools ? { [TOOL_LIMIT_VARIABLE]: String(limitMs) } : {}) };
       child = await spawn(tools ? [...argv, ...controlOptions(tools)] : argv, {
         ...(tools ? { stdin: openingLines(input.text), keepInput: true as const } : { stdin: input.text }),
         onLine,
@@ -999,6 +1002,15 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     return { ...answered, usage: [...usage, ...answered.usage.filter((u) => !usage.some((seen) => seen.callId === u.callId))] } as JudgeResponse;
   }
 
+  // Kept, so that what it learned of the program is kept between calls.
+  private planning: ClaudeCodeExecutor | null = null;
+
+  planner(): ExecutorAdapter | null {
+    const model = this.settings.planningModel;
+    if (!model || model === this.settings.model) return null;
+    return (this.planning ??= new ClaudeCodeExecutor({ ...this.settings, model, planningModel: null, named: { effort: null } }, this.probe, this.clock, this.env));
+  }
+
   // A second look is the same program asked for another model or more effort: an adapter of its own, with nothing else changed.
   async looks(wish: LookWish): Promise<Looks> {
     const table = claudeTable({ mayFable: !this.settings.billingSource.startsWith('subscription:') });
@@ -1006,7 +1018,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     return {
       list: lookChoices({ ...wish, work }, table).map((choice) => ({
         ...choice,
-        adapter: new ClaudeCodeExecutor({ ...this.settings, model: choice.model, look: { effort: choice.effort } }, this.probe, this.clock, this.env),
+        adapter: new ClaudeCodeExecutor({ ...this.settings, model: choice.model, named: { effort: choice.effort } }, this.probe, this.clock, this.env),
       })),
       weaker: (answered) => weakerThanWork(answered, work, table),
     };

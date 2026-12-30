@@ -3,7 +3,7 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import type { UsageEntry } from '../../src/core/contracts.ts';
-import { answeredBy, claudeTable, codexTable, lookChoices, sameWriters, weakerThanWork, writersOf, type LookWish, type ModelTable } from '../../src/executor/looks.ts';
+import { answeredBy, billedBeyondPlan, claudeTable, codexTable, lookChoices, modelsOfWork, sameWriters, weakerThanWork, writersOf, type LookWish, type ModelTable } from '../../src/executor/looks.ts';
 
 const shown = (wish: Partial<LookWish>, table: ModelTable): string[] => lookChoices({ work: [], named: null, ...wish }, table).map((c) => `${c.step}: ${c.model ?? 'default'}${c.effort ? ` ${c.effort}` : ''}`);
 
@@ -57,4 +57,17 @@ test('the model that answered is the one that wrote most, and a weaker one than 
   assert.equal(weakerThanWork('claude-opus-5-5', ['claude-opus-5-6', 'claude-haiku-5-5'], table), false);
   assert.equal(weakerThanWork(null, ['claude-opus-5-6'], table), false);
   assert.equal(weakerThanWork('claude-sonnet-5-6', [], table), false);
+});
+
+test("the model that only planned did not do the work, where the planning has one of its own", () => {
+  const said = (model: string): { usage: UsageEntry[] } => ({ usage: [{ models: [{ model }] } as unknown as UsageEntry] });
+  const attempts = [{ purpose: 'intake', response: said('opus') }, { purpose: 'execute', response: said('sonnet') }, { purpose: 'execute', response: said('sonnet') }, { purpose: 'execute', response: null }];
+  assert.deepEqual(modelsOfWork(attempts, false), ['opus', 'sonnet']);
+  assert.deepEqual(modelsOfWork(attempts, true), ['sonnet']);
+});
+
+test('Fable named where a subscription pays for Claude Code can bill beyond the plan, and nothing else does', () => {
+  assert.equal(billedBeyondPlan('claude-code', 'subscription:max', [null, 'claude-fable-5-2']), true);
+  assert.equal(billedBeyondPlan('claude-code', 'subscription:max', ['fable']), true);
+  for (const [executor, billing, model] of [['claude-code', 'subscription:max', 'opus'], ['claude-code', 'api_key:K', 'fable'], ['model-api', 'api_key:K', 'fable'], ['claude-code', null, 'fable']] as const) assert.equal(billedBeyondPlan(executor, billing, [model, undefined]), false, `${executor} ${billing} ${model}`);
 });

@@ -173,6 +173,8 @@ export function modelBillingSource(credential: string, endpoint: { own: boolean;
 export interface ModelApiSettings {
   // The model to ask for; null is MODEL_API_DEFAULT_MODEL.
   model: string | null;
+  // The model the owner named for the planning, of which `planner()` makes an adapter.
+  planningModel?: string | null;
   // Where the key is kept.
   credential: string;
   // The billing source the owner agreed to when they chose the executor.
@@ -358,6 +360,12 @@ export class ModelApiExecutor implements ExecutorAdapter {
     );
     if (made.kind === 'answered' || made.kind === 'failed') return made;
     return made.kind === 'unavailable' ? tryoutFailed(made.reason, made.detail) : tryoutFailed('error', made.message);
+  }
+
+  // The planning is the same key asked for the model the owner named for it.
+  planner(): ExecutorAdapter | null {
+    const model = this.settings.planningModel;
+    return model && model !== this.model ? new ModelApiExecutor({ ...this.settings, model, planningModel: null }, this.projectRoot, this.readCredential, this.env, this.wait) : null;
   }
 
   // A second look is the same key asked for another model or more effort. The owner pays by use here, so the tier above is taken wherever there is one.

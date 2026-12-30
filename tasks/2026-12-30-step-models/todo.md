@@ -25,7 +25,7 @@ Asked for by the user on 2026-12-30 ("開始設計各步驟用不同模型"). Th
 - [x] The user's word on the two doubts there: `high` for the stronger model after `max`, and for the lighter model's one try ("可以，兩點都改成高，照分工表開始動工")
 - [x] The user's word on `dispatch.md` (the same message)
 - [x] Slice 1, both looks at once: built by the main session, 2026-12-30; Codex keeps one look after the other (design, "The login")
-- [ ] Slice 2, a model for the planning
+- [x] Slice 2, a model for the planning: built by a `dispatch-implementer`, 2026-12-30
 - [ ] Slice 3, more effort first
 - [ ] Slice 4, clear orders by a lighter model
 - [ ] Slice 5, the stronger model
@@ -137,3 +137,13 @@ FAIL, one serious finding, three of medium weight and two small ones. The seriou
 - **Verifier: FAIL, five findings, each reproduced; four worked in, then one more that the first correction had made.** A model with a limit of its own beside a real refusal made an order wait for the wrong time, and counted as a try. Whoever left the line of `OneAtATime` let the next one begin beside a command that still ran (older than this slice). The wording of the doubled time. Left as it is: a hold on the login beside a refusal is met by the review made anew.
 - Tests are to be run as `bun test --timeout 60000` for drills: without it Bun's own limit of five seconds ends them.
 
+## Slice 2, a model for the planning (2026-12-30)
+
+- One event kind serves every model that the order goes on without: `other_model_ended`, payload `{ use, model, step, reason }`, and for the planning the `callId` of the refused call, so that exactly that one is counted nowhere.
+- **The model API's fallback for a declined request stays** for a named planning model too. "No other in its place" is so for Claude Code and Codex; the sentence says it.
+- Changed after the report: the page's sentence on the two looks is said only of projects that deliver by themselves, which are the ones that have two; `vigivela setup --model` warns of Fable as `config executor` does.
+- **Verifier: FAIL, one finding of medium weight and three small ones; all worked in.** The help of `setup` named an option it does not have. A refused call is told apart by the model on its own record now, so an owner who names another planning model meanwhile is not told that the new one was not to be had. The page's sentence on the second look left out that a weaker or missing model of the rules is passed over; it names no model, since which one it is depends on who did the work.
+- **Codex opens a thread for any name** (looked at on 2026-12-30 with 0.180.0: `thread/start` answers a made-up model with its own name) and would fail at the turn, in the provider's words. So a model named for the planning is looked up in the account's list first, the hidden ones too; a list that says nothing refuses nothing.
+- A planning model that is the usual one is as none: then nothing is of its own.
+- Not walked in a browser: the line of the report on the order's page (`vigivela report` is tested with it).
+- The verifier again: PASS, with one small point worked in (a draft refused after it had begun is named as the owner named it, not as the program reported it) and one left: who changes the agent or the usual model while a call of the planning is under way may read that the former one was not to be had.

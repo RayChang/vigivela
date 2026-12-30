@@ -1176,6 +1176,14 @@ test('each run of a judging role has its own renewal: a judgment that may run co
   // Records name an evaluator by its model, and its trials are kept under that name.
   assert.deepEqual(looks.list.slice(0, 2).map((l) => evaluatorActor(l.adapter, l.effort)), ['evaluator:claude-code:opus', 'evaluator:claude-code:claude-sonnet-5-6:high']);
   assert.deepEqual([looks.weaker('claude-haiku-5-5'), looks.weaker('claude-opus-5-6'), looks.weaker(null)], [true, false, false]);
+
+  // The planning's model, where the owner named one: on record, asked for with no other in its place, at the effort it has.
+  assert.equal(executor.planner(), null);
+  const planner = new ClaudeCodeExecutor({ ...SETTINGS, planningModel: 'opus' }, async () => READY).planner();
+  assert.deepEqual([planner?.model, planner?.planner?.()], ['opus', null]);
+  await planner?.run(request(), base.tools, new AbortController().signal);
+  const planned = base.started.at(-1);
+  assert.deepEqual([flag(planned?.argv ?? [], '--model'), planned?.argv.includes('--effort'), planned?.options?.environment], ['opus', false, { CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK: '1' }]);
 });
 
 test('the words of Claude Code for a model that is not to be had are told from those of a limit that holds for all', () => {

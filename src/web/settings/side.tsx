@@ -9,7 +9,7 @@ import { Command, Icon, placeOf, Spin } from '../parts.tsx';
 import { AGENTS, payerSaid, type Language, type Words } from '../words.ts';
 import { ROW_WORDS, SETTINGS_WORDS, type SettingsWords } from '../words/settings.ts';
 import { tokensSaid } from '../words/standing.ts';
-import type { Change, SettingsPlan } from './plan.ts';
+import type { Change, Field, SettingsPlan } from './plan.ts';
 
 export interface Saved {
   // What was saved last, and what of the last try was refused: from there on nothing was sent.
@@ -53,7 +53,7 @@ function rowsOf(settings: ProjectSettings, plan: SettingsPlan, language: Languag
   const { delivery, executor, look } = settings;
   const agent = (name: string | null): string => (name === null ? rows.none : (AGENTS[name] ?? name));
   const documents = (on: boolean): string[] => plan.documents.filter((d) => d.on === on && d.was !== on).map((d) => `${on ? '+' : '−'} ${d.skill ?? d.path}`);
-  const field = (name: 'model' | 'attempts' | 'minutes', text: string): string => text.trim() || (name === 'model' ? own.itsOwn : own.usual);
+  const field = (name: Field, text: string): string => text.trim() || (name === 'model' ? own.itsOwn : name === 'planningModel' ? own.asWork : own.usual);
   const said: Record<Change, () => Omit<Row, 'change' | 'label'>> = {
     docs: () => ({ was: null, now: [...plan.added.map((path) => `+ ${path}`), ...documents(true), ...documents(false), ...plan.dropped.map((path) => `− ${path}`)].join(', ') }),
     results: () => ({ was: before(delivery), now: after() }),
@@ -62,6 +62,7 @@ function rowsOf(settings: ProjectSettings, plan: SettingsPlan, language: Languag
     who: () => ({ was: agent(executor?.executor ?? null), now: agent(plan.agent?.connection.executor ?? null) }),
     payer: () => ({ was: executor ? payerSaid(executor.billingSource, language) : null, now: payerSaid(plan.payerNow ?? '', language) }),
     model: () => ({ was: field('model', plan.was.model), now: field('model', plan.fields.model) }),
+    planningModel: () => ({ was: field('planningModel', plan.was.planningModel), now: field('planningModel', plan.fields.planningModel) }),
     attempts: () => ({ was: field('attempts', plan.was.attempts), now: field('attempts', plan.fields.attempts) }),
     minutes: () => ({ was: field('minutes', plan.was.minutes), now: field('minutes', plan.fields.minutes) }),
     tokens: () => ({ was: null, now: plan.tokens === null ? rows.none : tokensSaid(plan.tokens, language) }),
@@ -76,7 +77,7 @@ function effectOf(change: Change, settings: ProjectSettings, plan: SettingsPlan,
   if (change === 'mainLine') return own.effects.results;
   if (change === 'results') return [plan.sameRemote ? own.effects.program : own.effects.results, ...(plan.plainThere ? [own.effects.plainThere] : []), ...(plan.tokenDropped === null ? [] : [own.tokenDropped(plan.tokenDropped)])].join(' ');
   if (change === 'who') return plan.none ? own.effects.none : settings.executor === null ? own.effects.some : own.effects.who;
-  if (change === 'model' || change === 'minutes') return own.effects.calls;
+  if (change === 'model' || change === 'planningModel' || change === 'minutes') return own.effects.calls;
   if (change === 'alone' && plan.alone && settings.delivery.way === 'directory') return `${own.effects.alone} ${own.effects.aloneFolder}`;
   return own.effects[change];
 }

@@ -61,6 +61,13 @@ export function writersOf(usage: readonly UsageEntry[]): string[] {
   return [...wrote].sort((a, b) => b[1] - a[1]).map(([model]) => model);
 }
 
+// The models that did the work of an order, from what its attempts reported: what the second look is counted from. Where
+// the planning has a model of its own, the drafting is left out: the model that planned is not one that worked.
+export function modelsOfWork(attempts: readonly { purpose: string; response: { usage: UsageEntry[] } | null }[], planningHasItsOwn: boolean): string[] {
+  const worked = planningHasItsOwn ? attempts.filter((a) => a.purpose !== 'intake') : attempts;
+  return [...new Set(worked.flatMap((a) => (a.response?.usage ?? []).flatMap((u) => (u.models ?? []).map((m) => m.model))))];
+}
+
 // The model that answered: the one that wrote most, since an agent may use a small one beside it. Null where none is named.
 export const answeredBy = (usage: readonly UsageEntry[]): string | null => writersOf(usage)[0] ?? null;
 
@@ -129,6 +136,11 @@ export const claudeTable = (options: { mayFable: boolean; ids?: Partial<Record<C
     return options.ids ? (options.ids[family] ?? null) : family;
   },
 });
+
+// Whether a choice can bill beyond the plan: a subscription pays for Claude Code and the owner names a model of the Fable
+// family, which Claude Code takes from usage credits without asking in a call that is not interactive.
+export const billedBeyondPlan = (executor: string, billing: string | null, models: readonly (string | null | undefined)[]): boolean =>
+  executor === 'claude-code' && billing !== null && billing.startsWith('subscription:') && models.some((model) => !!model && claudeModel(model)?.family === 'fable');
 
 // --- Codex ------------------------------------------------------------------------------
 

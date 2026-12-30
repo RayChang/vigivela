@@ -528,6 +528,10 @@ export function recordAttemptModel(db: Database, attemptId: string, model: strin
   db.query('UPDATE attempts SET model = ? WHERE attempt_id = ?').run(model, attemptId);
 }
 
+// The model the record of an attempt names: the one asked for, or what the program reported in its place.
+export const attemptModel = (db: Database, attemptId: string): string | null =>
+  db.query<{ model: string | null }, [string]>('SELECT model FROM attempts WHERE attempt_id = ?').get(attemptId)?.model ?? null;
+
 // Every attempt of the order, all revisions, oldest first.
 export function listOrderAttempts(db: Database, orderId: string, purpose: ExecutorPurpose): AttemptRow[] {
   return db

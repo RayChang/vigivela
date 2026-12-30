@@ -570,8 +570,10 @@ test('(7) outside a terminal setup without its flags changes nothing, names them
   const more = await runCli(m.sb, m.sb.base, ['setup', '--wall-dir', '/opt/three', '--json']);
   assert.deepEqual(more.json<SetupOutcome>().wallDirectories?.directories, ['/opt/one', '/opt/two', '/opt/three'], 'the ones already there are kept');
   // In words.
-  const words = await runCli(m.sb, m.sb.base, ['setup', '--executor', 'claude-code', '--billing', BILLING, '--no-try']);
+  const words = await runCli(m.sb, m.sb.base, ['setup', '--executor', 'claude-code', '--billing', BILLING, '--model', 'fable', '--no-try']);
   assert.equal(words.code, 0);
+  assert.match(words.stderr, /Fable can be billed beyond the plan/);
+  assert.doesNotMatch(more.stderr, /Fable/);
   assert.match(words.stdout, /This machine is set, but the AI was not tried/);
   assert.match(words.stdout, /Next, in a project: vigivela init/);
 });

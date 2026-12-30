@@ -114,8 +114,6 @@ function asOne(calls: readonly RoleCallRow[]): MadeCall {
   return { ...asMade(call), response, startedAt: (calls[0] as RoleCallRow).startedAt };
 }
 
-const lacksModel = (response: RoleResponse | null): boolean => (response?.kind === 'unavailable' || response?.kind === 'error') && response.notOffered === true;
-
 // Those of the two looks' calls that the limit of the subscription refused. One that a model's own limit refused is not among
 // them: that model was not to be had, and the look took its next way (two-looks.ts).
 const refusedOf = (calls: readonly RoleCallRow[]): RoleCallRow[] => calls.filter((c) => passingOf(c.response) !== null && !lacksModel(c.response)).sort((a, b) => a.number - b.number);
@@ -131,13 +129,27 @@ export function refusalOf(calls: readonly RoleCallRow[]): RoleCallRow | null {
   return { ...first, response: { ...first.response, passes: { until } } };
 }
 
+// The calls the order went past: the model they asked for was not to be had and the usual one was asked instead
+// (`other_model_ended`). They are no try at anything: no run of a role, and no refusal in a row, though the words of such
+// a refusal may be a limit's too.
+export function passedOver(events: readonly Pick<OrderEvent, 'kind' | 'payload'>[]): Set<string> {
+  return new Set(events.flatMap((e) => {
+    const callId = e.kind === 'other_model_ended' ? (e.payload as { callId?: unknown } | null)?.callId : undefined;
+    return typeof callId === 'string' ? [callId] : [];
+  }));
+}
+
+// Whether what came back says that the model asked for is not to be had.
+export const lacksModel = (response: ExecutorResponse | RoleResponse | null): boolean => (response?.kind === 'unavailable' || response?.kind === 'error') && response.notOffered === true;
+
 // `calls`: every call of the order, oldest first (callsAsMade). Null where the newest was no such refusal.
 export function limitRow(calls: readonly MadeCall[], events: readonly OrderEvent[]): LimitRow | null {
   const waits = events.map((event) => ({ kind: event.kind, wait: limitWaitOf(event) }));
   const asked = new Set(waits.flatMap(({ wait }) => (wait?.asked ? [wait.attemptId] : [])));
   const row: MadeCall[] = [];
+  const past = passedOver(events);
   for (const attempt of calls.toReversed()) {
-    if (attempt.outcome === 'interrupted' || attempt.response === null) continue;
+    if (attempt.outcome === 'interrupted' || attempt.response === null || past.has(attempt.attemptId)) continue;
     if (passingOf(attempt.response) === null || asked.has(attempt.attemptId)) break;
     row.push(attempt);
   }

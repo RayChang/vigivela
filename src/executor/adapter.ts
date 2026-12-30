@@ -460,6 +460,9 @@ export interface ExecutorAdapter {
   judge?(request: JudgeRequest, tools: JudgeTools, signal: AbortSignal): Promise<JudgeResponse>;
   // How the agent looks at a result a second time, from the models that did the work. Without it, it looks again as it is.
   looks?(wish: LookWish): Promise<Looks>;
+  // The same agent asked for the model the owner named for the planning, which no other may take the place of; null
+  // where they named none, or the one that does the work.
+  planner?(): ExecutorAdapter | null;
   arbitrate?(request: ArbitrateRequest, tools: ArbiterTools, signal: AbortSignal): Promise<ArbitrateResponse>;
   resolve?(request: ResolveRequest, tools: RoleTools, signal: AbortSignal): Promise<ResolveResponse>;
 }
@@ -676,6 +679,8 @@ export function passingIn(value: Record<string, unknown>, reason: string): { pas
   return { passes: { until: nullableStr(value.passes.until, 'passes.until') } };
 }
 
+const notOfferedIn = (value: Record<string, unknown>): { notOffered?: true } => (value.notOffered === true ? { notOffered: true } : {});
+
 export function parseExecutorResponse(value: unknown): ExecutorResponse {
   if (!isRecord(value)) fail('must be an object');
   const usage = usageList(value.usage);
@@ -712,11 +717,11 @@ export function parseExecutorResponse(value: unknown): ExecutorResponse {
     case 'unavailable': {
       const reason = str(value.reason, 'reason');
       if (!UNAVAILABLE_REASONS.has(reason)) fail(`reason "${reason}" is not recognized`);
-      return { kind: 'unavailable', reason: reason as UnavailableReason, detail: str(value.detail, 'detail'), usage, ...(value.hold === true ? { hold: true as const } : {}), ...passingIn(value, reason), ...kept };
+      return { kind: 'unavailable', reason: reason as UnavailableReason, detail: str(value.detail, 'detail'), usage, ...(value.hold === true ? { hold: true as const } : {}), ...passingIn(value, reason), ...notOfferedIn(value), ...kept };
     }
     case 'error':
       if (typeof value.retryable !== 'boolean') fail('retryable must be a boolean');
-      return { kind: 'error', message: str(value.message, 'message'), retryable: value.retryable, usage, ...kept };
+      return { kind: 'error', message: str(value.message, 'message'), retryable: value.retryable, usage, ...notOfferedIn(value), ...kept };
     default:
       return fail(`unknown kind ${JSON.stringify(value.kind)}`);
   }

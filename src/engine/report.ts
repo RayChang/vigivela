@@ -14,6 +14,7 @@ import {
   type InterventionKind,
   type InterventionSummary,
   type JournalCaller,
+  type ModelNotToBeHad,
   type OrderState,
   type ReferredDecision,
   type ReportedDelivery,
@@ -279,6 +280,15 @@ function testsFrom(db: Database, row: Pick<OrderRow, 'projectId'>, review: Revie
   return tests === null ? {} : { tests };
 }
 
+// The models the owner named that the order did without, as its events say them.
+export function notToBeHad(events: readonly Pick<OrderEvent, 'kind' | 'payload'>[]): Pick<DeliveryReport, 'modelsNotToBeHad'> {
+  const met = events.flatMap((e): ModelNotToBeHad[] => {
+    const p = e.kind === 'other_model_ended' ? (e.payload as Partial<ModelNotToBeHad> | null) : null;
+    return p?.use === 'planning' && typeof p.model === 'string' ? [{ use: p.use, model: p.model, reason: p.reason ?? '' }] : [];
+  });
+  return met.length > 0 ? { modelsNotToBeHad: met } : {};
+}
+
 function buildReport(db: Database, row: OrderRow, reason: string, closure: DeliveryReport['closure']): DeliveryReport {
   const closedAt = row.closedAt ?? row.updatedAt;
   const outcome = row.outcome as ClosureOutcome;
@@ -326,6 +336,7 @@ function buildReport(db: Database, row: OrderRow, reason: string, closure: Deliv
     delivery: deliveryFrom(db, row.orderId),
     ...(outcome === 'succeeded' && finalReview?.looks ? { unconfirmed: unconfirmedOf(finalReview, workOrder) } : {}),
     ...(outcome === 'succeeded' ? testsFrom(db, row, finalReview) : {}),
+    ...notToBeHad(events),
     autonomy: autonomyFrom(db, row, workOrder, finalReview, events),
     ...withSeries(db, row.orderId),
     closedAt,

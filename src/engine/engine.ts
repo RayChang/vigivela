@@ -47,6 +47,7 @@ import type {
 import type { Waits, WaitingCause } from '../core/causes.ts';
 import { CANARY_VARIANTS, RENEWAL_EVENT_KIND, SCHEMA_VERSION, WORK_ORDER_FIELDS } from '../core/contracts.ts';
 import { isRunning, startChild, stopGroup, type ProcessRecord, type StartedChild } from '../executor/process.ts';
+import { modelsOfWork } from '../executor/looks.ts';
 import { VigivelaError } from '../core/errors.ts';
 import type { OrderId, ProjectId } from '../core/ids.ts';
 import { newId } from '../core/ids.ts';
@@ -138,6 +139,7 @@ import {
   recordAttemptImport,
   recordAttemptProcess,
   recordAttemptCircumstances,
+  attemptModel,
   recordAttemptModel,
   recordAttemptRefusals,
   recordChecksNotGiven,
@@ -190,7 +192,7 @@ import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.
 import { BunSqliteSaver } from './checkpointer.ts';
 import { Turns } from './turns.ts';
 import { attemptsUsed, blockOrder, checkWriteClaim, claimStep, limitBeforeApproval, limitCommands, limitsBlock, limitUsedUp, remainingLimits, SERVICE_ACTOR, SERVICE_ERROR, serviceErrorReason, type ClaimOutcome, type LimitBeforeApproval, type Limits } from './claims.ts';
-import { callsAsMade, limitPlan, limitRow, limitSentence, limitWaitOf, passingOf, timerMs, usableUntil, usesNoAttempt, type LimitWait } from './limit-wait.ts';
+import { callsAsMade, lacksModel, limitPlan, limitRow, limitSentence, limitWaitOf, passedOver, passingOf, timerMs, usableUntil, usesNoAttempt, type LimitWait } from './limit-wait.ts';
 import { takeOverChecks } from './later-checks.ts';
 import { titled, titledIn } from './request-text.ts';
 import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause, withoutPlace } from './ladder.ts';
@@ -2021,7 +2023,7 @@ export class Engine {
       });
     }
     this.faultAt('intake_error', row.orderId);
-    const executor = this.requireExecutor(row.projectId);
+    const executor = this.plannerFor(row) ?? this.requireExecutor(row.projectId);
     return this.turnsFor(executor.name).within('attempt', row.orderId, row.orderId, async () => {
       await this.prepared(executor);
       // The order may have been decided while the executor was looked at.
@@ -2088,7 +2090,7 @@ export class Engine {
         read: async (path) => readProjectFile(kept.root, path, kept.dirs, kept.holdout),
         list: async (path) => listProjectDir(kept.root, path, kept.dirs, kept.holdout),
       };
-      const attempt = await this.invoke(row.orderId, attemptId, request, tools);
+      const attempt = await this.invoke(executor, row.orderId, attemptId, request, tools);
       this.applyIntake(attempt);
       return {};
     });
@@ -2161,6 +2163,10 @@ export class Engine {
       const response = attempt.response;
       if (!response || row.state !== 'draft' || row.revision !== attempt.revision) {
         // Overtaken (for example cancelled during the call): nothing to apply.
+        markAttemptApplied(this.db, attempt.attemptId, now);
+        return;
+      }
+      if (this.passedPlanning(row, response, 'intake', attempt.attemptId, reportedModels(response.usage) === null ? attemptModel(this.db, attempt.attemptId) : undefined, now)) {
         markAttemptApplied(this.db, attempt.attemptId, now);
         return;
       }
@@ -2374,7 +2380,7 @@ export class Engine {
   // The evaluator reviews the draft: its call is made, or was when the service
   // stopped. Written as the resolver's is (see runResolution).
   private async runNegotiation(start: OrderRow): Promise<void> {
-    const executor = this.requireExecutor(start.projectId);
+    const executor = this.plannerFor(start) ?? this.requireExecutor(start.projectId);
     const left = listRoleCalls(this.db, start.orderId, 'negotiate').filter((c) => c.appliedAt === null);
     const answered = left.find((c) => c.response !== null);
     if (answered) {
@@ -2493,6 +2499,10 @@ export class Engine {
       const rounds = this.rules(row.projectId)?.limits.negotiationRounds ?? 0;
       if (!draft) {
         blockOrder(this.db, row, { kind: 'blocked', reason: 'The evaluator answered, but the draft it reviewed is not on record.', step: 'intake', commands: ['retry', 'fail', 'cancel'] }, now);
+        markRoleCallApplied(this.db, call.callId, now);
+        return;
+      }
+      if (this.passedPlanning(row, response, 'negotiate', call.callId, call.model, now)) {
         markRoleCallApplied(this.db, call.callId, now);
         return;
       }
@@ -2749,7 +2759,7 @@ export class Engine {
           }
         : {}),
     };
-    return this.invoke(row.orderId, attempt.attemptId, request, tools, checks?.end, controller);
+    return this.invoke(this.requireExecutor(request.projectId), row.orderId, attempt.attemptId, request, tools, checks?.end, controller);
   }
 
   // The last review of the order's work. A change of the agreement does not take it away: until the first one under the
@@ -5022,7 +5032,7 @@ export class Engine {
       before: listReviews(this.db, row.orderId, row.revision).at(-1) ?? null,
       first: { adapter: evaluator, effort: null, weaker: () => false },
       second: async () => {
-        const work = [...new Set(listAttemptsAsMade(this.db, row.orderId).flatMap((a) => (a.response?.usage ?? []).flatMap((u) => (u.models ?? []).map((m) => m.model))))];
+        const work = modelsOfWork(listAttemptsAsMade(this.db, row.orderId), evaluator.planner?.() != null);
         return this.secondLookers(evaluator, work, rules);
       },
       standing: (who, answered) => this.trials.standing(who.adapter, who.effort, by, answered),
@@ -5713,10 +5723,16 @@ export class Engine {
     if (!gate) return { person: this.unblockIsPersons() };
     const executor = this.executorFor(row.projectId);
     if (!executor?.resolve) return { person: `The executor chosen for the project (${executor?.name ?? 'none'}) does not play the resolver. A person decides.` };
-    const asked = listRoleCalls(this.db, row.orderId, 'resolve').filter((c) => !usesNoAttempt(c)).length;
+    const asked = this.resolverRuns(row.orderId);
     const used = summarizeUsage(listUsage(this.db, row.orderId)).byPhase.resolution.knownTokens;
     const caps = resolverCaps(gate.rules.limits, asked, used, grant.limits.maxTokens);
     return 'stop' in caps ? { person: caps.stop } : { ask: { mode: gate.mode, ...caps.ask } };
+  }
+
+  // The runs of the resolver the order has had: not the calls a restart or a quota cut off, nor one whose model was not to be had.
+  private resolverRuns(orderId: string): number {
+    const past = passedOver(listEvents(this.db, orderId));
+    return listRoleCalls(this.db, orderId, 'resolve').filter((c) => !usesNoAttempt(c) && !past.has(c.callId)).length;
   }
 
   // The latest event that asked the resolver, whatever it was asked about.
@@ -5775,7 +5791,7 @@ export class Engine {
   // A running order at step `resolve`: a resolver is asked, or was when the
   // service stopped.
   private async runResolution(start: OrderRow): Promise<void> {
-    const executor = this.requireExecutor(start.projectId);
+    const executor = this.plannerFor(start) ?? this.requireExecutor(start.projectId);
     // Authorized for another executor than the one chosen now: nothing is called.
     if (this.authorizedElsewhere(start) !== null) return;
     // What a restart left: an answer that was not applied is applied, a call
@@ -6015,6 +6031,10 @@ export class Engine {
       const row = loadOrder(this.db, call.orderId);
       const response = call.response as ResolveResponse | null;
       if (!response || row.state !== 'running' || row.step !== 'resolve' || row.revision !== call.revision || (seen !== null && row.stateVersion !== seen)) {
+        markRoleCallApplied(this.db, call.callId, now);
+        return;
+      }
+      if (this.passedPlanning(row, response, 'resolve', call.callId, call.model, now)) {
         markRoleCallApplied(this.db, call.callId, now);
         return;
       }
@@ -6303,7 +6323,7 @@ export class Engine {
   // A running order at step `arbitrate`: the arbiter is asked, or was when the
   // service stopped.
   private async runArbitration(start: OrderRow): Promise<void> {
-    const executor = this.requireExecutor(start.projectId);
+    const executor = this.plannerFor(start) ?? this.requireExecutor(start.projectId);
     // Authorized for another executor than the one chosen now: nothing is called.
     if (this.authorizedElsewhere(start) !== null) return;
     // What a restart left: an answer that was not applied is applied, a call
@@ -6405,6 +6425,10 @@ export class Engine {
       }
       const proposal = this.arbitrationAsked(row);
       if (proposal && call.subject !== String(proposal.next)) {
+        markRoleCallApplied(this.db, call.callId, now);
+        return;
+      }
+      if (this.passedPlanning(row, response, 'arbitrate', call.callId, call.model, now)) {
         markRoleCallApplied(this.db, call.callId, now);
         return;
       }
@@ -7158,6 +7182,40 @@ export class Engine {
     return this.executors(projectId);
   }
 
+  // Who is asked for what settles the work of an order: the intake, the evaluator's review of the draft, the resolver and
+  // the arbiter. The model the owner named for that, where they named one and this order has not met that it is not to be
+  // had; else the usual one (executorFor), which does everything else.
+  private plannerFor(row: Pick<OrderRow, 'orderId' | 'projectId'>): ExecutorAdapter | null {
+    return this.ownPlanner(row) ?? this.executorFor(row.projectId);
+  }
+
+  private ownPlanner(row: Pick<OrderRow, 'orderId' | 'projectId'>): ExecutorAdapter | null {
+    const planner = this.executorFor(row.projectId)?.planner?.() ?? null;
+    return planner && passedOver(listEvents(this.db, row.orderId)).size === 0 ? planner : null;
+  }
+
+  // A call of the planning that was refused because its model is not to be had stops nothing: that is put on record, and
+  // the order goes on where it is, with the usual model from now on. True where that was so. `asked` is the model on the
+  // record of the call, which the owner may have changed since (undefined where what the program reported stands in its
+  // place); a refusal of the usual one is none of this. Call inside transaction().
+  private passedPlanning(row: OrderRow, response: ExecutorResponse | RoleResponse | null, step: 'intake' | 'negotiate' | 'resolve' | 'arbitrate', callId: string, asked: string | null | undefined, now: string): boolean {
+    const planner = this.ownPlanner(row);
+    if (!response || !lacksModel(response) || planner === null) return false;
+    const usual = this.executorFor(row.projectId);
+    const model = asked === undefined ? (planner.model ?? null) : asked;
+    if (model === null || (usual && model === this.modelAsked(usual, row.projectId))) return false;
+    const reason = response.kind === 'unavailable' ? response.detail : response.kind === 'error' ? response.message : '';
+    this.note(row, 'other_model_ended', `The model ${model} named for the planning is not to be had, so the usual model is asked instead: ${reason}`, { use: 'planning', model, step, reason, callId });
+    this.log(`order ${row.orderId}: the model ${model} for the planning is not to be had at ${step}: the usual model is asked`);
+    return true;
+  }
+
+  // The model a call of this executor names; null where the owner named none and the agent takes its own.
+  private modelAsked(executor: ExecutorAdapter, projectId: string): string | null {
+    const choice = latestExecutorChoice(this.db, projectId);
+    return executor.model ?? (choice !== undefined && choice.executor === executor.name ? (choice.settings?.model ?? null) : null);
+  }
+
   // The walls a call or a command started now runs behind, as its record keeps them (the audit trail, slice 5). The
   // wall is made from the service's own environment, and is replaced only while no call runs.
   private walls(): string {
@@ -7167,9 +7225,7 @@ export class Engine {
   // What an attempt started now runs under: its walls, the model the executor's settings name (until the program
   // reports the ones that ran) and the account the program was logged in to when it was last looked at.
   private attemptCircumstances(executor: ExecutorAdapter, projectId: string): { walls: string; model: string | null; accountFingerprint: string | null } {
-    const choice = latestExecutorChoice(this.db, projectId);
-    const named = executor.model ?? (choice !== undefined && choice.executor === executor.name ? (choice.settings?.model ?? null) : null);
-    return { walls: this.walls(), model: named, accountFingerprint: accountOf(executor) };
+    return { walls: this.walls(), model: this.modelAsked(executor, projectId), accountFingerprint: accountOf(executor) };
   }
 
   // The executor an order's agreement was authorized for, when that is not
@@ -7293,8 +7349,7 @@ export class Engine {
     return attempt;
   }
 
-  private async invoke(orderId: string, attemptId: string, request: ExecutorRequest, given: ExecutorTools, endRuns?: () => Promise<void>, controller = new AbortController()): Promise<AttemptRow> {
-    const executor = this.requireExecutor(request.projectId);
+  private async invoke(executor: ExecutorAdapter, orderId: string, attemptId: string, request: ExecutorRequest, given: ExecutorTools, endRuns?: () => Promise<void>, controller = new AbortController()): Promise<AttemptRow> {
     if (this.leaving.has(orderId)) throw new Error(LEAVING);
     this.calls.begin(orderId, controller);
     let response: ExecutorResponse;
@@ -7501,7 +7556,7 @@ export class Engine {
     if (!gate) return { person: this.clarifyIsPersons() };
     const executor = this.executorFor(row.projectId);
     if (!executor?.resolve) return { person: `The executor chosen for the project (${executor?.name ?? 'none'}) does not play the resolver. A person answers.` };
-    const asked = listRoleCalls(this.db, row.orderId, 'resolve').filter((c) => !usesNoAttempt(c)).length;
+    const asked = this.resolverRuns(row.orderId);
     const used = summarizeUsage(listUsage(this.db, row.orderId)).byPhase.resolution.knownTokens;
     const caps = resolverCaps(gate.rules.limits, asked, used, activeAuthorization(this.db, row.orderId, row.revision)?.limits.maxTokens ?? null, 'A person answers.');
     return 'stop' in caps ? { person: caps.stop } : { ask: { mode: gate.mode, ...caps.ask } };

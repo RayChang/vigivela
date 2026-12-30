@@ -361,6 +361,8 @@ export interface ExecutorChoiceParams {
   executor: string;
   billing: string | null;
   model: string | null;
+  // The model for the planning, of a project's choice alone: the machine's default has no word on it.
+  planningModel?: string | null;
   // Where the executor's key is kept, as `<store>:<name>`: for the model API.
   credential: string | null;
   // The limits proposed for each order; null takes the default (no token
@@ -797,6 +799,12 @@ function optionalCount(obj: Record<string, unknown>, key: string, min: number, m
 
 export const EXECUTOR_NAMES = ['claude-code', 'model-api', 'codex-cli'] as const;
 
+function modelName(obj: Record<string, unknown>, field: string): string | null {
+  const model = optionalStr(obj, field);
+  if (model !== null && !/^[A-Za-z0-9_.:\[\]-]{1,100}$/.test(model)) throw invalid(`"${field}" must be a model name of 1-100 letters, digits, ".", "_", ":", "-", "[" or "]".`);
+  return model;
+}
+
 // What a choice of executor is made of, validated where it enters; the same for a project's choice and the machine's default.
 function parseExecutorChoice(obj: Record<string, unknown>): ExecutorChoiceParams {
   const executor = str(obj, 'executor');
@@ -805,8 +813,7 @@ function parseExecutorChoice(obj: Record<string, unknown>): ExecutorChoiceParams
   }
   const billing = optionalStr(obj, 'billing');
   if (billing !== null && !/^[A-Za-z0-9_.:@-]{1,160}$/.test(billing)) throw invalid('"billing" must be a billing source as "vigivela config" shows it.');
-  const model = optionalStr(obj, 'model');
-  if (model !== null && !/^[A-Za-z0-9_.:\[\]-]{1,100}$/.test(model)) throw invalid('"model" must be a model name of 1-100 letters, digits, ".", "_", ":", "-", "[" or "]".');
+  const model = modelName(obj, 'model');
   const credential = optionalStr(obj, 'credential');
   if (credential !== null && !/^[A-Za-z0-9_.:-]{1,120}$/.test(credential)) throw invalid('"credential" must be a credential reference, <store>:<name>.');
   return {
@@ -824,7 +831,7 @@ export function parseConfigExecutorParams(raw: unknown): ConfigExecutorParams {
   const obj = asObject(raw);
   const requester = optionalStr(obj, 'requester');
   if (requester !== null && (requester === '' || requester.length > 256)) throw invalid('"requester" must be 1-256 characters.');
-  return { ...inProject(obj), ...parseExecutorChoice(obj), requester };
+  return { ...inProject(obj), ...parseExecutorChoice(obj), planningModel: modelName(obj, 'planningModel'), requester };
 }
 
 // The most directories the machine lists for the wall to show, and the longest path.

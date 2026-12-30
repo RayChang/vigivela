@@ -157,8 +157,9 @@ test('an order is worked by the chosen agent from submit to a closed order; what
   assert.deepEqual(Object.keys(view).sort(), ['connections', 'containment', 'delivery', 'executor', 'notes', 'page', 'projectId', 'schemaVersion']);
   assert.equal(view.schemaVersion, 1);
   assert.match(view.projectId, /^prj_/);
-  assert.deepEqual(Object.keys(view.executor ?? {}).sort(), ['billingSource', 'budget', 'callTimeoutSeconds', 'chosenAt', 'chosenBy', 'credential', 'executor', 'model', 'permissions', 'writes']);
+  assert.deepEqual(Object.keys(view.executor ?? {}).sort(), ['billingSource', 'budget', 'callTimeoutSeconds', 'chosenAt', 'chosenBy', 'credential', 'executor', 'model', 'permissions', 'planningModel', 'writes']);
   // The agent brings its own login and edits a copy of the project.
+  assert.equal(view.executor?.planningModel, null);
   assert.deepEqual([view.executor?.model, view.executor?.callTimeoutSeconds, view.executor?.credential, view.executor?.writes], [null, 1800, null, 'work_copy']);
   assert.match(view.executor?.chosenAt ?? '', /^\d{4}-\d{2}-\d{2}T/);
   assert.deepEqual(Object.keys(view.containment).sort(), ['detail', 'mode']);
@@ -322,10 +323,18 @@ test('a project without a chosen executor keeps its orders; choosing one starts 
 
   const chosen = await choose(d, 'claude-code', ['--billing', BILLING, '--model', 'sonnet']);
   assert.equal(chosen.code, 0, chosen.stdout + chosen.stderr);
+  assert.doesNotMatch(chosen.stderr, /Fable/);
   await until(d, first, 'the proposal', pendingKind('approve_revision'));
   assert.equal(flag(d.fake.prints()[0]?.argv, '--model'), 'sonnet');
   // The program reported no model, so the attempt keeps the one the settings named.
   assert.deepEqual(circumstances(d, 'attempts', first).map((r) => r[2]), ['sonnet'], 'the model the settings named');
+
+  // A model for the planning is kept with the choice, and one that can cost beyond the plan is told before it is saved.
+  const planned = await choose(d, 'claude-code', ['--billing', BILLING, '--planning-model', 'claude-fable-5-2']);
+  assert.equal(planned.code, 0, planned.stdout + planned.stderr);
+  assert.match(planned.stderr, /Fable can be billed beyond the plan/);
+  assert.equal((await config(d)).executor?.planningModel, 'claude-fable-5-2');
+  assert.match((await runCli(d.sb, d.project, ['config'])).stdout, /Model for the planning: claude-fable-5-2/);
 
   const none = await choose(d, 'none');
   assert.equal(none.code, 0, none.stdout + none.stderr);
@@ -333,7 +342,7 @@ test('a project without a chosen executor keeps its orders; choosing one starts 
   const second = await submit(d, 'Write another greeting file');
   assert.equal((await status(d, second)).state, 'received');
   const choices = queryDb<{ executor: string }>(d.sb, 'SELECT executor FROM project_executor_choices ORDER BY rowid');
-  assert.deepEqual(choices.map((c) => c.executor), ['claude-code', 'none'], 'every choice is kept');
+  assert.deepEqual(choices.map((c) => c.executor), ['claude-code', 'claude-code', 'none'], 'every choice is kept');
 });
 
 test('an order under way when the executor is taken away waits where it is, cannot be authorized, and goes on once one is chosen', async () => {

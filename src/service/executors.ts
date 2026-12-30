@@ -177,6 +177,7 @@ export function choiceView(row: ExecutorChoiceRow | undefined): ExecutorChoice |
   return {
     executor: row.executor,
     model: row.settings.model,
+    planningModel: row.settings.planningModel ?? null,
     billingSource: row.settings.billingSource,
     credential: row.settings.credential ?? null,
     budget: row.settings.budget,

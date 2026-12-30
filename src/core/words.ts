@@ -1,5 +1,5 @@
 // Words a person reads for what the records hold: the service's sentences and the command line use the same ones.
-import type { Brief, ChangedScript, DashboardView, HostingService, OrderView, ProjectRemote, StalePackages, TestsOfResult } from './contracts.ts';
+import type { Brief, ChangedScript, DashboardView, HostingService, OrderView, ProjectRemote, StalePackages, ModelNotToBeHad, TestsOfResult } from './contracts.ts';
 
 // An executor by the name a person knows it by. Where a person is to type the name, it stays as it is stored.
 export const executorName = (executor: string): string => (executor === 'claude-code' ? 'Claude Code' : executor === 'model-api' ? 'the model API' : executor === 'codex-cli' ? 'Codex CLI' : executor);
@@ -76,6 +76,12 @@ const NOT_RUN: Record<'en' | 'zh', Record<TestsOfResult['notRun'][number]['why']
     project: '跑了，但沒有通過',
   },
 };
+
+export function notToBeHadWords({ model }: ModelNotToBeHad, language: 'en' | 'zh'): string {
+  return language === 'zh'
+    ? `指定用來規劃的模型 ${model} 用不了，改用平常的模型。`
+    : `The model ${model}, named for the planning, was not to be had, so the usual model was asked instead.`;
+}
 
 // Whether the project's own tests looked at a result: the same words in the report, the request and the page. Without a stop.
 export function testsWords({ ran, notRun }: TestsOfResult, language: 'en' | 'zh'): string {

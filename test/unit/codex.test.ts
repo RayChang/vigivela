@@ -12,7 +12,7 @@ import { cleanup, makeTempDir } from '../helpers/harness.ts';
 afterEach(cleanup);
 import { CODEX_MINIMUM_VERSION, CodexFailure, CodexProtocol, modelList, passingLimit, payerOf, usageOfTotal, emptyObservation, runTurn } from '../../src/executor/codex-protocol.ts';
 import type { AgentChild, AgentTools } from '../../src/executor/agent-tools.ts';
-import type { ContextDocument, ExecutorRequest, ExecutorTools } from '../../src/executor/adapter.ts';
+import type { ContextDocument, ExecutorRequest, ExecutorResponse, ExecutorTools } from '../../src/executor/adapter.ts';
 import { INTAKE_SCHEMA, JUDGE_COMMANDS_SCHEMA, ROLE_SCHEMAS, WORK_SCHEMA, documentLine } from '../../src/executor/brief.ts';
 import { relaxed, strict } from '../../src/executor/codex-schema.ts';
 import { CodexExecutor } from '../../src/executor/codex.ts';
@@ -296,6 +296,12 @@ test('the models of the account are read page by page without the hidden ones, a
   assert.deepEqual(looks.list.map((l) => l.adapter.version), ['0.180.0', '0.180.0', '0.180.0'], 'a look that is refused before its call is recorded with the version too');
   assert.deepEqual(looks.list.map((l) => [l.step, l.adapter.model, l.effort]), [['above', 'gpt-6.2-sol', null], ['more_effort', 'gpt-6.1-terra', 'high'], ['same', 'gpt-6.1-terra', null]]);
 
+  // The planning's model is the same client asked for it, and none where the owner named none.
+  assert.equal(executor.planner(), null);
+  assert.equal(new CodexExecutor({ model: 'gpt-6.2-sol', planningModel: 'gpt-6.2-sol', billingSource: payer } as ConstructorParameters<typeof CodexExecutor>[0], (() => Promise.reject(new Error('unused'))) as never).planner(), null, 'the model that does the work plans as well');
+  const planner = new CodexExecutor({ model: null, planningModel: 'gpt-6.2-sol', billingSource: payer } as ConstructorParameters<typeof CodexExecutor>[0], (() => Promise.reject(new Error('unused'))) as never).planner();
+  assert.deepEqual([planner?.model, planner?.planner?.()], ['gpt-6.2-sol', null]);
+
   const effort = mock([start, turn, finalAnswer, completed]);
   await runTurn(effort.protocol, effort.tools, { ...input, effort: 'high' }, emptyObservation());
   assert.equal((effort.sent[1] as { params: { effort?: string } }).params.effort, 'high');
@@ -345,9 +351,15 @@ const account = [
   { id: 3, result: { ordinaryUsageAllowed: true, rateLimits: { planType: 'plus', spendControlReached: false, credits: { hasCredits: false, unlimited: false } } } },
   { ...start, id: 4 }, { ...turn, id: 5 },
 ];
-async function failureOf(how: { frames?: unknown[]; launchFails?: Error; seconds?: number; abortAfterMs?: number }): Promise<string> {
+interface Driven { frames?: unknown[]; launchFails?: Error; seconds?: number; abortAfterMs?: number; planningModel?: string }
+async function failureOf(how: Driven): Promise<string> {
+  const answer = await answerOf(how);
+  assert.equal(answer.kind, 'error');
+  return (answer as { message: string }).message;
+}
+async function answerOf(how: Driven): Promise<ExecutorResponse> {
   const frames = [...(how.frames ?? [])];
-  const executor = new CodexExecutor({ billingSource: payer, model: null, budget: { maxTokens: 1000, maxAttempts: 1 }, callTimeoutSeconds: how.seconds ?? 5 }, async () => {
+  const usual = new CodexExecutor({ billingSource: payer, model: null, planningModel: how.planningModel ?? null, budget: { maxTokens: 1000, maxAttempts: 1 }, callTimeoutSeconds: how.seconds ?? 5 }, async () => {
     if (how.launchFails) throw how.launchFails;
     return { argv: ['codex', 'app-server'], version: '0.179.0' };
   });
@@ -365,10 +377,18 @@ async function failureOf(how: { frames?: unknown[]; launchFails?: Error; seconds
   };
   const stop = new AbortController();
   if (how.abortAfterMs !== undefined) setTimeout(() => stop.abort(), how.abortAfterMs);
-  const answer = await executor.run(request, tools, stop.signal);
-  assert.equal(answer.kind, 'error');
-  return (answer as { message: string }).message;
+  return (usual.planner() ?? usual).run(request, tools, stop.signal);
 }
+
+test('a model named for the planning is looked up in the list of the account before a thread is opened, since the client opens one for any name', async () => {
+  const listed = (...models: object[]): unknown[] => [...account.slice(0, 3), { id: 4, result: { data: models } }];
+  const missing = await answerOf({ planningModel: 'gpt-none', frames: listed({ model: 'gpt-6.2-sol' }) });
+  assert.deepEqual([missing.kind, (missing as { notOffered?: boolean }).notOffered, (missing as { detail?: string }).detail], ['unavailable', true, "The account's list of models does not have gpt-none."]);
+  // One the client does not offer by itself is taken, and a list that says nothing refuses nothing: the thread is what fails here.
+  for (const frames of [listed({ model: 'gpt-kept', hidden: true }), listed()]) {
+    assert.match(await failureOf({ planningModel: 'gpt-kept', frames: [...frames, { id: 5, error: { message: 'no thread' } }] }), /thread\/start.*no thread/);
+  }
+});
 
 test('the record of a failed Codex call keeps a reason Vigivela wrote, masked, never a stack, and the fixed words for a stop and a timeout', async () => {
   const secret = 'Bearer abcdefSECRET123';

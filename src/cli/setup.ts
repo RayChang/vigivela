@@ -29,6 +29,7 @@ import { USAGE_CREDITS_NOTE, USAGE_CREDITS_REMEDY, type LoginShowResult, type Rp
 import { executorName } from '../core/words.ts';
 import { KeyFileProblem } from '../project/secrets.ts';
 import { CredentialError, parseCredentialReference } from '../executor/credentials.ts';
+import { billedBeyondPlan } from '../executor/looks.ts';
 import { machineKeyFileOf, writeMachineKey } from '../project/machine-keys.ts';
 import { SKILL_FILE } from '../project/skill.ts';
 import { ask, yesNo } from './interactive.ts';
@@ -167,6 +168,9 @@ export function renderEnd(o: SetupOutcome): string {
 
 // --- Scripts ----------------------------------------------------------------------------------------
 
+// Said before a model of that kind is saved (billedBeyondPlan).
+export const BEYOND_PLAN = 'Note: Fable can be billed beyond the plan. A subscription pays for Claude Code here, Claude Code takes usage credits without asking, and Vigivela cannot tell when it does.';
+
 const FLAGS = 'Flags: --executor <claude-code|model-api|codex-cli|none> --billing <source> [--credential <store>:<name>] [--model <model>] [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>] (--try | --no-try) [--wall-dir <path>]... [--notify <name>|none] [--json]. A key is never taken in a flag: name where it is kept (machine:<NAME>, env:<NAME>, command:<name>, secret-service:<name>, keychain:<name>).';
 
 function wholeNumber(value: string | undefined, flag: string): number | null {
@@ -216,6 +220,7 @@ async function scripted(values: ReturnType<typeof setupValues>['values']): Promi
       maxAttempts: wholeNumber(values['max-attempts'], '--max-attempts'),
       callTimeoutSeconds: wholeNumber(values['call-timeout'], '--call-timeout'),
     };
+    if (billedBeyondPlan(executor, values.billing, [values.model])) process.stderr.write(`${BEYOND_PLAN}\n`);
   }
   for (const dir of dirs) if (dir === '' || dir.includes(delimiter)) throw new VigivelaError('usage', `--wall-dir names one directory, not a list: "${dir}".`);
   const requester = currentUser();
@@ -666,12 +671,15 @@ export async function checkUseDefault(billing: string | undefined): Promise<void
   }
 }
 
-async function recordDefault(root: string, def: MachineDefaultExecutor): Promise<ConfigView> {
+// The machine has no word on the planning's model: the project's own stays where the same agent goes on working it.
+async function recordDefault(root: string, def: MachineDefaultExecutor, own: ConfigView['executor']): Promise<ConfigView> {
+  const planningModel = own?.executor === def.executor ? own.planningModel : null;
   return call<ConfigView>('config.executor', {
     cwd: root,
     executor: def.executor,
     billing: def.billingSource,
     model: def.model,
+    ...(planningModel ? { planningModel } : {}),
     credential: def.credential,
     maxTokens: def.budget.maxTokens,
     maxAttempts: def.budget.maxAttempts,
@@ -699,7 +707,7 @@ export async function afterInit(root: string, mode: 'ask' | 'flag' | 'quiet', js
     if (own !== null && sameChoice(own, def)) {
       // Nothing to ask.
     } else if (mode === 'flag') {
-      config = await recordDefault(root, def);
+      config = await recordDefault(root, def, own);
       say(`\nThis project's orders are worked by ${defaultWords(def)}: the machine's default.`);
     } else if (mode === 'ask') {
       out();
@@ -707,14 +715,14 @@ export async function afterInit(root: string, mode: 'ask' | 'flag' | 'quiet', js
         out("Who works this project's orders?");
         out(`  ${defaultWords(def)}: this machine's default`);
         if ((await yesNo('  Use it? [Y/n] ', true)) === true) {
-          config = await recordDefault(root, def);
+          config = await recordDefault(root, def, own);
           out('  Recorded: this is the project\'s own choice now.');
         } else out('  No executor is chosen for this project: its orders wait. "vigivela config executor" chooses one.');
       } else {
         out(`This project's AI:       ${executorName(own.executor)}, paid for by ${payer(own.billingSource)}${own.credential === null ? '' : ` (key ${own.credential})`}`);
         out(`This machine's default:  ${defaultWords(def)}`);
         if ((await yesNo('Change to the default? [y/N] ', false)) === true) {
-          config = await recordDefault(root, def);
+          config = await recordDefault(root, def, own);
           out('Recorded: the default is now the project\'s own choice.');
         } else out("Kept: the project's own choice.");
       }

@@ -3,6 +3,7 @@
 // that the owner did not ask for, so that a page nobody touched has nothing to save.
 import type { DeliveryChoice, ExecutorChoice, InitOffer, MachineConnection, MachineDefaultExecutor, RequestProgram } from '../../core/contracts.ts';
 import { guessedService } from '../../core/hosting.ts';
+import { billedBeyondPlan } from '../../executor/looks.ts';
 import type { ProjectSettings } from '../../core/page-views.ts';
 import { NOTHING_PICKED, waysOf, type Agent, type Document, type Picked, type Plan, type Way } from '../adding/plan.ts';
 import { AGENTS } from '../words.ts';
@@ -15,13 +16,14 @@ export interface Changed extends Picked {
   payer: string | null;
   // As they were typed.
   model: string | null;
+  planningModel: string | null;
   attempts: string | null;
   minutes: string | null;
 }
 
-export const NOTHING_CHANGED: Changed = { ...NOTHING_PICKED, docs: {}, payer: null, model: null, attempts: null, minutes: null };
+export const NOTHING_CHANGED: Changed = { ...NOTHING_PICKED, docs: {}, payer: null, model: null, planningModel: null, attempts: null, minutes: null };
 
-export const FIELDS = ['model', 'attempts', 'minutes'] as const;
+export const FIELDS = ['model', 'planningModel', 'attempts', 'minutes'] as const;
 export type Field = (typeof FIELDS)[number];
 export const CHANGES = ['docs', 'results', 'mainLine', 'page', 'who', 'payer', ...FIELDS, 'tokens', 'alone'] as const;
 export type Change = (typeof CHANGES)[number];
@@ -53,6 +55,8 @@ export interface SettingsPlan extends Plan {
   // The limit of tokens that is kept, or set along with the AI.
   tokens: number | null;
   wrong: Field[];
+  // The fields that name a model that can be billed beyond the plan, with what would pay.
+  beyondPlan: Field[];
   // No AI is chosen. One that is chosen and cannot be named here is not none.
   none: boolean;
   // The rules are a file of the project's own: whether it is what was accepted.
@@ -77,15 +81,18 @@ const minutesOf = (seconds: number): string => String(Math.round((seconds / 60) 
 // them; its model and the place of its key are its own. The first AI of a project takes what the machine sets for it.
 interface Set {
   model: string | null;
+  planningModel: string | null;
   credential: string | null;
   billingSource: string | null;
   limits: Pick<ExecutorChoice, 'budget' | 'callTimeoutSeconds'> | null;
 }
 function setFor(name: string, now: ExecutorChoice | null, def: MachineDefaultExecutor | null): Set {
   const its = now?.executor === name ? now : def?.executor === name ? def : null;
-  return { model: its?.model ?? null, credential: its?.credential ?? null, billingSource: its?.billingSource ?? null, limits: now ?? its };
+  // The machine's default has no word on the planning.
+  const planningModel = now?.executor === name ? (now.planningModel ?? null) : null;
+  return { model: its?.model ?? null, planningModel, credential: its?.credential ?? null, billingSource: its?.billingSource ?? null, limits: now ?? its };
 }
-const said = (model: string | null, limits: Set['limits']): Record<Field, string> => ({ model: model ?? '', attempts: limits ? String(limits.budget.maxAttempts) : '', minutes: limits ? minutesOf(limits.callTimeoutSeconds) : '' });
+const said = (model: string | null, planningModel: string | null, limits: Set['limits']): Record<Field, string> => ({ model: model ?? '', planningModel: planningModel ?? '', attempts: limits ? String(limits.budget.maxAttempts) : '', minutes: limits ? minutesOf(limits.callTimeoutSeconds) : '' });
 
 export function settingsPlan(settings: ProjectSettings, changed: Changed, line: string | null): SettingsPlan {
   const { look, delivery: now, executor, policy } = settings;
@@ -160,7 +167,7 @@ export function settingsPlan(settings: ProjectSettings, changed: Changed, line: 
   const payerNow = executor !== null && chosen === nowAgent && paying !== null && paying !== executor.billingSource ? paying : null;
   if (payerNow !== null && changed.payer === payerNow) changes.add('payer');
   const set = setFor(chosen, executor, def);
-  const [was, proposed] = [said(executor?.model ?? null, executor), said(set.model, set.limits)];
+  const [was, proposed] = [said(executor?.model ?? null, executor?.planningModel ?? null, executor), said(set.model, set.planningModel, set.limits)];
   const fields = Object.fromEntries(FIELDS.map((field) => [field, changed[field] ?? proposed[field]])) as Record<Field, string>;
   const others = FIELDS.filter((field) => agent !== null && fields[field].trim() !== was[field]);
   for (const field of others) changes.add(field);
@@ -170,10 +177,13 @@ export function settingsPlan(settings: ProjectSettings, changed: Changed, line: 
   const wrong = others.filter((field) => {
     const text = fields[field].trim();
     if (text === '') return false;
-    if (field === 'model') return !MODEL.test(text);
+    if (field === 'model' || field === 'planningModel') return !MODEL.test(text);
     const n = Number(text);
     return field === 'attempts' ? !Number.isInteger(n) || n < 1 || n > 100 : !(Math.round(n * 60) >= 1 && n <= 1440);
   });
+
+  const billing = payerNow !== null && changed.payer === payerNow ? payerNow : (executor?.executor === chosen ? executor.billingSource : paying);
+  const beyondPlan = agent === null ? [] : (['model', 'planningModel'] as const).filter((field) => billedBeyondPlan(chosen, billing, [fields[field].trim()]));
 
   // --- How much on its own
   const nowAlone = policy.accepted?.rules.deliversByItself === true;
@@ -211,6 +221,7 @@ export function settingsPlan(settings: ProjectSettings, changed: Changed, line: 
     was,
     tokens,
     wrong,
+    beyondPlan,
     none: chosen === 'none',
     alone,
     rulesFile: policy.file.status === 'missing' ? null : { inForce: policy.accepted?.source === 'file' && policy.upToDate },
@@ -224,7 +235,7 @@ export function settingsPlan(settings: ProjectSettings, changed: Changed, line: 
 // The changes without those that were taken back: what says the same as is in force is no choice of the owner's, and would
 // put back what a command changes meanwhile.
 export function settled(settings: ProjectSettings, changed: Changed): Changed {
-  const plan = settingsPlan(settings, { ...changed, service: null, program: null, model: null, attempts: null, minutes: null }, null);
+  const plan = settingsPlan(settings, { ...changed, service: null, program: null, model: null, planningModel: null, attempts: null, minutes: null }, null);
   const { delivery: now, executor, policy } = settings;
   const was = new Map(plan.documents.map((d) => [d.path, d.was]));
   const page = settings.look.preview.offer?.page ?? null;
@@ -291,6 +302,7 @@ function executorSent(settings: ProjectSettings, plan: SettingsPlan, changed: Ch
     billing: now?.executor === connection.executor && !plan.changes.includes('payer') ? now.billingSource : (connection.billingSource ?? set.billingSource),
     credential: set.credential,
     model: fields.model.trim() || null,
+    ...(fields.planningModel.trim() ? { planningModel: fields.planningModel.trim() } : {}),
     maxTokens: plan.tokens,
     maxAttempts: numberOf('attempts', 1, set.limits?.budget.maxAttempts ?? null),
     callTimeoutSeconds: numberOf('minutes', 60, set.limits?.callTimeoutSeconds ?? null),

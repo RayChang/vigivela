@@ -6,6 +6,8 @@ import type { Database } from './database.ts';
 // What the owner agreed to with a choice. Absent for "none".
 export interface ChoiceSettings {
   model: string | null;
+  // The model for what settles the work (the planning); not there or null where the owner named none.
+  planningModel?: string | null;
   billingSource: string;
   // Where the key is kept, for an executor the service calls with a key.
   credential?: string;

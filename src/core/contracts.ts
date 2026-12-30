@@ -1181,6 +1181,8 @@ export interface ExecutorChoice {
   executor: string;
   // The model asked for; null leaves the executor's own default.
   model: string | null;
+  // The model asked for in the planning; null where the usual model is asked there too.
+  planningModel: string | null;
   // The billing source the owner saw. A call is not started on another one.
   billingSource: string;
   // Where the executor's key is kept, as `<store>:<name>`: a reference, never
@@ -1956,7 +1958,16 @@ export interface DeliveryReport {
   tests?: TestsOfResult;
   // Not there on an order by itself.
   series?: SeriesPlaceView;
+  // The models the owner named that were not to be had for this order, so that the usual one was asked instead; not there
+  // where every one was.
+  modelsNotToBeHad?: ModelNotToBeHad[];
   closedAt: string;
+}
+
+export interface ModelNotToBeHad {
+  use: 'planning';
+  model: string;
+  reason: string;
 }
 
 // What the project's own checks say of a result, where they leave something open. An empty `ran`: none of them looked at it.

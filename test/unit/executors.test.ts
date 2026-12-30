@@ -9,10 +9,10 @@ import type { ExecutorAdapter } from '../../src/executor/adapter.ts';
 import type { ArbitrateRequest } from '../../src/executor/roles.ts';
 import { NO_CHANGE } from '../../src/project/policy-file.ts';
 import { MODEL_API } from '../../src/executor/model-api.ts';
-import { ExecutorRegistry } from '../../src/service/executors.ts';
+import { choiceView, ExecutorRegistry } from '../../src/service/executors.ts';
 import type { CodexAccount } from '../../src/service/codex-account.ts';
 import { openDatabase, type Database } from '../../src/store/database.ts';
-import { insertExecutorChoice } from '../../src/store/executors.ts';
+import { insertExecutorChoice, latestExecutorChoice } from '../../src/store/executors.ts';
 import { insertProject } from '../../src/store/projects.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 import { CREDENTIAL, startFakeModel, STORED_KEY, type FakeModel } from '../helpers/model.ts';
@@ -29,7 +29,7 @@ interface Rig {
   projectId: ProjectId;
   // What the credential reader was asked: the reference and the root.
   keyReads: { reference: string; root: string }[];
-  choose: (choiceId: string) => void;
+  choose: (choiceId: string, planningModel?: string) => void;
 }
 
 async function rig(use: (rig: Rig) => Promise<void>): Promise<void> {
@@ -53,12 +53,12 @@ async function rig(use: (rig: Rig) => Promise<void>): Promise<void> {
     );
     const projectId = newProjectId();
     insertProject(db, projectId, '/first/root', AT);
-    const choose = (choiceId: string): void =>
+    const choose = (choiceId: string, planningModel?: string): void =>
       insertExecutorChoice(db, {
         choiceId,
         projectId,
         executor: MODEL_API,
-        settings: { model: null, credential: CREDENTIAL, billingSource: `api_key:${CREDENTIAL}@${model.host}`, budget: { maxTokens: null, maxAttempts: 3 }, callTimeoutSeconds: 30 },
+        settings: { model: null, ...(planningModel === undefined ? {} : { planningModel }), credential: CREDENTIAL, billingSource: `api_key:${CREDENTIAL}@${model.host}`, budget: { maxTokens: null, maxAttempts: 3 }, callTimeoutSeconds: 30 },
         chosenBy: 'person:test',
         chosenAt: AT,
       });
@@ -96,6 +96,22 @@ test('asked twice for the same project with the same choice, the service gives t
     const first = registry.source(projectId);
     assert.ok(first);
     assert.equal(registry.source(projectId), first);
+  });
+});
+
+test('the planning is asked of the model named for it; a choice stored without one has none', async () => {
+  await rig(async ({ db, model, registry, projectId, choose }) => {
+    // As every choice was stored before there was a model for the planning.
+    assert.equal(registry.source(projectId)?.planner?.(), null);
+    assert.equal(choiceView(latestExecutorChoice(db, projectId))?.planningModel, null);
+    choose('exc_2', 'claude-fable-5-2');
+    assert.equal(choiceView(latestExecutorChoice(db, projectId))?.planningModel, 'claude-fable-5-2');
+    const usual = registry.source(projectId);
+    const planner = usual?.planner?.() ?? null;
+    assert.deepEqual([planner?.model, planner?.planner?.()], ['claude-fable-5-2', null]);
+    assert.equal(await arbitrate(planner), 'decision');
+    assert.equal(await arbitrate(usual), 'decision');
+    assert.deepEqual(model.requests.map((r) => (r.body as { model: string }).model), ['claude-fable-5-2', usual?.model]);
   });
 });
 

@@ -88,6 +88,7 @@ async function acceptBasic(d: Pick<Drill, 'sb' | 'project'>): Promise<void> {
 
 // --- What a drill with the scripted executor reads --------------------------------------------------------------
 
+const proposalStep = (of: Record<string, unknown>): Record<string, unknown> => ({ respond: 'proposal', proposal: of });
 const contains = (id: string, path: string, text: string): Record<string, unknown> => ({ id, expected: `${path} says ${text}`, check: { kind: 'tool', tool: 'text_contains', path, text } });
 const human = (id: string, instructions: string): Record<string, unknown> => ({ id, expected: `${id} reads well`, check: { kind: 'human', instructions } });
 const tokens = (callId: string, total: number): Record<string, unknown> => ({ callId, source: 'scripted', inputTokens: null, outputTokens: null, totalTokens: total });
@@ -474,9 +475,25 @@ test('criterion 4: the same project is told of the new basic policy and can take
 
 // --- Criterion 5: each role at work under the new basic policy, with the scripted executor -------------------------------
 
-test('criterion 5 (scripted executor): the evaluator reviews the draft and the worker revises it; the person reads its procedure; the resolver is asked beside the person at clarify and unblock and its answers reach no one; the arbiter allows an autonomous change; the evaluator judges at accept and cites a recorded run; every conclusion stands beside the person\'s decision and every call is counted', async () => {
-  const { executorScript, requests } = await recording([scenario('Basic flow')]);
-  const d = await setup(executorScript);
+test('criterion 5 (scripted executor): the evaluator reviews the draft and the worker revises it; the person reads its procedure; the resolver is asked beside the person at clarify and unblock and its answers reach no one; the arbiter allows an autonomous change; the evaluator judges at accept and cites a recorded run; every conclusion stands beside the person\'s decision and every call is counted; and a model named for the planning that is not to be had is passed over for the usual one, using no attempt and no run, told once in the order and in its report', async () => {
+  const limit = { respond: 'unavailable', reason: 'quota', detail: 'You hit your Sonnet limit.', passes: { until: null }, notOffered: true, usage: [{ ...use('p1', 'intake', 5), models: [{ model: 'planner-in-full', outputTokens: 5 }, { model: 'small', outputTokens: 1 }] }] };
+  // The second is in no limit's words: only the record of it keeps such a call out of the resolver's runs.
+  const refused = { respond: 'error', message: 'No such model.', notOffered: true };
+  const lacking = (step: Record<string, unknown>, then: Record<string, unknown> = limit): Record<string, unknown> => ({ when: { model: 'planner' }, then, else: step });
+  const wanted = proposal({ deliverables: deliverables(RESULT), criteria: [contains('A', RESULT, 'alpha')], budget: BUDGET });
+  const made = (text: string): Record<string, unknown> => ({ respond: 'artifacts', files: [write(RESULT, `${text}\n`)] });
+  const { executorScript, requests } = await recording([
+    scenario('Basic flow'),
+    { match: 'At the draft', intake: [lacking(proposalStep(wanted)), lacking(proposalStep(wanted))], negotiate: [{ respond: 'agree' }], execute: [made('alpha')] },
+    // The planner writes the draft, and is not to be had when the work has stopped and the resolver is asked.
+    { match: 'At the block', intake: [proposalStep(wanted)], negotiate: [{ respond: 'agree' }], resolve: [lacking(approach(), refused), lacking(approach(), refused), approach()], execute: [made('one'), made('two'), made('three')] },
+    // It drafts, and is not to be had for the review of the draft; or it reviews, and is not to be had for the change.
+    scenario('At the review', { negotiate: [lacking(objecting(FIRST), refused), lacking(objecting(FIRST), refused), agreeing()] }),
+    scenario('At the change', { arbitrate: [lacking(allowing(), refused), lacking(allowing(), refused)] }),
+  ]);
+  // A model is named for the planning, so that each call is seen to go to the one it is meant for. The first answer of an
+  // order's intake is left unapplied once, as a service that stopped between record and event would leave it.
+  const d = await setup({ ...executorScript, model: 'usual', planning: 'planner' }, { VIGIVELA_TEST_FAULT: 'intake_apply_error,errors_once' });
   await acceptBasic(d);
   const orderId = await submit(d, 'Basic flow: write the result');
 
@@ -511,7 +528,7 @@ test('criterion 5 (scripted executor): the evaluator reviews the draft and the w
   assert.deepEqual(roleCalls(d, orderId).filter((c) => c.purpose === 'arbitrate').map((c) => [c.outcome, c.applied_at !== null]), [['decision', true]]);
   assert.equal(asked(requests, 'arbitrate').length, 1);
   const [changed] = at(concluded(d, orderId), 'change');
-  assert.deepEqual([changed?.mode, changed?.decider, changed?.verdict, changed?.rule_id], ['auto', 'arbiter:scripted:default', 'allow', 'inside-the-project']);
+  assert.deepEqual([changed?.mode, changed?.decider, changed?.verdict, changed?.rule_id], ['auto', 'arbiter:scripted:planner', 'allow', 'inside-the-project']);
   assert.ok(changed?.reason.endsWith(' The arbiter allowed it: ARBITER-WHY it adds one file beside the first.'), changed?.reason);
 
   // --- The resolver at `unblock`: asked beside the person; the person decides; its approach reaches no one ---
@@ -519,7 +536,7 @@ test('criterion 5 (scripted executor): the evaluator reviews the draft and the w
   assert.deepEqual(blocked.pendingDecision?.kind === 'resolve_block' ? blocked.pendingDecision.commands : null, ['retry', 'fail', 'cancel']);
   const duringBlock = await whatAPersonReads(d, orderId);
   for (const hidden of ['SECRET-APPROACH', 'SECRET-EVIDENCE']) assert.equal(duringBlock.includes(hidden), false, `${hidden} is shown before the person decided`);
-  assert.deepEqual(at(concluded(d, orderId), 'unblock').map((c) => [c.mode, c.decider, c.verdict, c.state_version, c.person_command]), [['shadow', 'resolver:scripted:default', 'allow', blocked.stateVersion, null]]);
+  assert.deepEqual(at(concluded(d, orderId), 'unblock').map((c) => [c.mode, c.decider, c.verdict, c.state_version, c.person_command]), [['shadow', 'resolver:scripted:planner', 'allow', blocked.stateVersion, null]]);
   await decideOk(d, 'retry', orderId, blocked.stateVersion);
 
   // --- The evaluator judges at `accept` beside the person, and its pass cites a run the service recorded ---
@@ -530,7 +547,7 @@ test('criterion 5 (scripted executor): the evaluator reviews the draft and the w
   const runs = queryDb<{ run_id: string; criterion_id: string; check_name: string; outcome: string | null; role_call_id: string | null; argv: string | null }>(d.sb, "SELECT run_id, criterion_id, check_name, outcome, role_call_id, argv FROM check_runs WHERE order_id = ? AND check_name = 'evaluator' ORDER BY rowid", orderId);
   assert.deepEqual(runs.map((r) => [r.outcome, r.role_call_id, JSON.parse(r.argv ?? '[]')]), [['completed', judgeCalls[0]?.call_id, ['cat', RESULT]]]);
   const [accept] = at(concluded(d, orderId), 'accept');
-  assert.deepEqual([accept?.mode, accept?.decider, accept?.verdict, accept?.call_id, accept?.state_version], ['shadow', 'evaluator:scripted:default', 'allow', judgeCalls[0]?.call_id, waiting.stateVersion]);
+  assert.deepEqual([accept?.mode, accept?.decider, accept?.verdict, accept?.call_id, accept?.state_version], ['shadow', 'evaluator:scripted:usual', 'allow', judgeCalls[0]?.call_id, waiting.stateVersion]);
   assert.equal(accept?.reason, 'The evaluator judged every criterion left to a judgment: H pass (1 run(s))');
   // The review is as with the gate at person: H is pending and a person's, with nothing of the evaluator's.
   const h = waiting.latestReview?.criteria.find((c) => c.criterionId === 'H');
@@ -552,7 +569,7 @@ test('criterion 5 (scripted executor): the evaluator reviews the draft and the w
   );
   assert.deepEqual(
     r?.autonomy?.decisions.map((x) => [x.gate, x.mode, x.decider, x.verdict]),
-    [['change', 'auto', 'arbiter:scripted:default', 'allow']],
+    [['change', 'auto', 'arbiter:scripted:planner', 'allow']],
   );
   assert.deepEqual(personActs(d, orderId), ['approval', 'retry', 'approval']);
   const usage = r?.usage;
@@ -564,12 +581,61 @@ test('criterion 5 (scripted executor): the evaluator reviews the draft and the w
   const rows = queryDb<{ n: number }>(d.sb, 'SELECT COUNT(*) AS n FROM usage_records WHERE order_id = ? AND role_call_id IS NOT NULL', orderId);
   assert.equal(rows[0]?.n, 5, 'every role call has its usage on the order');
 
+  // What settled the work went to the planning's model, the work and the look at its result to the usual one.
+  const models = (table: string): [string, string | null][] => queryDb<{ purpose: string; model: string | null }>(d.sb, `SELECT purpose, model FROM ${table} WHERE order_id = ? ORDER BY rowid`, orderId).map((c) => [c.purpose, c.model]);
+  assert.deepEqual([...new Set(models('attempts').map(String))].sort(), ['execute,usual', 'intake,planner']);
+  assert.deepEqual([...new Set(models('role_calls').map(String))].sort(), ['arbitrate,planner', 'judge,usual', 'negotiate,planner', 'resolve,planner']);
+
   // What the worker was given is the person's, never the resolver's.
   const executions = asked(requests, 'execute');
   assert.ok(executions.every((x) => x.priorResolution === null), 'the resolver\'s approach was never handed on');
   assert.ok(executions.every((x) => (x.answers as unknown[]).length === 0), 'the resolver gave the worker no answer');
   assert.equal(JSON.stringify(executions).includes('SECRET-'), false);
   assert.equal(JSON.stringify(executions).includes('JUDGE-NOTE'), false);
+
+  // --- A model named for the planning that is not to be had stops nothing: the usual one is asked at once and for the
+  // rest of the order. The words of such a refusal may be a limit's too, and the model's wins: the order waits for nothing.
+  {
+    const ended = (orderId: string): unknown[] => events(d, orderId).filter((e) => e.kind === 'other_model_ended').map((e) => [e.payload?.use, e.payload?.model, e.payload?.step]);
+    const modelsOf = (table: string, purpose: string, orderId: string): (string | null)[] => queryDb<{ model: string | null }>(d.sb, `SELECT model FROM ${table} WHERE order_id = ? AND purpose = ? ORDER BY rowid`, orderId, purpose).map((c) => c.model);
+
+    const first = await submit(d, 'At the draft: write the result');
+    const proposed = await until(d, first, 'the draft', pendingKind('approve_revision'));
+    assert.deepEqual(ended(first), [['planning', 'planner', 'intake']]);
+    // It had begun: what the program reported stands on the attempt, and the event names what the owner named.
+    assert.deepEqual([modelsOf('attempts', 'intake', first).length, modelsOf('attempts', 'intake', first)[1], modelsOf('role_calls', 'negotiate', first)], [2, 'usual', ['usual']]);
+    assert.match(modelsOf('attempts', 'intake', first)[0] ?? '', /planner-in-full/);
+    assert.equal(kindsOf(d, first).includes('executor_unavailable'), false, 'the order waited for no limit');
+    await decideOk(d, 'approve', first, proposed.stateVersion);
+    assert.equal((await until(d, first, 'closure', inState('closed'))).outcome, 'succeeded');
+    assert.equal(modelsOf('attempts', 'execute', first).length, 1);
+    const r = (await report(d, first)).report;
+    assert.deepEqual(r?.modelsNotToBeHad, [{ use: 'planning', model: 'planner', reason: 'You hit your Sonnet limit.' }]);
+    const told = (await runCli(d.sb, d.project, ['report', first])).stdout;
+    assert.match(told, /The model planner, named for the planning, was not to be had, so the usual model was asked instead\. You hit your Sonnet limit\./);
+
+    const second = await submit(d, 'At the block: write the result');
+    const agreed = await until(d, second, 'the draft', pendingKind('approve_revision'));
+    assert.deepEqual([ended(second), modelsOf('attempts', 'intake', second)], [[], ['planner']]);
+    await decideOk(d, 'approve', second, agreed.stateVersion);
+    const blocked = await until(d, second, 'the block', inState('blocked'));
+    assert.deepEqual(ended(second), [['planning', 'planner', 'resolve']]);
+    assert.deepEqual(modelsOf('role_calls', 'resolve', second), ['planner', 'usual']);
+    // The refused call was no run: the next block has the second of the two.
+    await decideOk(d, 'retry', second, blocked.stateVersion);
+    await until(d, second, 'the next block', (s) => s.state === 'blocked' && s.stateVersion > blocked.stateVersion);
+    assert.deepEqual(events(d, second).filter((e) => e.kind === 'resolution_requested').map((e) => e.payload?.run), [1, 2]);
+
+    const third = await submit(d, 'At the review: write the result');
+    await until(d, third, 'the draft', pendingKind('approve_revision'));
+    assert.deepEqual([ended(third), modelsOf('role_calls', 'negotiate', third), modelsOf('attempts', 'intake', third)], [[['planning', 'planner', 'negotiate']], ['planner', 'usual', 'usual'], ['planner', 'usual']]);
+    assert.deepEqual(asked(requests, 'negotiate').filter((x) => x.orderId === third).map((x) => x.round), [1, 1, 2], 'the refused call was no round');
+
+    const fourth = await submit(d, 'At the change: write the result');
+    await decideOk(d, 'approve', fourth, (await until(d, fourth, 'the draft', pendingKind('approve_revision'))).stateVersion);
+    assert.equal((await until(d, fourth, 'the block', inState('blocked'))).revision, 2, 'the change was made');
+    assert.deepEqual([ended(fourth), modelsOf('role_calls', 'arbitrate', fourth), modelsOf('role_calls', 'resolve', fourth)], [[['planning', 'planner', 'arbitrate']], ['planner', 'usual'], ['usual']]);
+  }
 });
 
 test('criterion 5 (scripted executor): where the evaluator still objects at the cap of two rounds the person approving the draft reads the objections left, and the start conclusion is not an allow', async () => {

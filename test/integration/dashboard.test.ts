@@ -206,12 +206,21 @@ test.skipIf(BROWSER === undefined)(`in a browser the owner answers what an order
 
   // What was answered there is changed on the project's own page, before it has an order: a document found since, and no more.
   await writeFiles(d.project, { 'AGENTS.md': 'Say it in plain words.\n' });
+  // An agent is chosen, so that the page has its rows; no order is worked by it here.
+  await writeFiles(d.project, { '.vigivela/secrets/keys.env': 'TEAM=sk-made-up\n' });
+  const chose = await runCli(d.sb, d.project, ['config', 'executor', 'model-api', '--credential', 'file:TEAM', '--billing', 'api_key:file:TEAM']);
+  assert.equal(chose.code, 0, chose.stdout + chose.stderr);
   await click('.proj-head a', '設定');
   await there('.side-state', '沒有改動');
   await click('.documents label', 'AGENTS.md');
   await there('.adding-side dl', '+ AGENTS.md');
+  // A model for the planning, with what the page says of the two looks at a result.
+  await there('p.dim', '每個成果會審查兩次');
+  await at.read(`(() => { const field = document.querySelector('input[name=planningModel]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'made-up-planner'); field.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await there('.adding-side dl', '規劃用的模型');
   await click('.adding-side button:enabled', '儲存改動');
   await there('.side-state', '已儲存');
+  assert.match(queryDb<{ settings: string }>(d.sb, 'SELECT settings FROM project_executor_choices ORDER BY rowid DESC LIMIT 1')[0]?.settings ?? '', /"planningModel":"made-up-planner"/);
   const preview = await cli<InitPreview>(d.sb, ['init', d.project, '--preview']);
   assert.deepEqual(preview.saved?.contextSources.map((s) => s.path), ['AGENTS.md']);
   assert.match((await runCli(d.sb, d.project, ['journal'])).stdout, /\(asked through the page of the service\) {2}checks\.accept .*done/);

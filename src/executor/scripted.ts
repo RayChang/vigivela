@@ -17,6 +17,8 @@
 //                               -- how the executor looks a second time, in the order they are tried;
 //                                  without it, it looks again as it is
 //     "weaker"?: ["<model>", ...], -- the models whose answer is no second look
+//     "planning"?: "<model>",   -- the model named for the planning: the executor's `planner()` is this one asked as that
+//                                 model, and `"when": { "model": name }` tells which of the two a call is asked of
 //     "scenarios": [ { "match": "<substring of the request>",
 //                      "intake": [Step, ...], "execute": [Step, ...],
 //                      "negotiate"?: [RoleStep, ...], "judge"?: [RoleStep, ...],
@@ -56,12 +58,12 @@
 //                                    { "path", "remove": true }, { "path", "linkTo": target },
 //                                    { "path", "hardLinkTo": absolute path }, { "path", "pipe": true },
 //                                    { "path", "lockedDir": true } (a directory nobody may read)
-//   { "respond": "unavailable", "reason", "detail", "passes"?: { "until": time or null } }
+//   { "respond": "unavailable", "reason", "detail", "passes"?: { "until": time or null }, "notOffered"?: true }
 //   { "respond": "error", "message", "retryable" }
 //   { "respond": "wait" }   -- runs until the service aborts the call
 //   { "when": { "contextContains"?: text, "answerContains"?: text, "revision"?: number,
 //               "returnReasonContains"?: text, "overriddenStopContains"?: text,
-//               "resolutionContains"?: text, "objectionContains"?: text }, "then": Step, "else": Step }
+//               "resolutionContains"?: text, "objectionContains"?: text, "model"?: name }, "then": Step, "else": Step }
 //                             -- "resolutionContains": the approach a resolver found, handed on with the request
 //                             -- "objectionContains": an objection of the evaluator ("field: mustSay") handed on with the intake request
 //
@@ -115,7 +117,7 @@
 //              { "respond": "unavailable", "reason", "detail", "notOffered"?: true }, { "respond": "error", "message", "retryable" },
 //              { "respond": "wait" }
 //              { "when": { "requestContains": text }, "then": RoleStep, "else": RoleStep }
-//              { "when": { "model": name }, "then": RoleStep, "else": RoleStep }  -- the model it is set to for a look
+//              { "when": { "model": name }, "then": RoleStep, "else": RoleStep }  -- the model it is asked as (a look's, the planning's, else "model")
 //              { "when": { "firstOf": name }, "then": RoleStep, "else": RoleStep }  -- holds once for each name, whatever order
 //                  or trial asks first: a trial has orders of its own, each at call 1
 //              { "when": { "readContains": { "path", "text" } }, "then": RoleStep, "else": RoleStep }
@@ -162,6 +164,7 @@ interface ScriptOptions {
   weaker: readonly string[];
   // Set in the executor of a look.
   look: LookChoice;
+  planning: string | null;
   roleCalls: RoleCalls;
 }
 
@@ -278,6 +281,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
   readonly arbitrate?: ExecutorAdapter['arbitrate'];
   readonly resolve?: ExecutorAdapter['resolve'];
   readonly looks?: NonNullable<ExecutorAdapter['looks']>;
+  readonly planner?: NonNullable<ExecutorAdapter['planner']>;
   private readonly look: LookChoice | null;
   private readonly scenarios: Scenario[];
   private readonly recordTo: string | null;
@@ -299,9 +303,14 @@ export class ScriptedExecutor implements ExecutorAdapter {
     const looks = options.looks ?? [];
     if (looks.length > 0) {
       this.looks = async () => ({
-        list: looks.map((look) => ({ ...look, adapter: new ScriptedExecutor(name, version, capabilities, scenarios, { ...options, looks: [], look, model: look.model ?? options.model ?? null, roleCalls: this.roleCalls }) })),
+        list: looks.map((look) => ({ ...look, adapter: new ScriptedExecutor(name, version, capabilities, scenarios, { ...options, looks: [], look, planning: null, model: look.model ?? options.model ?? null, roleCalls: this.roleCalls }) })),
         weaker: (answered) => answered !== null && (options.weaker ?? []).includes(answered),
       });
+    }
+    const planning = options.planning ?? null;
+    if (planning !== null) {
+      let made: ScriptedExecutor | null = null;
+      this.planner = () => (made ??= new ScriptedExecutor(name, version, capabilities, scenarios, { ...options, looks: [], planning: null, model: planning, roleCalls: this.roleCalls }));
     }
     const roles = options.roles ?? ROLE_PURPOSES.filter((purpose) => scenarios.some((s) => s[purpose].length > 0));
     // The service validates what a role returns; the script is test data.
@@ -358,6 +367,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
         step: (typeof l.step === 'string' ? l.step : 'above') as LookChoice['step'],
       })),
       weaker: Array.isArray(parsed.weaker) ? parsed.weaker.map(String) : [],
+      planning: typeof parsed.planning === 'string' ? parsed.planning : null,
     });
   }
 
@@ -375,7 +385,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
     if (step === undefined) return `the scenario "${scenario.match}" has no ${request.purpose} step ${request.call}`;
     while (isRecord(step) && isRecord(step.when)) {
       const when = step.when;
-      let holds = (typeof when.requestContains !== 'string' || JSON.stringify(request).includes(when.requestContains)) && (typeof when.model !== 'string' || this.look?.model === when.model);
+      let holds = (typeof when.requestContains !== 'string' || JSON.stringify(request).includes(when.requestContains)) && (typeof when.model !== 'string' || (this.look === null ? this.model : this.look.model) === when.model);
       if (holds && isRecord(when.readContains)) {
         try {
           holds = (await (tools.read?.(String(when.readContains.path)) ?? Promise.reject(new Error('this role has no read tool')))).includes(String(when.readContains.text));
@@ -564,7 +574,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
       case 'unavailable':
         return { kind: 'unavailable', reason: String(step.reason), detail: String(step.detail ?? ''), usage, ...(step.passes === undefined ? {} : { passes: step.passes }), ...(step.notOffered === true ? { notOffered: true } : {}) };
       case 'error':
-        return { kind: 'error', message: String(step.message), retryable: step.retryable === true, usage };
+        return { kind: 'error', message: String(step.message), retryable: step.retryable === true, usage, ...(step.notOffered === true ? { notOffered: true } : {}) };
       case 'agree':
         // What the tools answered is added to each procedure, which is frozen with the revision.
         return {
@@ -619,7 +629,8 @@ export class ScriptedExecutor implements ExecutorAdapter {
         (typeof when.returnReasonContains !== 'string' || (request.returnReason ?? '').includes(when.returnReasonContains)) &&
         (typeof when.overriddenStopContains !== 'string' || request.overriddenStopConditions.some((c) => c.includes(String(when.overriddenStopContains)))) &&
         (typeof when.objectionContains !== 'string' || request.objections.some((o) => `${o.field}: ${o.mustSay}`.includes(String(when.objectionContains)))) &&
-        (typeof when.resolutionContains !== 'string' || (request.priorResolution?.approach ?? '').includes(when.resolutionContains));
+        (typeof when.resolutionContains !== 'string' || (request.priorResolution?.approach ?? '').includes(when.resolutionContains)) &&
+        (typeof when.model !== 'string' || this.model === when.model);
       step = holds ? step.then : step.else;
     }
     if (!isRecord(step)) return `step ${request.attempt} resolves to nothing`;
@@ -723,9 +734,9 @@ export class ScriptedExecutor implements ExecutorAdapter {
         return { kind: 'result', proposal: null, artifacts: published, summary: typeof step.summary === 'string' || also !== '' ? `${typeof step.summary === 'string' ? step.summary : ''}${also}`.trim() : null, usage };
       }
       case 'unavailable':
-        return { kind: 'unavailable', reason: String(step.reason) as never, detail: String(step.detail ?? ''), usage, ...(step.passes === undefined ? {} : { passes: step.passes as never }) };
+        return { kind: 'unavailable', reason: String(step.reason) as never, detail: String(step.detail ?? ''), usage, ...(step.passes === undefined ? {} : { passes: step.passes as never }), ...(step.notOffered === true ? { notOffered: true as const } : {}) };
       case 'error':
-        return { kind: 'error', message: String(step.message), retryable: step.retryable === true, usage };
+        return { kind: 'error', message: String(step.message), retryable: step.retryable === true, usage, ...(step.notOffered === true ? { notOffered: true as const } : {}) };
       case 'wait':
         await waitForAbort(signal);
         return { kind: 'error', message: 'The call was stopped by the service.', retryable: false, usage };

@@ -99,7 +99,7 @@ export function Settings({ projectId, words, language }: { projectId: string; wo
   const pick = (more: Partial<Changed>): void => {
     setSaved(null);
     // The model typed for one AI is not meant for another.
-    setChanged((was) => settled(settings, { ...was, ...('agent' in more ? { payer: null, model: null } : {}), ...more }));
+    setChanged((was) => settled(settings, { ...was, ...('agent' in more ? { payer: null, model: null, planningModel: null } : {}), ...more }));
   };
 
   const save = async (): Promise<void> => {
@@ -195,11 +195,13 @@ function Limits({ plan, now, changed, pick, own, language }: { plan: SettingsPla
         {FIELDS.map((field) => (
           <label key={field}>
             <b>{own[field]}</b>
-            <input value={plan.fields[field]} onChange={(e) => pick({ [field]: e.target.value })} aria-invalid={plan.wrong.includes(field)} inputMode={field === 'model' ? 'text' : 'decimal'} spellCheck={false} autoComplete="off" />
+            <input name={field} value={plan.fields[field]} onChange={(e) => pick({ [field]: e.target.value })} aria-invalid={plan.wrong.includes(field)} inputMode={field === 'model' || field === 'planningModel' ? 'text' : 'decimal'} spellCheck={false} autoComplete="off" />
             <small>{plan.wrong.includes(field) ? own.wrong[field] : own[`${field}Hint`]}</small>
+            {plan.beyondPlan.includes(field) && <em className="warn">{own.beyondPlan}</em>}
           </label>
         ))}
       </div>
+      <p className="dim">{own.looks}</p>
       {tokens !== null && <p className="dim">{own.tokens(tokensSaid(tokens, language))}</p>}
     </>
   );

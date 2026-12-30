@@ -162,6 +162,20 @@ test('the AI: the limits stay with another one, the model is its own, and each v
   assert.deepEqual(change(settings({ connections: [] }), { attempts: '5' }).parts, []);
 });
 
+test("the planning's model is sent as it is kept, cleared with another AI, and Fable on a subscription is told before it is saved", () => {
+  const given = settings({ executor: { ...claude, planningModel: 'opus' } });
+  assert.deepEqual([given.executor && change(given, {}).plan.fields.planningModel, change(given, {}).plan.changes], ['opus', []]);
+  assert.equal(change(given, { attempts: '5' }).parts[0]?.params.planningModel, 'opus');
+  const other = change(given, { agent: 'codex-cli' });
+  assert.deepEqual([other.plan.fields.planningModel, other.parts[0]?.params.planningModel, other.plan.changes], ['', undefined, ['who', 'planningModel']]);
+  assert.equal(change(settings(), { planningModel: 'opus' }).parts[0]?.params.planningModel, 'opus');
+  assert.equal(change(given, { planningModel: ' ' }).parts[0]?.params.planningModel, undefined);
+  assert.deepEqual(change(settings(), { planningModel: 'two words' }).plan.wrong, ['planningModel']);
+  assert.deepEqual(change(settings(), { planningModel: 'fable' }).plan.beyondPlan, ['planningModel']);
+  assert.deepEqual(change(settings(), { model: 'claude-fable-5-2', planningModel: 'opus' }).plan.beyondPlan, ['model']);
+  assert.deepEqual(change(settings({ executor: { ...claude, billingSource: 'api_key:K' }, connections: [connection('claude-code', 'ready', 'api_key:K')] }), { model: 'fable' }).plan.beyondPlan, []);
+});
+
 test('another payer is agreed to by the owner only, and a field that cannot be is named', () => {
   const given = settings({ connections: [connection('claude-code', 'ready', 'subscription:pro')] });
   assert.equal(change(given, {}).plan.payerNow, 'subscription:pro');

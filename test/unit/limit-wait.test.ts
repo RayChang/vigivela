@@ -6,7 +6,7 @@ import type { UsageEntry } from '../../src/core/contracts.ts';
 import { parseExecutorResponse, type ExecutorResponse } from '../../src/executor/adapter.ts';
 import { parseJudgeResponse } from '../../src/executor/roles.ts';
 import { DEFAULT_LIMITS } from '../../src/engine/ladder.ts';
-import { callsAsMade, limitPlan, limitRow, limitWaitOf, passingOf, timerMs, usableUntil, usesNoAttempt, type LimitRow, type LimitWait } from '../../src/engine/limit-wait.ts';
+import { callsAsMade, limitPlan, limitRow, passedOver, limitWaitOf, passingOf, timerMs, usableUntil, usesNoAttempt, type LimitRow, type LimitWait } from '../../src/engine/limit-wait.ts';
 import { goingOnFrom } from '../../src/engine/transitions.ts';
 import { autonomyDecisions } from '../../src/engine/report.ts';
 import type { AttemptRow, OrderEvent } from '../../src/store/engine.ts';
@@ -71,6 +71,7 @@ test('a refusal that passes by itself is one only for a used-up quota, and both 
     assert.throws(() => parse({ ...given, reason: 'login', passes: { until: null } }), /passes is given only with the reason "quota"/);
   }
   assert.deepEqual(passingOf(refused()), { until: null });
+  for (const lacking of [{ ...given, notOffered: true }, { kind: 'error', message: 'x', retryable: false, usage: [], notOffered: true }]) assert.deepEqual(parseExecutorResponse(lacking), lacking as never, 'that the model is not to be had is kept');
   for (const other of [refused([], null), OUTAGE, DONE, null]) assert.equal(passingOf(other), null);
 });
 
@@ -189,4 +190,14 @@ test('with the end of a limit the wait is to that time and a minute, and a refus
   const cut = limitPlan(limits, row({ cutOffs: 3 }), ahead(60_000));
   assert.ok('stop' in cut);
   assert.match(cut.stop, /cut off the work 3 times/);
+});
+
+test('a refused call the order went past, its model not to be had, is no try in the row; without that record it is one', () => {
+  const made = attempts(DONE, refused(), { ...refused(), notOffered: true } as ExecutorResponse);
+  const past = event('other_model_ended', { use: 'planning', model: 'opus', step: 'intake', reason: 'r', callId: 'a3' });
+  assert.equal(limitRow(made, [])?.refusals, 2);
+  assert.deepEqual([limitRow(made, [past])?.refusals, limitRow(made, [past])?.first], [1, 'a2']);
+  assert.equal(limitRow(attempts(DONE, refused()), [past])?.refusals, 1);
+  assert.equal(limitRow(attempts(DONE, DONE, refused()), [past]), null);
+  assert.deepEqual([...passedOver([past, event('retry', null)])], ['a3']);
 });
