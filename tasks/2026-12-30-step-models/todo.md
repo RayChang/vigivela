@@ -29,7 +29,8 @@ Asked for by the user on 2026-12-30 ("開始設計各步驟用不同模型"). Th
 - [x] Slice 3, more effort first: built by a `dispatch-implementer`, 2026-12-30
 - [x] Slice 4, clear orders by a lighter model: built by the main session, 2026-12-31
 - [x] Slice 5, the stronger model: built by a `dispatch-implementer`, 2026-12-31; the verifier's third look: PASS on `d364707`
-- [ ] Both whole suites, once, after the last slice; the budgets of the test files
+- [x] Both whole suites after the last slice, and the budgets of the test files, 2026-12-31 (Results)
+- [ ] The user's word on the merge into `develop` and on the release
 - [ ] The number of the version: the specification says 0.9.0 until the user has named one
 
 ## Acceptance of the design
@@ -193,3 +194,22 @@ The switch `--stronger-work` (`strongerWork`): large orders, and orders that sti
 - **A test that failed now and then, also before this branch:** `service.test.ts`, "concurrent clients autostart one service" (2 of 6 times alone, 3 of 6 at the parent commit). The test took the service's lock at once after the stop, while the service that ended could still hold it. It waits for the lock now; 8 of 8 times green. The product tried again already.
 - **One look at the accept gate:** in `auto` it is shown by `drill-judge` (the evaluator passed its trial there), in shadow by the drill of the other models.
 
+## Results (2026-12-31)
+
+Starting commit `01b9d90` (`develop`, 0.8.5); the code is `ce3cbee` to `6648ff7` on `feature/step-models`, not pushed. The code ran as `6648ff7` on both machines, each with Bun 1.4.5.
+
+| Check | Linux | Mac |
+|---|---|---|
+| `bun run typecheck`, `bun run build` | pass | the build, as part of the suite: pass |
+| `bun run test`, first run on `d364707` | 1952 pass, 27 skip, 0 fail; exit 1: time budget red | 1928 pass, 51 skip, 0 fail; exit 1: time budget red |
+| `bun run test`, second run on `6648ff7` | 1952 pass, 27 skip, 0 fail; budget green (304 s of 351); exit 0 | 1928 pass, 51 skip, 0 fail; budget green (133 s of 156); exit 0 |
+
+Each slice ended with `VERDICT: PASS` of a verifier with a fresh context. The settings page, the approval and the order's page were looked at in a browser on Linux, with the stand-in of Claude Code.
+
+**Not tried, and how to:**
+
+- No real model has worked any of this: no call of Claude, Codex or the model API was made. The first real orders show whether the agents take each level of effort and whether a named model is refused in the words that are looked for.
+- Whether a real draft names the kind of an order rightly (`workKind`). Read the kind and its reason in the next real orders, with both switches off, before one is turned on.
+- How much time both looks at once save. `measure/timing.py` on the next real orders tells it.
+
+**To tell an owner with the release:** a project that accepted an earlier policy keeps its three rounds, and a choice of executor made before keeps its number of attempts. The work then gets as far as `xhigh`. The new basic policy has to be accepted, and the executor chosen again, for the whole way.
