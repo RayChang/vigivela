@@ -40,11 +40,11 @@ import {
   type UsageView,
 } from '../core/contracts.ts';
 import { EXIT, exitCodeFor, VigivelaError } from '../core/errors.ts';
-import { billedBeyondPlan } from '../executor/looks.ts';
+import { billedBeyondPlan, strongerBeyondPlan } from '../executor/looks.ts';
 import { nameOfForm, sameWords } from '../core/arrange.ts';
 import { EMPTY_FORM, FormError, requestFromForm } from '../core/order-form.ts';
 import { resolvePaths } from '../core/paths.ts';
-import { MAX_ORDERS_AT_ONCE, MAX_SERIES_ORDERS, MIN_SERIES_ORDERS, type DecisionMethod, type RpcMethod } from '../core/protocol.ts';
+import { MAX_ORDERS_AT_ONCE, MAX_SERIES_ORDERS, MIN_SERIES_ORDERS, USAGE_CREDITS_REMEDY, type DecisionMethod, type RpcMethod } from '../core/protocol.ts';
 import { selfCommand, VERSION } from '../core/version.ts';
 import { cmdChecksFind } from './checks-find.ts';
 import { dashboardWords, openInBrowser, ticketWords } from './dashboard.ts';
@@ -212,8 +212,8 @@ Usage:
       pays) and the one chosen for the current project, with the limits
       proposed for each order and the tools it is given.
   vigivela config executor <name> [--billing <source>] [--credential <store>:<name>]
-          [--model <model>] [--planning-model <model>] [--lighter-work] [--max-attempts <n>]
-          [--max-tokens <n>] [--call-timeout <seconds>] [--json]
+          [--model <model>] [--planning-model <model>] [--lighter-work] [--stronger-work]
+          [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>] [--json]
       Choose the executor that works the project's orders: claude-code (the
       coding agent installed on this machine, with its own login), model-api
       (a model the service calls with a key), or none to take it away.
@@ -226,8 +226,10 @@ Usage:
       --model names the model that does the work, --planning-model the one for
       the planning: the draft, its review, the resolver and the arbiter.
       --lighter-work lets the model a tier below the usual one try an order
-      whose work is clear first, once; its try uses none of the attempts. A
-      choice is made whole: what is left out is not set.
+      whose work is clear first, once; its try uses none of the attempts.
+      --stronger-work lets the model a tier above the usual one do large orders,
+      and take over orders that still come back after the usual model has
+      thought its hardest. A choice is made whole: what is left out is not set.
       The stores: file (the line NAME=value of the project's key file),
       machine (the same in the key file every project of this machine can
       name: secrets/keys.env in the state directory of the service),
@@ -712,6 +714,7 @@ async function cmdConfig(args: string[]): Promise<number> {
         model: { type: 'string' },
         'planning-model': { type: 'string' },
         'lighter-work': { type: 'boolean' },
+        'stronger-work': { type: 'boolean' },
         credential: { type: 'string' },
         'max-attempts': { type: 'string' },
         'max-tokens': { type: 'string' },
@@ -721,7 +724,7 @@ async function cmdConfig(args: string[]): Promise<number> {
   );
   const json = values.json ?? false;
   const [sub, name, ...extra] = positionals;
-  const settings = [values.billing, values.model, values['planning-model'], values['lighter-work'], values.credential, values['max-attempts'], values['max-tokens'], values['call-timeout']];
+  const settings = [values.billing, values.model, values['planning-model'], values['lighter-work'], values['stronger-work'], values.credential, values['max-attempts'], values['max-tokens'], values['call-timeout']];
   if (sub === undefined) {
     if (settings.some((v) => v !== undefined)) throw new VigivelaError('usage', 'These options belong to "vigivela config executor <name>".');
     const view = await call<ConfigView>('config.show', { cwd: process.cwd() });
@@ -752,18 +755,23 @@ async function cmdConfig(args: string[]): Promise<number> {
   if (sub !== 'executor' || name === undefined || extra.length > 0) {
     throw new VigivelaError(
       'usage',
-      'Usage: vigivela config [dashboard [port <number> | off] | delivery [git|gh|glab] [--credential <store>:<name>|none] | language [<tag> | none] | executor <name> [--billing <source>] [--credential <store>:<name>] [--model <model>] [--planning-model <model>] [--lighter-work] [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>]].',
+      'Usage: vigivela config [dashboard [port <number> | off] | delivery [git|gh|glab] [--credential <store>:<name>|none] | language [<tag> | none] | executor <name> [--billing <source>] [--credential <store>:<name>] [--model <model>] [--planning-model <model>] [--lighter-work] [--stronger-work] [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>]].',
     );
   }
   let billing = values.billing ?? null;
   // Said before the choice is saved.
-  const beyondPlan = (source: string | null): boolean => billedBeyondPlan(name, source, [values.model, values['planning-model']]);
+  const beyondPlan = (source: string | null): string | null => {
+    const bySwitch = values['stronger-work'] === true && strongerBeyondPlan(name, source, values.model ?? null);
+    if (!bySwitch && !billedBeyondPlan(name, source, [values.model, values['planning-model']])) return null;
+    return bySwitch ? `${BEYOND_PLAN} ${USAGE_CREDITS_REMEDY}` : BEYOND_PLAN;
+  };
   const choice = {
     cwd: process.cwd(),
     executor: name,
     model: values.model ?? null,
     ...(values['planning-model'] === undefined ? {} : { planningModel: values['planning-model'] }),
     ...(values['lighter-work'] ? { lighterWork: true } : {}),
+    ...(values['stronger-work'] ? { strongerWork: true } : {}),
     credential: values.credential ?? null,
     maxAttempts: wholeNumber(values['max-attempts'], '--max-attempts'),
     maxTokens: wholeNumber(values['max-tokens'], '--max-tokens'),
@@ -797,7 +805,8 @@ async function cmdConfig(args: string[]): Promise<number> {
         process.stdout.write(`${format.plain(format.configView(view))}\n`);
         throw new VigivelaError('usage', `${name} cannot be chosen now.`);
       }
-      if (beyondPlan(source)) process.stdout.write(`${BEYOND_PLAN}\n`);
+      const warning = beyondPlan(source);
+      if (warning) process.stdout.write(`${warning}\n`);
       const confirmed = await confirmDecision(format.configView(view), `Let ${name} work this project's orders, paid for by ${source}?`);
       if (!confirmed) {
         process.stdout.write('Nothing was changed.\n');
@@ -806,7 +815,8 @@ async function cmdConfig(args: string[]): Promise<number> {
       billing = source;
     }
   }
-  if (values.billing !== undefined && beyondPlan(billing)) process.stderr.write(`${BEYOND_PLAN}\n`);
+  const warning = values.billing === undefined ? null : beyondPlan(billing);
+  if (warning) process.stderr.write(`${warning}\n`);
   const result = await call<ConfigView>('config.executor', { ...choice, billing });
   emit(json, result, () => format.configView(result));
   return EXIT.ok;

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { ordersFound, orderList } from '../../src/cli/format.ts';
 import { endsTheWait } from '../../src/cli/wait.ts';
 import type { OrderList } from '../../src/core/contracts.ts';
-import { executorName, startedWords, statusRow, workedWords } from '../../src/core/words.ts';
+import { executorName, startedWords, statusRow, largeWords, workedWords } from '../../src/core/words.ts';
 
 test('an executor has the name a person knows it by, and any other goes by its own', () => {
   assert.equal(executorName('claude-code'), 'Claude Code');
@@ -31,6 +31,11 @@ test('who worked an order is told with how often and how hard, and a model that 
   assert.deepEqual([workedWords(by, 'en'), workedWords({ ...by, whose: 'lighter', effort: 'high' }, 'en'), workedWords({ ...by, model: null, attempts: 3, effort: 'xhigh' }, 'en'), workedWords({ ...by, effort: null }, 'en')],
     ['m: 1 attempt, at medium effort', 'm (a lighter model): 1 attempt, at high effort', "the agent's own choice of model: 3 attempts, up to extra high effort", 'm: 1 attempt']);
   assert.deepEqual([workedWords(by, 'zh'), workedWords({ ...by, whose: 'lighter', attempts: 2, effort: 'max' }, 'zh')], ['m：做了 1 次，推理強度「中等」', 'm（較輕的模型）：做了 2 次，推理強度最高到「最高」']);
+  assert.match(workedWords({ ...by, whose: 'stronger' }, 'en'), /^m \(a stronger model\)/);
+  assert.equal(largeWords({ by: 'stronger' }, 'en'), 'a stronger model does it');
+  assert.equal(largeWords({ by: 'usual' }, 'en'), 'the usual model does it');
+  assert.equal(largeWords({ by: 'usual', why: 'switch_off' }, 'en'), 'the usual model does it; you can allow a stronger one (--stronger-work)');
+  assert.deepEqual([largeWords({ by: 'usual', why: 'none_above' }, 'zh'), largeWords({ by: 'usual', why: 'not_to_be_had' }, 'en')], ['由平常的模型做，沒有更強的可用', 'the usual model does it: the stronger one was not to be had']);
 });
 
 test('a row of status puts its value in the column after a name padded to 15, two spaces in', () => {

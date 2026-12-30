@@ -325,6 +325,10 @@ test('the models of the account are read page by page without the hidden ones, a
   const usual = new CodexExecutor({ model: null, lighterWork: true, billingSource: payer } as ConstructorParameters<typeof CodexExecutor>[0], (() => Promise.reject(new Error('unused'))) as never, async () => ({ version: '0.180.0', fingerprint: 'f' }), async () => { read += 1; return three; });
   const lighter = await usual.lighter(['gpt-6.2-sol']);
   assert.deepEqual([lighter?.model, (await lighter?.lighter?.(['gpt-6.2-sol'])) ?? null, await usual.lighter([]), await executor.lighter(['gpt-6.2-sol']), read], ['gpt-6.1-terra', null, null, null, 1]);
+  // The stronger one is a tier above, from the same list.
+  const allowed = new CodexExecutor({ model: null, strongerWork: true, billingSource: payer } as ConstructorParameters<typeof CodexExecutor>[0], (() => Promise.reject(new Error('unused'))) as never, async () => ({ version: '0.180.0', fingerprint: 'f' }), async () => three);
+  const stronger = await allowed.stronger(['gpt-6.1-terra']);
+  assert.deepEqual([stronger?.model, (await stronger?.stronger?.(['gpt-6.1-terra'])) ?? null, await allowed.stronger(['gpt-6.2-sol']), await allowed.stronger([]), await usual.stronger(['gpt-6.1-terra'])], ['gpt-6.2-sol', null, null, null, null]);
 
   const effort = mock([start, turn, finalAnswer, completed]);
   await runTurn(effort.protocol, effort.tools, { ...input, effort: 'high' }, emptyObservation());

@@ -176,9 +176,10 @@
           "measured": 20.33,
           "ceiling": 30.5
         },
-        "test/integration/drill-lighter-model.test.ts": {
-          "measured": 3.73,
-          "ceiling": 8.7
+        "test/integration/drill-other-models.test.ts": {
+          "measured": 6,
+          "ceiling": 11,
+          "reason": "the drill of the lighter model also covers the stronger one now: five more orders in its two projects, with no new service and no fixed wait (about 6 s alone, 3.7 s before)"
         },
         "test/integration/drill-limit-roles.test.ts": {
           "measured": 5.2,

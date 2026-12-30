@@ -479,6 +479,8 @@ export interface ExecutorAdapter {
   // The same agent asked for the model one tier below the usual one, which no other may take the place of, for an order of
   // clear work; null where the owner did not allow that, or there is none that may work. `usual`: as in `workEfforts`.
   lighter?(usual: readonly string[]): Promise<ExecutorAdapter | null>;
+  // The same for the model one tier above the usual one, which works large orders and takes over those that still come back.
+  stronger?(usual: readonly string[]): Promise<ExecutorAdapter | null>;
   arbitrate?(request: ArbitrateRequest, tools: ArbiterTools, signal: AbortSignal): Promise<ArbitrateResponse>;
   resolve?(request: ResolveRequest, tools: RoleTools, signal: AbortSignal): Promise<ResolveResponse>;
 }

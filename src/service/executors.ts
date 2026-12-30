@@ -181,6 +181,7 @@ export function choiceView(row: ExecutorChoiceRow | undefined, rules: PolicyRule
     model: row.settings.model,
     planningModel: row.settings.planningModel ?? null,
     lighterWork: row.settings.lighterWork === true,
+    strongerWork: row.settings.strongerWork === true,
     billingSource: row.settings.billingSource,
     credential: row.settings.credential ?? null,
     budget: { ...row.settings.budget, maxAttempts: attemptsOf(row.settings, rules) },

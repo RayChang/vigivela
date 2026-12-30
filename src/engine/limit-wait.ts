@@ -136,7 +136,7 @@ export const passedOver = (events: readonly Pick<OrderEvent, 'kind' | 'payload'>
 
 // The models in the place of the usual one that an order goes on without, as its events say it.
 export interface OtherModelEnded {
-  use: 'planning' | 'lighter';
+  use: 'planning' | 'lighter' | 'stronger';
   model: string | null;
   reason: string;
   // The call its provider refused, where that ended it.
@@ -148,7 +148,7 @@ export function otherModelsEnded(events: readonly Pick<OrderEvent, 'kind' | 'pay
   const said = (value: unknown): string | null => (typeof value === 'string' ? value : null);
   return events.flatMap((e): OtherModelEnded[] => {
     const p = e.kind === 'other_model_ended' ? (e.payload as Record<string, unknown> | null) : null;
-    if (p?.use !== 'planning' && p?.use !== 'lighter') return [];
+    if (p?.use !== 'planning' && p?.use !== 'lighter' && p?.use !== 'stronger') return [];
     return [{ use: p.use, model: said(p.model), reason: said(p.reason) ?? '', callId: said(p.callId), attemptId: said(p.attemptId) }];
   });
 }

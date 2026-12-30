@@ -37,6 +37,8 @@ interface How {
   together?: boolean;
   // Runs once a call has begun and before it answers.
   under?: (call: string) => Promise<void> | void;
+  // The models that are weaker than the one that did the work.
+  weaker?: string[];
 }
 
 // Play a review: `ways[0]` is the first look, the others are the ways of the second. Every call is told as "look:model".
@@ -49,6 +51,7 @@ async function play(workOrder: WorkOrder, ways: Way[], before: CriterionReview[]
   const input: LooksInput = {
     together: how.together ?? true,
     workOrder,
+    weakerThanTheWork: (answered) => how.weaker?.includes(answered ?? '') === true,
     checked: workOrder.criteria.map((c) => (c.check.kind === 'human' ? open(c.id) : c.id === failed ? fails(c.id) : passes(c.id))),
     hides: false,
     before: before ? { criteria: before } : null,
@@ -353,4 +356,24 @@ test('the commands of the two looks run one after another, and what a call has l
   assert.ok(given > 30_000 && given <= 40_000, `never more than the call had left: ${given}`);
   assert.deepEqual(steps, ['first began', 'first ended', 'second began']);
   await assert.rejects(inTurn(turn, { timeoutMs: 1, ended: live }, async () => { throw new Error('as it is'); }), /as it is/);
+});
+
+test('a look by a model weaker than the work accepts nothing by itself, and what it fails still counts', async () => {
+  const work = agreed([byProgram, judged('J')]);
+  const ways = (first: Said, second: Said): Way[] => [{ model: 'mid', says: [first] }, { model: 'big', says: [second] }];
+  const both = await play(work, ways('pass', 'pass'), null, null, { weaker: ['mid', 'big'] });
+  assert.equal(looked(both.looks).asks, true);
+  assert.match(looked(both.looks).conclusion.reason, /^Only a model weaker than the one that did the work looked at the result, so a person decides\./);
+  // One of them as strong as the work: the two accept, as before.
+  const one = await play(work, ways('pass', 'pass'), null, null, { weaker: ['mid'] });
+  assert.deepEqual([looked(one.looks).asks, looked(one.looks).conclusion.verdict], [false, 'allow']);
+  // What only the weaker one passed, the other leaving it open, is not confirmed.
+  const unsettled = await play(work, ways('pass', 'cannot_judge'), null, null, { weaker: ['mid'] });
+  const point = looked(unsettled.looks).criteria.find((c) => c.criterionId === 'J');
+  assert.deepEqual([point?.result, point?.reviewer, point?.testedVersion], ['pending', 'person', null]);
+  const strong = await play(work, ways('pass', 'cannot_judge'));
+  assert.equal(looked(strong.looks).criteria.find((c) => c.criterionId === 'J')?.result, 'pass');
+  // A failure by the weaker one sends the work back.
+  const failed = await play(work, ways('fail', 'fail'), null, null, { weaker: ['mid', 'big'] });
+  assert.deepEqual([looked(failed.looks).asks, looked(failed.looks).conclusion.verdict], [false, 'deny']);
 });

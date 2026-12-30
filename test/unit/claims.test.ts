@@ -226,6 +226,10 @@ test('an attempt that only asked for another agreement, or asked a question, is 
     insertEvent(one, { orderId: ORDER, revision: 1, stateVersion: 1, fromState: 'queued', toState: 'queued', kind: 'other_model_ended', actor: 'service', reason: 'x', payload: { use: 'lighter', model: 'small', attemptId: 'att_12', reason: 'x' }, createdAt: NOW });
     assert.equal(attemptsUsed(one, ORDER), 5);
     assert.match(said() ?? '', / The try of a lighter model is not counted\.$/);
+    // Nor is the call for a stronger model that was not to be had, named by the call itself.
+    insertEvent(one, { orderId: ORDER, revision: 1, stateVersion: 1, fromState: 'queued', toState: 'queued', kind: 'other_model_ended', actor: 'service', reason: 'x', payload: { use: 'stronger', model: 'big', callId: 'att_11', reason: 'x' }, createdAt: NOW });
+    assert.equal(attemptsUsed(one, ORDER), 4);
+    assert.match(said() ?? '', / The try of a lighter model is not counted\. The call for a stronger model that was not to be had is not counted\.$/);
     // What the owner can do about it: more attempts, where there are tokens for them.
     const left = { attemptsLeft: 0, tokensLeft: null, exhausted: '' };
     assert.deepEqual([left, { ...left, tokensLeft: 5 }, { ...left, tokensLeft: 0 }, { ...left, attemptsLeft: 1, tokensLeft: 0 }].map((l) => limitCommands(l).includes('retry')), [true, true, false, false]);

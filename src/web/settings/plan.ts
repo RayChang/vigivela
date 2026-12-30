@@ -1,9 +1,9 @@
 // What the page of a project's settings shows and sends: what is in force, what the owner changed of it, and the requests
 // that make these changes and no other. The page that adds a project shows what `init` proposes; here nothing is proposed
 // that the owner did not ask for, so that a page nobody touched has nothing to save.
-import type { DeliveryChoice, ExecutorChoice, InitOffer, MachineConnection, MachineDefaultExecutor, RequestProgram } from '../../core/contracts.ts';
+import type { DeliveryChoice, ExecutorChoice, IdleSwitch, InitOffer, MachineConnection, MachineDefaultExecutor, RequestProgram } from '../../core/contracts.ts';
 import { guessedService } from '../../core/hosting.ts';
-import { billedBeyondPlan } from '../../executor/looks.ts';
+import { billedBeyondPlan, idleSwitch, strongerBeyondPlan } from '../../executor/looks.ts';
 import type { ProjectSettings } from '../../core/page-views.ts';
 import { NOTHING_PICKED, waysOf, type Agent, type Document, type Picked, type Plan, type Way } from '../adding/plan.ts';
 import { AGENTS } from '../words.ts';
@@ -21,15 +21,16 @@ export interface Changed extends Picked {
   minutes: string | null;
   // Turned on or off.
   lighterWork: boolean | null;
+  strongerWork: boolean | null;
 }
 
 // What belongs to one AI, and to no other that is chosen in its place.
-export const OF_ONE_AGENT = { payer: null, model: null, planningModel: null, lighterWork: null } as const;
+export const OF_ONE_AGENT = { payer: null, model: null, planningModel: null, lighterWork: null, strongerWork: null } as const;
 export const NOTHING_CHANGED: Changed = { ...NOTHING_PICKED, docs: {}, ...OF_ONE_AGENT, attempts: null, minutes: null };
 
 export const FIELDS = ['model', 'planningModel', 'attempts', 'minutes'] as const;
 export type Field = (typeof FIELDS)[number];
-export const SWITCHES = ['lighterWork'] as const;
+export const SWITCHES = ['lighterWork', 'strongerWork'] as const;
 export type Switch = (typeof SWITCHES)[number];
 export const CHANGES = ['docs', 'results', 'mainLine', 'page', 'who', 'payer', ...FIELDS, ...SWITCHES, 'tokens', 'alone'] as const;
 export type Change = (typeof CHANGES)[number];
@@ -63,8 +64,10 @@ export interface SettingsPlan extends Plan {
   // The limit of tokens that is kept, or set along with the AI.
   tokens: number | null;
   wrong: Field[];
-  // The fields that name a model that can be billed beyond the plan, with what would pay.
-  beyondPlan: Field[];
+  // The fields that name a model that can be billed beyond the plan, with what would pay, and the switch that can bring one in.
+  beyondPlan: (Field | Switch)[];
+  // The switches that are on and do nothing, with why.
+  idle: Partial<Record<Switch, IdleSwitch>>;
   // No AI is chosen. One that is chosen and cannot be named here is not none.
   none: boolean;
   // The rules are a file of the project's own: whether it is what was accepted.
@@ -99,7 +102,7 @@ function setFor(name: string, now: ExecutorChoice | null, def: MachineDefaultExe
   const its = now?.executor === name ? now : def?.executor === name ? def : null;
   // The machine's default has no word on the planning, nor on the switches.
   const own = now?.executor === name ? now : null;
-  return { model: its?.model ?? null, planningModel: own?.planningModel ?? null, switches: { lighterWork: own?.lighterWork === true }, credential: its?.credential ?? null, billingSource: its?.billingSource ?? null, limits: now ?? its };
+  return { model: its?.model ?? null, planningModel: own?.planningModel ?? null, switches: { lighterWork: own?.lighterWork === true, strongerWork: own?.strongerWork === true }, credential: its?.credential ?? null, billingSource: its?.billingSource ?? null, limits: now ?? its };
 }
 const said = (model: string | null, planningModel: string | null, limits: Set['limits']): Record<Field, string> => ({ model: model ?? '', planningModel: planningModel ?? '', attempts: limits && limits.attemptsNamed !== false ? String(limits.budget.maxAttempts) : '', minutes: limits ? minutesOf(limits.callTimeoutSeconds) : '' });
 
@@ -194,7 +197,13 @@ export function settingsPlan(settings: ProjectSettings, changed: Changed, line: 
   });
 
   const billing = payerNow !== null && changed.payer === payerNow ? payerNow : (executor?.executor === chosen ? executor.billingSource : paying);
-  const beyondPlan = agent === null ? [] : (['model', 'planningModel'] as const).filter((field) => billedBeyondPlan(chosen, billing, [fields[field].trim()]));
+  const beyondPlan: (Field | Switch)[] = agent === null ? [] : (['model', 'planningModel'] as const).filter((field) => billedBeyondPlan(chosen, billing, [fields[field].trim()]));
+  if (agent !== null && switches.strongerWork && strongerBeyondPlan(chosen, billing, fields.model.trim() || null)) beyondPlan.push('strongerWork');
+  const idle: SettingsPlan['idle'] = {};
+  for (const name of SWITCHES) {
+    const why = agent !== null && switches[name] ? idleSwitch(name === 'lighterWork' ? 'lighter' : 'stronger', chosen, fields.model.trim() || null, fields.planningModel.trim() || null) : null;
+    if (why !== null) idle[name] = why;
+  }
 
   // --- How much on its own
   const nowAlone = policy.accepted?.rules.deliversByItself === true;
@@ -234,6 +243,7 @@ export function settingsPlan(settings: ProjectSettings, changed: Changed, line: 
     tokens,
     wrong,
     beyondPlan,
+    idle,
     none: chosen === 'none',
     alone,
     rulesFile: policy.file.status === 'missing' ? null : { inForce: policy.accepted?.source === 'file' && policy.upToDate },
@@ -247,7 +257,7 @@ export function settingsPlan(settings: ProjectSettings, changed: Changed, line: 
 // The changes without those that were taken back: what says the same as is in force is no choice of the owner's, and would
 // put back what a command changes meanwhile.
 export function settled(settings: ProjectSettings, changed: Changed): Changed {
-  const plan = settingsPlan(settings, { ...changed, service: null, program: null, model: null, planningModel: null, attempts: null, minutes: null, lighterWork: null }, null);
+  const plan = settingsPlan(settings, { ...changed, service: null, program: null, model: null, planningModel: null, attempts: null, minutes: null, lighterWork: null, strongerWork: null }, null);
   const { delivery: now, executor, policy } = settings;
   const was = new Map(plan.documents.map((d) => [d.path, d.was]));
   const page = settings.look.preview.offer?.page ?? null;

@@ -33,6 +33,8 @@ Each order says itself how it stands to the others, in two parts of its form:
 
 Two orders that would change the same lines are one feature, and one of them depends on the other.
 
+A major refactor, a migration or a new architecture is large work. Tell the user so before you place it, and offer to write it as several orders that depend on each other. If it stays one order, say which model works it: `vigivela config` tells whether a stronger model may.
+
 Two things to settle now for the orders that begin later, because nobody may be there then:
 
 - **What only a command can make**, such as installing a package or generating a file: a worker runs none. Say which ones the orders need, and get them into the main line before you place anything, with the user's word and in the way this project makes its changes.

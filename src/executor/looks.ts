@@ -2,7 +2,7 @@
 // the model that did the work, else the same model with more effort, else the
 // same again, and never a weaker one. The tables of models and their efforts are
 // from the agents' own documents (read 2026-12-23).
-import { WORK_EFFORTS, type UsageEntry, type WorkEffort } from '../core/contracts.ts';
+import { WORK_EFFORTS, type IdleSwitch, type UsageEntry, type WorkEffort } from '../core/contracts.ts';
 
 // named: the owner named it (acceptance.secondLookModel).
 export type LookStep = 'named' | 'above' | 'more_effort' | 'same';
@@ -66,6 +66,14 @@ export function lighterThan(usual: readonly string[], table: ModelTable): string
   const own = strongest(usual, table);
   const tier = own === null ? null : table.tier(own);
   return tier === null || tier < 2 ? null : table.at(tier - 1);
+}
+
+// The model that does large work, and takes over work that still comes back, in place of the usual one: the one a tier above
+// it. Null where the usual one is not known, and where there is none above it.
+export function strongerThan(usual: readonly string[], table: ModelTable): string | null {
+  const own = strongest(usual, table);
+  const tier = own === null ? null : table.tier(own);
+  return tier === null ? null : table.at(tier + 1);
 }
 
 // The looks to try, in order: the next is taken where the agent does not offer the one before.
@@ -199,6 +207,26 @@ export function claudeWorkEfforts(model: string | null, reported: readonly strin
 // family, which Claude Code takes from usage credits without asking in a call that is not interactive.
 export const billedBeyondPlan = (executor: string, billing: string | null, models: readonly (string | null | undefined)[]): boolean =>
   executor === 'claude-code' && billing !== null && billing.startsWith('subscription:') && models.some((model) => !!model && claudeModel(model)?.family === 'fable');
+
+// Whether letting a stronger model do work can bring in one that bills beyond the plan: a subscription pays for Claude Code,
+// and the model above the usual one is of the Fable family. `usual` is null where the owner names no model, and then it may be.
+export const strongerBeyondPlan = (executor: string, billing: string | null, usual: string | null): boolean => {
+  const above = usual === null ? 'fable' : strongerThan([usual], claudeTable({ mayFable: true }));
+  return billedBeyondPlan(executor, billing, [above]);
+};
+
+// Why a switch for another model than the usual one does nothing, as far as the names tell: the usual model has no tier below
+// it that may work, or none above it, or it is not named while the planning has a model of its own, so that nothing tells
+// which it is until a call of the work did. Null where it may act, and where a name says nothing.
+export function idleSwitch(which: 'lighter' | 'stronger', executor: string, model: string | null, planningModel: string | null): IdleSwitch | null {
+  // The model API has a default of its own, which is known.
+  if (model === null) return planningModel !== null && executor !== 'model-api' ? 'unnamed' : null;
+  const table = executor === 'codex-cli' ? codexTable([]) : claudeTable({ mayFable: true });
+  const tier = table.tier(model);
+  if (tier === null) return null;
+  if (which === 'lighter') return tier < 2 ? 'none_below' : null;
+  return tier >= (executor === 'codex-cli' ? CODEX : CLAUDE).length - 1 ? 'none_above' : null;
+}
 
 // --- Codex ------------------------------------------------------------------------------
 

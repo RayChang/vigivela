@@ -3,7 +3,7 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import type { UsageEntry, WorkEffort } from '../../src/core/contracts.ts';
-import { answeredBy, billedBeyondPlan, claudeTable, claudeWorkEfforts, codexTable, codexWorkEfforts, lighterThan, lookChoices, modelsOfWork, sameWriters, weakerThanWork, workToLookAt, writersOf, type LookWish, type ModelTable } from '../../src/executor/looks.ts';
+import { answeredBy, billedBeyondPlan, idleSwitch, strongerBeyondPlan, strongerThan, claudeTable, claudeWorkEfforts, codexTable, codexWorkEfforts, lighterThan, lookChoices, modelsOfWork, sameWriters, weakerThanWork, workToLookAt, writersOf, type LookWish, type ModelTable } from '../../src/executor/looks.ts';
 
 const shown = (wish: Partial<LookWish>, table: ModelTable): string[] => lookChoices({ work: [], named: null, ...wish }, table).map((c) => `${c.step}: ${c.model ?? 'default'}${c.effort ? ` ${c.effort}` : ''}`);
 
@@ -116,6 +116,25 @@ test("the model that only planned did not do the work, where the planning has on
     assert.equal(after[0], 'more_effort: gpt-6.2-astra high', String(standard));
     assert.deepEqual(after, looks([call('gpt-6.2-astra', null, 'medium')], 'gpt-6.2-astra', codex), String(standard));
   }
+});
+
+test('the stronger model is the one a tier above the usual one, and Fable only where the table may name it', () => {
+  const plan = claudeTable({ mayFable: true });
+  assert.deepEqual([['claude-haiku-5-5'], ['claude-sonnet-5-6'], ['claude-opus-5-6[1m]'], ['claude-fable-5-2'], ['another'], []].map((usual) => strongerThan(usual, plan)), ['sonnet', 'opus', 'fable', null, null, null]);
+  assert.equal(strongerThan(['claude-opus-5-6'], claudeTable({ mayFable: false })), null, 'the looks are not given Fable by it');
+  const at = (model: string): { model: string; efforts: string[]; standard: string } => ({ model, efforts: ['medium', 'high'], standard: 'medium' });
+  assert.equal(strongerThan(['gpt-6.1-terra'], codexTable([at('gpt-6.1-terra'), at('gpt-6.2-sol')])), 'gpt-6.2-sol');
+  assert.equal(strongerThan(['gpt-6.2-sol'], codexTable([at('gpt-6.2-sol')])), null, 'the account has none');
+
+  // What the switch can bring in that bills beyond the plan: Fable, above Opus or above a model nothing names.
+  assert.deepEqual([null, 'opus', 'claude-opus-5-6', 'sonnet', 'haiku'].map((model) => strongerBeyondPlan('claude-code', 'subscription:max', model)), [true, true, true, false, false]);
+  assert.deepEqual([strongerBeyondPlan('claude-code', 'api_key:K', 'opus'), strongerBeyondPlan('codex-cli', 'subscription:plus', null)], [false, false]);
+
+  // A switch that does nothing as the names stand.
+  assert.deepEqual([idleSwitch('lighter', 'claude-code', 'sonnet', null), idleSwitch('lighter', 'claude-code', 'opus', null), idleSwitch('stronger', 'claude-code', 'fable', null), idleSwitch('stronger', 'claude-code', 'opus', null)], ['none_below', null, 'none_above', null]);
+  assert.deepEqual([idleSwitch('stronger', 'codex-cli', 'gpt-6.2-astra', null), idleSwitch('lighter', 'codex-cli', 'gpt-6-luna', null), idleSwitch('stronger', 'claude-code', 'another', null)], ['none_above', 'none_below', null]);
+  // With no model named and one for the planning, nothing tells which the usual one is. The model API's own default does.
+  assert.deepEqual([idleSwitch('lighter', 'claude-code', null, 'opus'), idleSwitch('stronger', 'codex-cli', null, 'gpt-6.2-sol'), idleSwitch('stronger', 'claude-code', null, null), idleSwitch('stronger', 'model-api', null, 'opus')], ['unnamed', 'unnamed', null, null]);
 });
 
 test('Fable named where a subscription pays for Claude Code can bill beyond the plan, and nothing else does', () => {

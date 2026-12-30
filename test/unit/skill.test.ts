@@ -131,6 +131,8 @@ test('the text has a head both agents read, and names only commands and options 
   const usage = /const USAGE = `([\s\S]*?)`;\n/.exec(readFileSync(join(ROOT, 'src/cli/main.ts'), 'utf8'))?.[1] ?? '';
   const named = [...SHIPPED.matchAll(/`vigivela ([a-z]+)([^`]*)`/g)];
   assert.ok(named.length > 10);
+  // Large work is told of before it is placed.
+  assert.match(SHIPPED, /^A major refactor, a migration or a new architecture is large work\. Tell the user so before you place it, and offer to write it as several orders that depend on each other\./m);
   for (const [whole, command, rest = ''] of named) {
     const entry = usage.split(/\n(?= {2}vigivela )/).filter((part) => part.startsWith(`  vigivela ${command} `) || part.startsWith(`  vigivela ${command}\n`)).join('\n');
     assert.notEqual(entry, '', `${whole} is in no line of "vigivela help"`);

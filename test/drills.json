@@ -217,8 +217,8 @@
       "services": 32,
       "raisedLimits": []
     },
-    "test/integration/drill-lighter-model.test.ts": {
-      "covers": "A clear order begins with a lighter model where the owner allows it: a failed review, an error, refused writes, a person's return and a model that is not to be had each end its one try, and the usual model goes on with every attempt of the agreement; a failure that passes and a question do not end it; status, report and numbers tell who did the work.",
+    "test/integration/drill-other-models.test.ts": {
+      "covers": "A clear order begins with a lighter model where the owner allows it: a failed review, an error, refused writes, a person's return and a model that is not to be had each end its one try, and the usual model goes on with every attempt of the agreement; a failure that passes and a question do not end it. A stronger model does a large order where the owner allows it and the usual one does it where not; an order that keeps coming back gets to the stronger one after the usual model's last level; a stronger one that is not to be had leaves the order to the usual one with its attempt; a look by a model weaker than the work leaves the result to a person. Status, report and numbers tell who did the work.",
       "whyNotUnit": "It needs the check a project accepted run on the result, the order carried on by the built service with and without the right to retry, a restart between the try and the owner's retry, and the calls as the agent got them.",
       "services": 2,
       "raisedLimits": []

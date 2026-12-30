@@ -30,6 +30,8 @@ export interface LooksInput {
   // The review before this one of the same agreement.
   before: Pick<Review, 'criteria'> | null;
   first: Looker;
+  // Whether an answer of this model is weaker than the strongest that worked on the order. It accepts nothing by itself.
+  weakerThanTheWork: (answered: string | null) => boolean;
   // The ways to look a second time, in the order they are tried.
   second: () => Promise<Looker[]>;
   standing: (who: Looker, answered: readonly string[]) => Promise<Standing>;
@@ -164,9 +166,11 @@ export async function lookTwice(input: LooksInput): Promise<Looks> {
   }
 
   const made = [first, second].flatMap((d) => (d?.reviews ? [d] : []));
-  const criteria = afterBothLooks(input.checked, first?.reviews ?? [], second.reviews ?? [], input.workOrder, input.before);
+  const firstWeaker = first?.reviews != null && input.weakerThanTheWork(first.look.model);
+  const criteria = afterBothLooks(input.checked, first?.reviews ?? [], second.reviews ?? [], input.workOrder, input.before, firstWeaker);
+  const tooWeak = made.length > 0 && made.every((d) => input.weakerThanTheWork(d.look.model));
   // What failed goes back to the worker, whoever looked: a person is asked about a result that nothing speaks against.
-  const asks = !criteria.some((c) => c.result === 'fail') && (made.length === 0 || first?.unfit === true || second.unfit);
+  const asks = !criteria.some((c) => c.result === 'fail') && (made.length === 0 || first?.unfit === true || second.unfit || tooWeak);
   const looks = [first, second].flatMap((d) => (d ? [d.look] : []));
   return {
     kind: 'looked',
@@ -174,13 +178,15 @@ export async function lookTwice(input: LooksInput): Promise<Looks> {
     criteria,
     looks,
     asks,
-    conclusion: conclusionOf({ criteria, looks }, asks, made.length, looks.flatMap((l) => (l.why ? [`${l.look === 1 ? 'First' : 'Second'} look: ${l.why}`] : []))),
+    conclusion: conclusionOf({ criteria, looks }, asks, made.length, tooWeak, looks.flatMap((l) => (l.why ? [`${l.look === 1 ? 'First' : 'Second'} look: ${l.why}`] : []))),
     by: made.at(-1)?.call ?? second.call ?? first?.call ?? null,
   };
 }
 
+export const WEAKER_LOOK = 'Only a model weaker than the one that did the work looked at the result';
+
 // What is not confirmed does not keep the result back; what fails does, and so does a look nobody fit could make.
-function conclusionOf(review: Pick<Review, 'criteria' | 'looks'>, asks: boolean, made: number, missing: readonly string[]): JudgmentConclusion {
+function conclusionOf(review: Pick<Review, 'criteria' | 'looks'>, asks: boolean, made: number, tooWeak: boolean, missing: readonly string[]): JudgmentConclusion {
   const { criteria } = review;
   const failed = criteria.filter((c) => c.result === 'fail');
   if (failed.length > 0) {
@@ -189,7 +195,8 @@ function conclusionOf(review: Pick<Review, 'criteria' | 'looks'>, asks: boolean,
     const looked = byLook.length > 0 ? `An evaluator failed ${byLook.join('; ')}` : made > 0 ? 'No evaluator found another fault.' : `No evaluator looked at the result. ${missing.join(' ')}`;
     return { verdict: 'deny', reason: `${byCheck.length > 0 ? `A check failed ${byCheck.join(', ')}. ` : ''}${looked}` };
   }
-  if (asks) return { verdict: 'escalate', reason: `${made === 0 ? 'No evaluator looked at the result' : 'Only one of the two evaluators may look at the result'}, so a person decides. ${missing.join(' ')}` };
+  const why = made === 0 ? 'No evaluator looked at the result' : tooWeak ? WEAKER_LOOK : 'Only one of the two evaluators may look at the result';
+  if (asks) return { verdict: 'escalate', reason: `${why}, so a person decides. ${missing.join(' ')}` };
   const open = criteria.filter((c) => c.result !== 'pass').map((c) => c.criterionId);
   return {
     verdict: 'allow',

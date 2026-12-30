@@ -10,6 +10,8 @@ export interface ChoiceSettings {
   planningModel?: string | null;
   // The owner lets a lighter model do clear work; not there where they did not say so.
   lighterWork?: true;
+  // The same for a stronger model and large work.
+  strongerWork?: true;
   billingSource: string;
   // Where the key is kept, for an executor the service calls with a key.
   credential?: string;

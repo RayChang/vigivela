@@ -59,7 +59,7 @@ import type {
 } from '../core/contracts.ts';
 import { goalIn } from '../core/order-form.ts';
 import type { HealthResult } from '../core/protocol.ts';
-import { briefRows, changeWords, executorName, isReady, languageName, placeWord, requestLabel, requestWord, staleWords, statusRow, testsWords, notToBeHadWords, waitsForOwner, howFarWords, kindWords, workedWords } from '../core/words.ts';
+import { briefRows, changeWords, executorName, isReady, languageName, placeWord, requestLabel, requestWord, staleWords, statusRow, testsWords, notToBeHadWords, waitsForOwner, howFarWords, kindWords, largeWords, workedWords } from '../core/words.ts';
 
 // Text without the characters that steer a terminal or turn the order in which a line is read. An agent, a file of the
 // project and a server that answers can write some: whatever is shown to a person goes through here, so that they read what is there.
@@ -374,7 +374,7 @@ export function orderStatus(s: OrderStatus): string {
           ['goal', s.workOrder.goal ?? '(none yet)'],
           ...(s.workOrder.context ? [['context', s.workOrder.context]] : []),
           ...(s.workOrder.doNotTouch?.length ? [['not to touch', s.workOrder.doNotTouch.join(', ')]] : []),
-          ...(s.workOrder.workKind ? [['kind of work', `${kindWords(s.workOrder.workKind, 'en')}: ${s.workOrder.workKind.reason}`]] : []),
+          ...(s.workOrder.workKind ? [['kind of work', `${kindWords(s.workOrder.workKind, 'en')}: ${s.workOrder.workKind.reason}${s.largeWork ? ` (${largeWords(s.largeWork, 'en')})` : ''}`]] : []),
           ['criteria', s.workOrder.criteria.map(criterionLine).join('; ') || 'none'],
           ...(s.workOrder.replaces?.length ? [['given up', s.workOrder.replaces.map((r) => `${r.criterion}: ${r.expected} (${r.reason})`).join('; ')]] : []),
           ...(s.workOrder.baseline ? ([['baseline', baselineLine(s.workOrder.baseline)]] as [string, string][]) : []),
@@ -981,7 +981,7 @@ export function reportView(v: ReportView): string {
     for (const c of r.finalReview?.changedScripts ?? []) lines.push(`  checks changed: ${changeWords(c)}`);
     if (r.tests) lines.push(`  tests:          ${testsWords(r.tests, 'en')}.`, ...r.tests.notRun.map((t) => `                  ${t.name}: ${t.say}`));
     for (const m of r.modelsNotToBeHad ?? []) lines.push(`  model:          ${notToBeHadWords(m, 'en')} ${m.reason}`);
-    if (r.workKind) lines.push(`  kind of work:   ${kindWords(r.workKind, 'en')}: ${r.workKind.reason}`);
+    if (r.workKind) lines.push(`  kind of work:   ${kindWords(r.workKind, 'en')}: ${r.workKind.reason}${r.largeWork ? ` (${largeWords(r.largeWork, 'en')})` : ''}`);
     for (const w of r.workedBy ?? []) lines.push(`  worked by:      ${workedWords(w, 'en')}`);
     if (r.autonomy) lines.push(...autonomyLines(r.autonomy));
     if (r.unresolvedCriteria.length > 0) lines.push(`  unresolved:     ${r.unresolvedCriteria.join(', ')}`);
@@ -1015,6 +1015,7 @@ export function configView(v: ConfigView): string {
     lines.push(`  Model: ${e.model ?? "the executor's default"}`);
     if (e.planningModel) lines.push(`  Model for the planning: ${e.planningModel}`);
     if (e.lighterWork) lines.push('  Clear work: a lighter model has one try at it before the usual one');
+    if (e.strongerWork) lines.push('  Large work, and work that still comes back: a stronger model does it');
     lines.push(`  Limits proposed for each order: ${e.budget.maxAttempts} attempt(s), ${e.budget.maxTokens === null ? 'no token budget' : `${e.budget.maxTokens} token(s)`}; one call may take ${e.callTimeoutSeconds} second(s)`);
     lines.push(`  Tools at intake: ${e.permissions.intake.join(', ')}`);
     lines.push(`  Tools at work: ${e.permissions.execute.join(', ')} (${e.writes === 'mediated' ? 'each carried out by the service, which decides every write as it is asked for' : 'in a copy of the project'})`);

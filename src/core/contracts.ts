@@ -407,6 +407,8 @@ export interface OrderStatus extends OrderView {
   continues?: OrderId;
   // Who worked it so far. Absent before its work began.
   workedBy?: WorkedBy[];
+  // Only of an order whose work is large.
+  largeWork?: LargeWork;
 }
 
 // `vigivela report`: the closure report once closed; for open work, the
@@ -796,6 +798,16 @@ export interface WorkKind {
   shownBy: string | null;
 }
 
+// Why a switch for another model than the usual one does nothing as the choice stands.
+export type IdleSwitch = 'none_below' | 'none_above' | 'unnamed';
+
+// Which model works a large order, and why it is the usual one where it is: the owner has not allowed a stronger one, there
+// is none above the usual one, or the stronger one was not to be had. No reason where the record does not tell it.
+export interface LargeWork {
+  by: 'usual' | 'stronger';
+  why?: 'switch_off' | 'none_above' | 'not_to_be_had';
+}
+
 // Who did the work of an order, in the order they did: consecutive attempts of one model in one entry.
 export interface WorkedBy {
   // The model that answered, else the one that was asked for; null where nothing names it.
@@ -1066,6 +1078,8 @@ export interface HowFar {
   effort: WorkEffort;
   // It can stop before that, where two reviews in a row fail the same points.
   mayStopEarlier: boolean;
+  // Only where a stronger model may take over after the last level: whether an order gets to it.
+  stronger?: boolean;
 }
 
 // The caps of the ladder.
@@ -1232,6 +1246,8 @@ export interface ExecutorChoice {
   planningModel: string | null;
   // Whether clear work is given to a lighter model first.
   lighterWork: boolean;
+  // Whether large work, and work that still comes back after the usual model's last level, is given to a stronger model.
+  strongerWork: boolean;
   // The billing source the owner saw. A call is not started on another one.
   billingSource: string;
   // Where the executor's key is kept, as `<store>:<name>`: a reference, never
@@ -2017,12 +2033,13 @@ export interface DeliveryReport {
   // Of what kind the work was, as the draft had it, and who did it; not there where nothing says it.
   workKind?: WorkKind;
   workedBy?: WorkedBy[];
+  largeWork?: LargeWork;
   closedAt: string;
 }
 
-// `lighter`: the one that was to try clear work first.
+// `lighter`: the one that was to try clear work first. `stronger`: the one that was to do large work, or to take over.
 export interface ModelNotToBeHad {
-  use: 'planning' | 'lighter';
+  use: 'planning' | 'lighter' | 'stronger';
   model: string;
   reason: string;
 }

@@ -1,6 +1,8 @@
-// Drill "Clear work, a lighter model first". The owner lets a lighter model try clear orders. It has one try, at high
-// effort; whatever ends the try, the usual model goes on at medium with all the attempts of the agreement. Which orders are
-// clear: test/unit/protected-paths.test.ts. Which model it is: test/unit/looks.test.ts.
+// Drill "Other models than the usual one". The owner lets a lighter model try clear orders: it has one try, at high
+// effort, and whatever ends it the usual model goes on at medium with all the attempts of the agreement. The owner lets a
+// stronger model do large orders, and take over those that still come back after the usual one's last level. Which orders
+// are clear: test/unit/protected-paths.test.ts. Which model it is: test/unit/looks.test.ts. Which step comes next:
+// test/unit/ladder.test.ts.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -36,10 +38,13 @@ const order = (name: string, lighter: Obj[], more: Obj = {}, kind = 'clear'): Ob
   execute: [0, 1, 2].map((n) => ({ when: { model: 'small' }, then: lighter[n] ?? { respond: 'error', message: 'It was asked once too often.', retryable: false }, else: wrote(name, 'mid', 'right') })),
 });
 
-async function project(orders: Obj[]): Promise<{ d: Drill; asked: (name: string) => string[] }> {
+// An order for the stronger model: what that one does, call by call; the usual one does `usual` every time.
+const above = (name: string, kind: string, big: Obj, usual: Obj, more: Obj = {}): Obj => ({ ...order(name, [], more, kind), execute: [0, 1, 2].map(() => ({ when: { model: 'big' }, then: big, else: usual })) });
+
+async function project(orders: Obj[], script: Obj = {}): Promise<{ d: Drill; asked: (name: string) => string[] }> {
   const record = join(await makeTempDir('vigivela-asked-'), 'asked.jsonl');
   const names = orders.map((o) => String(o.match));
-  const d = await setup({ name: 'scripted', version: '1', capabilities: ['workspace.write'], model: 'mid', lighter: 'small', record, scenarios: orders }, {
+  const d = await setup({ name: 'scripted', version: '1', capabilities: ['workspace.write'], model: 'mid', lighter: 'small', ...script, record, scenarios: orders }, {
     '.vigivela/checks.json': checksFile(names.map((name) => ({ name, expected: 'it is right', run: ['sh', 'check.sh', name], timeoutSeconds: 20 }))),
     'check.sh': 'grep -q right "$1.txt"\n',
   });
@@ -62,15 +67,28 @@ const done = async (d: Drill, orderId: string): Promise<OrderStatus> => {
 };
 const ends = (d: Drill, orderId: string): string[] => queryDb<{ reason: string }>(d.sb, "SELECT reason FROM order_events WHERE order_id = ? AND kind = 'other_model_ended'", orderId).map((e) => e.reason);
 
-test('a lighter model has one try at clear work; where the service may go on by itself, the usual one takes over with nobody asked and all its attempts', async () => {
+const statusText = async (d: Drill, orderId: string): Promise<string> => (await runCli(d.sb, d.project, ['status', orderId])).stdout;
+
+test('a lighter model has one try at clear work; where the service may go on by itself, the usual one takes over with nobody asked and all its attempts; a stronger one does large work and what still comes back', async () => {
   const { d, asked } = await project([
+    above('india', 'large', wrote('india', 'big', 'right'), wrote('india', 'mid', 'wrong')),
+    above('juliett', 'usual', wrote('juliett', 'big', 'right'), wrote('juliett', 'mid', 'wrong'), { budget: { maxTokens: null, maxAttempts: 3 } }),
+    above('kilo', 'large', GONE, wrote('kilo', 'mid', 'right')),
+    {
+      ...above('november', 'large', wrote('november', 'big', 'right'), wrote('november', 'mid', 'wrong'), {
+        criteria: [{ id: 'A', expected: 'it is right', check: { kind: 'command', name: 'november' } }, { id: 'B', expected: 'it reads well', check: { kind: 'human', instructions: 'Read it.' } }],
+      }),
+      negotiate: [{ respond: 'agree', procedures: [{ criterionId: 'B', procedure: 'Read november.txt.' }] }],
+      judge: [{ respond: 'verdicts', run: [['cat', 'november.txt']], verdicts: [{ criterionId: 'B', verdict: 'pass', cite: true, note: 'It reads well.' }], usage: uses('mid') }],
+    },
     order('alpha', [wrote('alpha', 'small', 'wrong')]),
     order('bravo', [ENDED]),
     order('charlie', [PASSING, { respond: 'question', question: 'Which one?' }, wrote('charlie', 'small', 'right')], { budget: { maxTokens: null, maxAttempts: 2 } }),
     order('delta', [], {}, 'usual'),
     order('echo', [{ respond: 'artifacts', ignorePublishErrors: true, files: ['a', 'b', 'c'].map((path) => ({ path, content: 'x' })) }]),
-  ]);
-  await acceptPolicy(d, { gates: { resume: 'auto' }, limits: { resumeFirstDelaySeconds: 0.05, resumeMaxWaitHours: 1, reviewRounds: 1 } });
+  ], { stronger: 'big', efforts: ['medium', 'high'], looks: [{ model: 'big' }], weaker: ['mid'] });
+  const limits = { resumeFirstDelaySeconds: 0.05, resumeMaxWaitHours: 1 };
+  await acceptPolicy(d, { gates: { resume: 'auto' }, limits: { ...limits, reviewRounds: 1 } });
 
   // Its result failed the check. One attempt was agreed and one round of review is allowed: neither was the try's.
   const alpha = await approved(d, 'alpha');
@@ -110,10 +128,39 @@ test('a lighter model has one try at clear work; where the service may go on by 
   // The orders of each model are told apart.
   const numbers = (await runCli(d.sb, d.project, ['numbers'])).stdout;
   assert.match(numbers, /^ {2}small, then mid:\n {4}2 of 3 never waited for you/m);
+
+  // Large work is the stronger model's from the start.
+  const india = await approved(d, 'india');
+  await done(d, india);
+  assert.deepEqual(asked('india'), ['big medium']);
+  assert.match(await statusText(d, india), /^ {2}kind of work: {2}large: .* \(a stronger model does it\)$/m);
+  assert.deepEqual((await report(d, india)).report?.largeWork, { by: 'stronger' });
+
+  // Not to be had: the usual model goes on at once, with the one attempt of the agreement still there.
+  const kilo = await approved(d, 'kilo');
+  await done(d, kilo);
+  assert.deepEqual([asked('kilo'), ends(d, kilo).length], [['big medium', 'mid medium'], 1]);
+  const without = (await report(d, kilo)).report;
+  assert.deepEqual([without?.modelsNotToBeHad?.map((m) => [m.use, m.model]), without?.workedBy?.map((w) => w.model), without?.largeWork], [[['stronger', 'big']], ['mid'], { by: 'usual', why: 'not_to_be_had' }]);
+
+  // Work that comes back after the usual model's last level goes to the stronger one, also where the same points failed.
+  await acceptPolicy(d, { gates: { resume: 'auto' }, limits: { ...limits, reviewRounds: 3, noProgress: 'last_step' } });
+  const juliett = await approved(d, 'juliett');
+  await done(d, juliett);
+  assert.deepEqual(asked('juliett'), ['mid medium', 'mid high', 'big high']);
+
+  // A look by a model weaker than the one that did the work accepts nothing by itself: where the service would have accepted
+  // this one (in shadow, since the evaluator had no trial), it says that a person decides.
+  await acceptPolicy(d, { gates: { resume: 'auto', accept: 'auto' }, acceptance: { evaluatorMayJudge: true, evaluatorMayRun: true }, limits: { ...limits, negotiationRounds: 1 } });
+  const november = await approved(d, 'november');
+  await until(d, november, 'a person', pendingKind('judge_criteria'));
+  const [judged] = queryDb<{ verdict: string; reason: string }>(d.sb, "SELECT verdict, reason FROM system_decisions WHERE order_id = ? AND gate = 'accept'", november);
+  assert.deepEqual([judged?.verdict, judged?.reason], ['escalate', 'Only a model weaker than the one that did the work looked at the result, so a person decides.']);
 });
 
 test('without the right to go on by itself an error waits for a person, whose retry is the usual model\'s, after a restart too; a model that is not to be had stops nothing', async () => {
   const { d, asked } = await project([
+    above('mike', 'large', wrote('mike', 'big', 'right'), wrote('mike', 'mid', 'right')),
     order('foxtrot', [ENDED]),
     order('golf', [GONE]),
     order('hotel', [wrote('hotel', 'small', 'right')], {
@@ -140,7 +187,18 @@ test('without the right to go on by itself an error waits for a person, whose re
   const judging = await until(d, hotel, 'the judgment', pendingKind('judge_criteria'));
   await decideOk(d, 'return', hotel, judging.stateVersion, 'It reads badly.');
   const again = await until(d, hotel, 'the second judgment', (s) => s.pendingDecision?.kind === 'judge_criteria' && s.stateVersion > judging.stateVersion);
-  await decideOk(d, 'approve', hotel, again.stateVersion);
+  // Sent back once more, with no attempt left: the one they give goes a level up, as after any result that came back.
+  await decideOk(d, 'return', hotel, again.stateVersion, 'It still reads badly.');
+  const used = await until(d, hotel, 'the limit', inState('blocked'));
+  assert.equal((await runCli(d.sb, d.project, ['retry', hotel, '--attempts', '1', '--at', String(used.stateVersion)])).code, 0);
+  const last = await until(d, hotel, 'the third judgment', pendingKind('judge_criteria'));
+  await decideOk(d, 'approve', hotel, last.stateVersion);
   await done(d, hotel);
-  assert.deepEqual([asked('hotel'), ends(d, hotel)], [['small high', 'mid medium'], ['Its result was sent back. The usual model goes on with the order.']]);
+  assert.deepEqual([asked('hotel'), ends(d, hotel)], [['small high', 'mid medium', 'mid high'], ['Its result was sent back. The usual model goes on with the order.']]);
+
+  // Large work where the owner allows no stronger model: the usual one, and status says what would change that.
+  const mike = await approved(d, 'mike');
+  await done(d, mike);
+  assert.deepEqual(asked('mike'), ['mid medium']);
+  assert.match(await statusText(d, mike), /^ {2}kind of work: {2}large: .* \(the usual model does it; you can allow a stronger one \(--stronger-work\)\)$/m);
 });

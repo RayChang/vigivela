@@ -55,7 +55,7 @@ import { VigivelaError } from '../core/errors.ts';
 import { newId, newOrderId, newProjectId, type OrderId, type ProjectId } from '../core/ids.ts';
 import { FormError, pathsNotToTouch, relationIn, type Relation } from '../core/order-form.ts';
 import type { AuditsDoneParams, CanariesParams, CanariesRemoveParams, ChecksAcceptParams, ConfigExecutorParams, ExecutorChoiceParams, HealthResult, InitParams, InProject, JournalParams, ListParams, MachineChangeParams, MachineKeyParams, ObserveParams, PolicyAcceptParams, StatusParams, SubmitParams } from '../core/protocol.ts';
-import { capitalized, executorName, notifyProgram, placeWord, startedWords, waitsForOwner } from '../core/words.ts';
+import { capitalized, executorName, idleWords, notifyProgram, placeWord, startedWords, waitsForOwner } from '../core/words.ts';
 import { CHECKS_FILE, readChecksFile } from '../project/checks-file.ts';
 import { discoverSources } from '../project/discovery.ts';
 import { basicPoliciesFor, POLICY_FILE, readPolicyFile } from '../project/policy-file.ts';
@@ -99,7 +99,7 @@ import { joinedSeries, seriesWait } from '../engine/series.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import type { RolePurpose } from '../executor/roles.ts';
 import { resultWords } from '../engine/report.ts';
-import { withWorkedBy } from '../engine/worked.ts';
+import { largeWork, withWorkedBy } from '../engine/worked.ts';
 import { nameOf } from '../engine/request-text.ts';
 import { briefFor } from '../engine/ladder.ts';
 import { reachOrdersAgreedBefore } from '../engine/later-checks.ts';
@@ -119,6 +119,7 @@ import { readOrderCalls } from '../store/calls.ts';
 import { listEntries, sameWall, type Act, type ServiceSink } from '../store/journal.ts';
 import type { Interface } from '../core/protocol.ts';
 import { howFar } from '../engine/steps.ts';
+import { idleSwitch } from '../executor/looks.ts';
 import { attemptsOf } from '../engine/policy.ts';
 import { choiceProblems, choiceView, DEFAULT_CALL_TIMEOUT_SECONDS, DEFAULT_MAX_ATTEMPTS, withoutWallOff, type Connections, type ExecutorRegistry } from './executors.ts';
 
@@ -202,10 +203,13 @@ export function policyView(ctx: ServiceContext, project: ProjectRow): PolicyView
   else if (file.status === 'missing') upToDate = accepted === null || (accepted.source === 'basic' && (accepted.digest === basic.digest || accepted.digest === asking?.digest));
   else upToDate = false;
   // How far an order gets: by the project's choice of executor, or by what one with no number of attempts would give.
-  const settings = latestExecutorChoice(ctx.db, project.projectId)?.settings ?? { budget: { maxAttempts: DEFAULT_MAX_ATTEMPTS }, attemptsNamed: false as const };
+  const chosen = latestExecutorChoice(ctx.db, project.projectId);
+  const settings = chosen?.settings ?? { budget: { maxAttempts: DEFAULT_MAX_ATTEMPTS }, attemptsNamed: false as const };
+  // A stronger model adds a step only where the switch for it is on and can act.
+  const stronger = chosen?.settings?.strongerWork === true && idleSwitch('stronger', chosen.executor, chosen.settings.model, chosen.settings.planningModel ?? null) !== 'none_above';
   const rules = accepted?.rules ?? null;
   return {
-    reach: howFar(attemptsOf(settings, rules), rules?.limits.reviewRounds ?? null, rules?.limits.noProgress === 'stop'),
+    reach: howFar(attemptsOf(settings, rules), rules?.limits.reviewRounds ?? null, rules?.limits.noProgress === 'stop', stronger),
     schemaVersion: SCHEMA_VERSION,
     projectId: project.projectId,
     path: POLICY_FILE,
@@ -976,6 +980,14 @@ export function orderView(ctx: ServiceContext, row: OrderRow): OrderView {
   };
 }
 
+// Who may do the large work of an order: the owner's choice, or the test executor that works every project.
+function largeChoice(ctx: ServiceContext, row: OrderRow): Parameters<typeof largeWork>[3] {
+  const working = ctx.engine.executorFor(row.projectId);
+  const choice = projectChoice(ctx.db, row.projectId);
+  const chosen = choice !== null && choice.executor === working?.name;
+  return { allowed: chosen ? choice.strongerWork : working?.stronger !== undefined, choice: chosen ? choice : null, closed: row.state === 'closed' };
+}
+
 export function statusOf(ctx: ServiceContext, row: OrderRow): OrderStatus {
   const revision = getRevision(ctx.db, row.orderId, row.revision);
   const grant = latestAuthorization(ctx.db, row.orderId, row.revision) ?? null;
@@ -991,6 +1003,7 @@ export function statusOf(ctx: ServiceContext, row: OrderRow): OrderStatus {
     place: placeOf(ctx.db, row.orderId),
     ...(row.continues === null ? {} : { continues: row.continues }),
     ...withWorkedBy(ctx.db, row.orderId),
+    ...largeWork(ctx.db, row.orderId, revision?.workOrder.workKind, largeChoice(ctx, row)),
   };
 }
 
@@ -1260,11 +1273,21 @@ export function handleAuditsDone(ctx: ServiceContext, params: AuditsDoneParams, 
 // --- Executors ------------------------------------------------------------------------
 
 // What stands between the chosen executor and the project's orders, in words.
+// What to say of a switch for another model that does nothing as the choice stands.
+function idleNotes(choice: ExecutorChoice): string[] {
+  return (['lighter', 'stronger'] as const).flatMap((which) => {
+    if (!choice[`${which}Work`]) return [];
+    const why = idleSwitch(which, choice.executor, choice.model, choice.planningModel);
+    return why === null ? [] : [idleWords(which, why, choice.model)];
+  });
+}
+
 export function configView(ctx: ServiceContext, project: ProjectRow, connections: Connections): ConfigView {
   const choice = projectChoice(ctx.db, project.projectId);
   const notes: string[] = [];
   const fixed = ctx.executors.fixed;
   if (fixed) notes.push(`The service runs with the test executor "${fixed.name}", which works the orders of every project; a chosen executor is not used.`);
+  if (choice && !fixed) notes.push(...idleNotes(choice));
   notes.push(...choiceProblems(ctx.engine, choice, connections).map((p) => p.note));
   return { schemaVersion: SCHEMA_VERSION, projectId: project.projectId, connections: connections.list, executor: choice, delivery: deliveryOf(ctx.db, project.projectId), page: project.page, containment: ctx.health.containment, notes };
 }
@@ -1288,7 +1311,7 @@ export async function handleConfigExecutor(ctx: ServiceContext, params: ConfigEx
   const connections = await ctx.executors.connections(project.projectId);
   const chosenBy = `person:${params.requester ?? 'unknown'}`;
   // The choice as the person made it: a key by its reference only.
-  const said = { executor: params.executor, billing: params.billing, model: params.model, credential: params.credential, maxTokens: params.maxTokens, maxAttempts: params.maxAttempts, callTimeoutSeconds: params.callTimeoutSeconds, ...(params.planningModel ? { planningModel: params.planningModel } : {}), ...(params.lighterWork ? { lighterWork: true } : {}) };
+  const said = { executor: params.executor, billing: params.billing, model: params.model, credential: params.credential, maxTokens: params.maxTokens, maxAttempts: params.maxAttempts, callTimeoutSeconds: params.callTimeoutSeconds, ...(params.planningModel ? { planningModel: params.planningModel } : {}), ...(params.lighterWork ? { lighterWork: true } : {}), ...(params.strongerWork ? { strongerWork: true } : {}) };
   if (params.executor === 'none') {
     transaction(ctx.db, () => {
       const had = choiceView(latestExecutorChoice(ctx.db, project.projectId)) !== null;
@@ -1328,6 +1351,7 @@ export async function agreedChoice(
     callTimeoutSeconds: params.callTimeoutSeconds ?? DEFAULT_CALL_TIMEOUT_SECONDS,
     ...(params.planningModel ? { planningModel: params.planningModel } : {}),
     ...(params.lighterWork ? { lighterWork: true as const } : {}),
+    ...(params.strongerWork ? { strongerWork: true as const } : {}),
   };
   if (params.executor === MODEL_API) {
     // The owner names where the key is kept, and agrees to who pays: the key

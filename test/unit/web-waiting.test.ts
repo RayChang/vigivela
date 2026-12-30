@@ -120,6 +120,7 @@ test('an AI is offered where it is ready, the one agreed on first, and one chose
   assert.equal(choiceSent(codex, { ...(was as object), attemptsNamed: false } as never).maxAttempts, null, 'a number that was not named is sent as not named');
   assert.equal(choiceSent(codex, { ...(was as object), planningModel: 'p' } as never).planningModel, 'p', 'the planning keeps its model with the same AI');
   assert.deepEqual([choiceSent(codex, { ...(was as object), lighterWork: true } as never).lighterWork, 'lighterWork' in choiceSent(codex, was)], [true, false]);
+  assert.deepEqual([choiceSent(codex, { ...(was as object), strongerWork: true } as never).strongerWork, 'strongerWork' in choiceSent(codex, was)], [true, false]);
 });
 
 test('the strip leads to the order that has waited longest', () => {

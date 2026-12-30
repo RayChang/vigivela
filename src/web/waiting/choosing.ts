@@ -20,5 +20,5 @@ export function choicesOf(view: ConfigView, formerly: string | null): { ready: R
 export const choiceSent = (to: Ready, was: ExecutorChoice | null): Record<string, unknown> => ({
   executor: to.executor,
   billing: to.billingSource,
-  ...(was?.executor === to.executor ? { model: was.model, credential: was.credential, maxAttempts: was.attemptsNamed === false ? null : was.budget.maxAttempts, maxTokens: was.budget.maxTokens, callTimeoutSeconds: was.callTimeoutSeconds, ...(was.planningModel ? { planningModel: was.planningModel } : {}), ...(was.lighterWork ? { lighterWork: true } : {}) } : {}),
+  ...(was?.executor === to.executor ? { model: was.model, credential: was.credential, maxAttempts: was.attemptsNamed === false ? null : was.budget.maxAttempts, maxTokens: was.budget.maxTokens, callTimeoutSeconds: was.callTimeoutSeconds, ...(was.planningModel ? { planningModel: was.planningModel } : {}), ...(was.lighterWork ? { lighterWork: true } : {}), ...(was.strongerWork ? { strongerWork: true } : {}) } : {}),
 });

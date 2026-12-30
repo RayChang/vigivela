@@ -12,7 +12,7 @@ import { acceptMode, acceptStanding, briefFor, DEFAULT_LIMITS, gateMode, isBlock
 import { takesLonger } from '../../src/executor/adapter.ts';
 import { howFarWords } from '../../src/core/words.ts';
 import { attemptsOf } from '../../src/engine/policy.ts';
-import { howFar, lighterEffort, nextStep, WORK_EFFORTS, type WorkEffort } from '../../src/engine/steps.ts';
+import { hasHigherStep, howFar, lighterEffort, nextStep, WORK_EFFORTS, type Stepped, type WorkEffort, type WorkStep } from '../../src/engine/steps.ts';
 import { BY_ITSELF_POLICY, parsePolicy, parsePolicyValue } from '../../src/project/policy-file.ts';
 import { blockRecord, getBlock, listBlocks, listOpenBlocks, listPendingResumes, setBlockResume } from '../../src/store/blocks.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
@@ -165,6 +165,36 @@ test('work that comes back is asked one level higher, and nothing else moves the
   assert.deepEqual([WORK_EFFORTS, ['medium'], []].map((levels) => lighterEffort(levels as WorkEffort[])), ['high', 'medium', null]);
 });
 
+test('after the usual model\'s last level a stronger one takes over, and large work is its own from the start', () => {
+  const by = (whose: WorkStep['whose'], ...efforts: (WorkEffort | null)[]): Stepped[] => efforts.map((effort) => ({ whose, effort }));
+  const step = (attempts: Stepped[], cameBack: boolean, { large = false, usual = WORK_EFFORTS as readonly WorkEffort[], stronger = WORK_EFFORTS as readonly WorkEffort[] | null } = {}): string => {
+    const next = nextStep(attempts, cameBack, usual, stronger, large);
+    return `${next.whose} ${next.effort}`;
+  };
+  // One ladder: medium to max of the usual model, then high to max of the stronger one, where it stays.
+  assert.equal(step([], false), 'usual medium');
+  assert.deepEqual([step(by('usual', 'xhigh'), true), step(by('usual', 'max'), true), step(by('usual', 'max'), false)], ['usual max', 'stronger high', 'usual max']);
+  const taken = [...by('usual', 'max'), ...by('stronger', 'high')];
+  assert.deepEqual([step(taken, true), step(taken, false), step([...taken, ...by('stronger', 'xhigh')], true), step([...taken, ...by('stronger', 'max')], true)], ['stronger xhigh', 'stronger high', 'stronger max', 'stronger max']);
+  // A level that a model does not have is passed over; one without levels has one step.
+  assert.equal(step(by('usual', 'high'), true, { usual: ['medium', 'high'] }), 'stronger high');
+  assert.deepEqual([step([], false, { usual: [] }), step(by('usual', null), false, { usual: [] }), step(by('usual', null), true, { usual: [] })], ['usual null', 'usual null', 'stronger high']);
+  assert.deepEqual([step(by('usual', 'max'), true, { stronger: ['medium', 'max'] }), step(by('usual', 'max'), true, { stronger: [] })], ['stronger max', 'stronger null']);
+  // Large work: the stronger one, from medium up. Turned on between, it goes on at the effort the order has reached.
+  const large = { large: true };
+  assert.deepEqual([step([], false, large), step(by('stronger', 'medium'), true, large), step(by('stronger', 'max'), true, large)], ['stronger medium', 'stronger high', 'stronger max']);
+  assert.deepEqual([step(by('usual', 'medium', 'high'), true, large), step(by('usual', 'high'), false, large)], ['stronger xhigh', 'stronger high']);
+  // Not allowed, or not to be had: the usual model at the highest effort asked of either, one more where it came back.
+  const none = { stronger: null };
+  assert.deepEqual([step(taken, false, none), step(by('stronger', 'high'), true, { ...none, large: true }), step(taken, true, none)], ['usual max', 'usual xhigh', 'usual max']);
+  assert.equal(step(by('stronger', 'xhigh'), false, none), 'usual xhigh');
+
+  // Whether a higher step is left, which keeps work going where the same points failed again.
+  const left = (attempts: Stepped[], stronger: readonly WorkEffort[] | null): boolean => hasHigherStep(attempts, WORK_EFFORTS, stronger);
+  assert.deepEqual([left(by('usual', 'max'), WORK_EFFORTS), left(by('usual', 'max'), null), left(taken, WORK_EFFORTS), left([...taken, ...by('stronger', 'max')], WORK_EFFORTS), left(by('usual', 'high'), null)], [true, false, true, false, true]);
+  assert.equal(hasHigherStep(by('stronger', 'max'), WORK_EFFORTS, WORK_EFFORTS, true), false);
+});
+
 test('where the rules say last_step, the same failures stop the work only with no higher step left, and the cap on rounds still counts', () => {
   const limits = { ...DEFAULT_LIMITS, reviewRounds: 3, noProgress: 'last_step' as const };
   const same = review(1, { A: 'fail' });
@@ -202,6 +232,10 @@ test('a policy accepted earlier means what it meant, and an order with no number
 test('how far an order gets follows from the fewer of its attempts and rounds, and says what gives more', () => {
   assert.deepEqual([1, 2, 3, 4, 9].map((n) => howFar(n, null, false).effort), ['medium', 'high', 'xhigh', 'max', 'max']);
   assert.deepEqual(howFar(6, 3, true), { attempts: 6, rounds: 3, effort: 'xhigh', mayStopEarlier: true });
+  // Where a stronger model may take over, the whole way is one step more.
+  assert.deepEqual([howFar(6, 5, false, true), howFar(6, 4, false, true).stronger], [{ attempts: 6, rounds: 5, effort: 'max', mayStopEarlier: false, stronger: true }, false]);
+  assert.match(howFarWords(howFar(6, 5, false, true)), /up to max effort and after that to a stronger model\./);
+  assert.match(howFarWords(howFar(4, null, false, true)), /It does not get to a stronger model\. For more: name a higher number of attempts \(.*--max-attempts 5 or more\)\.$/);
   assert.equal(howFarWords(howFar(6, 5, false)), 'With 6 attempt(s) and 5 round(s) of review, an order gets up to max effort.');
   assert.match(howFarWords(howFar(3, 3, true)), /up to extra high effort, and it can stop before that .* For more: accept rules that let it take every step \(vigivela policy\), and name a higher number of attempts/);
 });

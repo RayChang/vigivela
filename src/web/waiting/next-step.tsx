@@ -1,9 +1,9 @@
 // What to do next about an order that waits for its owner: the head of the panel at the side of its page. The step as a
 // sentence on orange, why, what has to be known to decide, and the control that does it.
 import { useId, useState, type ReactNode } from 'react';
-import type { Brief, WorkOrder } from '../../core/contracts.ts';
+import type { Brief, LargeWork, WorkOrder } from '../../core/contracts.ts';
 import type { OrderPage } from '../../core/page-views.ts';
-import { kindWords } from '../../core/words.ts';
+import { kindWords, largeWords } from '../../core/words.ts';
 import { Link, orderAddress } from '../address.tsx';
 import { Lasting } from '../order/bits.tsx';
 import { Command, Icon, placeOf, Spin } from '../parts.tsx';
@@ -208,7 +208,7 @@ function Known({ page, words, language }: Said): ReactNode {
   if (series?.stop) return <Series page={page} words={words} language={language} />;
   switch (pending?.kind) {
     case 'approve_revision':
-      return status.workOrder && <Agreement order={status.workOrder} language={language} />;
+      return status.workOrder && <Agreement order={status.workOrder} largeWork={status.largeWork} language={language} />;
     case 'approve_change': {
       const { workOrder: now, proposedWorkOrder: then } = status;
       return (
@@ -256,7 +256,7 @@ function Known({ page, words, language }: Said): ReactNode {
   }
 }
 
-function Agreement({ order, language }: { order: WorkOrder; language: Language }): ReactNode {
+function Agreement({ order, largeWork, language }: { order: WorkOrder; largeWork: LargeWork | undefined; language: Language }): ReactNode {
   const own = WAITING_WORDS[language];
   const title = order.title === undefined ? null : shownIn(order.title, order.titleIn, language);
   return (
@@ -264,7 +264,7 @@ function Agreement({ order, language }: { order: WorkOrder; language: Language }
       <dl className="known">
         <div><dt>{own.goal}</dt><dd>{title && title.original !== null && <b>{title.shown}</b>}<span lang="en">{order.goal ?? order.title}</span></dd></div>
         {(order.doNotTouch?.length ?? 0) > 0 && <div><dt>{own.untouched}</dt><dd className="code">{order.doNotTouch?.join(', ')}</dd></div>}
-        {order.workKind && <div><dt>{own.kind}</dt><dd>{kindWords(order.workKind, language)}<span>{order.workKind.reason}</span></dd></div>}
+        {order.workKind && <div><dt>{own.kind}</dt><dd><b>{kindWords(order.workKind, language)}</b><span>{order.workKind.reason}{largeWork && <><br />{largeWords(largeWork, language)}</>}</span></dd></div>}
         {order.budget && <div><dt>{own.attempts}</dt><dd>{order.budget.maxAttempts}</dd></div>}
       </dl>
       <details open>

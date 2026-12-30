@@ -190,6 +190,22 @@ test('clear work for a lighter model is turned on and off, kept with other chang
   assert.deepEqual([other.plan.changes, 'lighterWork' in (other.parts[0]?.params ?? {})], [['who', 'lighterWork'], false]);
 });
 
+test('large work for a stronger model is turned on the same way, with what it can cost said before it is saved', () => {
+  const on = change(settings(), { strongerWork: true });
+  assert.deepEqual([on.plan.changes, on.parts.map((p) => [p.method, p.changes]), on.parts[0]?.params.strongerWork], [['strongerWork'], [['config.executor', ['strongerWork']]], true]);
+  const given = settings({ executor: { ...claude, strongerWork: true } });
+  assert.deepEqual([change(given, {}).plan.changes, change(given, { attempts: '5' }).parts[0]?.params.strongerWork], [[], true]);
+  const other = change(given, { agent: 'codex-cli' });
+  assert.deepEqual([other.plan.changes, 'strongerWork' in (other.parts[0]?.params ?? {})], [['who', 'strongerWork'], false]);
+  // Fable comes in above Opus and above a model nothing names, and not above Sonnet.
+  assert.deepEqual([{}, { model: 'opus' }, { model: 'sonnet' }].map((more) => change(settings(), { strongerWork: true, ...more }).plan.beyondPlan), [['strongerWork'], ['strongerWork'], []]);
+  assert.deepEqual(change(settings(), {}).plan.beyondPlan, []);
+  // A switch that does nothing says why.
+  assert.deepEqual(change(settings(), { strongerWork: true, lighterWork: true, model: 'fable' }).plan.idle, { strongerWork: 'none_above' });
+  assert.deepEqual(change(settings(), { strongerWork: true, lighterWork: true, model: 'sonnet' }).plan.idle, { lighterWork: 'none_below' });
+  assert.deepEqual([change(settings(), { lighterWork: true, planningModel: 'opus' }).plan.idle, change(settings(), { model: 'fable' }).plan.idle], [{ lighterWork: 'unnamed' }, {}]);
+});
+
 test('another payer is agreed to by the owner only, and a field that cannot be is named', () => {
   const given = settings({ connections: [connection('claude-code', 'ready', 'subscription:pro')] });
   assert.equal(change(given, {}).plan.payerNow, 'subscription:pro');

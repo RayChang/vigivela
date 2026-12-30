@@ -365,6 +365,8 @@ export interface ExecutorChoiceParams {
   planningModel?: string | null;
   // Clear work is given to a lighter model first; of a project's choice alone too.
   lighterWork?: boolean;
+  // Large work, and work that still comes back, is given to a stronger model; of a project's choice alone too.
+  strongerWork?: boolean;
   // Where the executor's key is kept, as `<store>:<name>`: for the model API.
   credential: string | null;
   // The limits proposed for each order; null takes the default (no token
@@ -840,7 +842,7 @@ export function parseConfigExecutorParams(raw: unknown): ConfigExecutorParams {
   const obj = asObject(raw);
   const requester = optionalStr(obj, 'requester');
   if (requester !== null && (requester === '' || requester.length > 256)) throw invalid('"requester" must be 1-256 characters.');
-  return { ...inProject(obj), ...parseExecutorChoice(obj), planningModel: modelName(obj, 'planningModel'), lighterWork: optionalFlag(obj, 'lighterWork'), requester };
+  return { ...inProject(obj), ...parseExecutorChoice(obj), planningModel: modelName(obj, 'planningModel'), lighterWork: optionalFlag(obj, 'lighterWork'), strongerWork: optionalFlag(obj, 'strongerWork'), requester };
 }
 
 // The most directories the machine lists for the wall to show, and the longest path.

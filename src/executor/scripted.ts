@@ -22,6 +22,7 @@
 //     "planning"?: "<model>",   -- the model named for the planning: the executor's `planner()` is this one asked as that
 //                                 model, and `"when": { "model": name }` tells which of the two a call is asked of
 //     "lighter"?: "<model>",    -- the model that may do clear work: the executor's `lighter()` is this one asked as that model
+//     "stronger"?: "<model>",   -- the same for large work and work that still comes back: the executor's `stronger()`
 //     "scenarios": [ { "match": "<substring of the request>",
 //                      "intake": [Step, ...], "execute": [Step, ...],
 //                      "negotiate"?: [RoleStep, ...], "judge"?: [RoleStep, ...],
@@ -171,6 +172,7 @@ interface ScriptOptions {
   look: LookChoice;
   planning: string | null;
   lighter: string | null;
+  stronger: string | null;
   roleCalls: RoleCalls;
 }
 
@@ -290,6 +292,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
   readonly looks?: NonNullable<ExecutorAdapter['looks']>;
   readonly planner?: NonNullable<ExecutorAdapter['planner']>;
   readonly lighter?: NonNullable<ExecutorAdapter['lighter']>;
+  readonly stronger?: NonNullable<ExecutorAdapter['stronger']>;
   private readonly look: LookChoice | null;
   private readonly scenarios: Scenario[];
   private readonly recordTo: string | null;
@@ -313,18 +316,20 @@ export class ScriptedExecutor implements ExecutorAdapter {
     const looks = options.looks ?? [];
     if (looks.length > 0) {
       this.looks = async () => ({
-        list: looks.map((look) => ({ ...look, adapter: new ScriptedExecutor(name, version, capabilities, scenarios, { ...options, looks: [], look, planning: null, lighter: null, model: look.model ?? options.model ?? null, roleCalls: this.roleCalls }) })),
+        list: looks.map((look) => ({ ...look, adapter: new ScriptedExecutor(name, version, capabilities, scenarios, { ...options, looks: [], look, planning: null, lighter: null, stronger: null, model: look.model ?? options.model ?? null, roleCalls: this.roleCalls }) })),
         weaker: (answered) => answered !== null && (options.weaker ?? []).includes(answered),
       });
     }
     const planning = options.planning ?? null;
-    const another = (model: string): ScriptedExecutor => new ScriptedExecutor(name, version, capabilities, scenarios, { ...options, looks: [], planning: null, lighter: null, model, roleCalls: this.roleCalls });
+    const another = (model: string): ScriptedExecutor => new ScriptedExecutor(name, version, capabilities, scenarios, { ...options, looks: [], planning: null, lighter: null, stronger: null, model, roleCalls: this.roleCalls });
     if (planning !== null) {
       let made: ScriptedExecutor | null = null;
       this.planner = () => (made ??= another(planning));
     }
     const lighter = options.lighter ?? null;
     if (lighter !== null) this.lighter = () => Promise.resolve(another(lighter));
+    const stronger = options.stronger ?? null;
+    if (stronger !== null) this.stronger = () => Promise.resolve(another(stronger));
     const roles = options.roles ?? ROLE_PURPOSES.filter((purpose) => scenarios.some((s) => s[purpose].length > 0));
     // The service validates what a role returns; the script is test data.
     if (roles.includes('negotiate')) this.negotiate = (request, tools, signal) => this.role(request, tools, signal) as never;
@@ -383,6 +388,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
       weaker: Array.isArray(parsed.weaker) ? parsed.weaker.map(String) : [],
       planning: typeof parsed.planning === 'string' ? parsed.planning : null,
       lighter: typeof parsed.lighter === 'string' ? parsed.lighter : null,
+      stronger: typeof parsed.stronger === 'string' ? parsed.stronger : null,
     });
   }
 

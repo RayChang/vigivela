@@ -264,11 +264,27 @@ const uncounted: { name: string; match: string; verdict: Record<string, unknown>
   { name: 'a pass that cites an unknown ID', match: 'unknown run', verdict: passH({ cite: ['run_does_not_exist'] }) },
 ];
 
-test('a pass that cites no run, or one the service never recorded, is pending: the order waits for a person, the conclusion escalates, and approve closes it', async () => {
+test('a pass that cites no run, or one the service never recorded, is pending, and one of a model weaker than the work\'s accepts nothing by itself: the order waits for a person, the conclusion escalates, and approve closes it', async () => {
+  const by = (model: string): unknown[] => [{ ...tokens(`by-${model}`, 10), phase: 'execution', models: [{ model, inputTokens: 5, outputTokens: 5 }] }];
+  const weaker = 'seen by a weaker model';
   const d = await setup(
-    script(uncounted.map((u) => scenario(u.match, { judge: [{ respond: 'verdicts', run: catOf(fileOf(u.match)), verdicts: verdictsFor(u.verdict) }] }, fileOf(u.match)))),
+    {
+      ...script([
+        ...uncounted.map((u) => scenario(u.match, { judge: [{ respond: 'verdicts', run: catOf(fileOf(u.match)), verdicts: verdictsFor(u.verdict) }] }, fileOf(u.match))),
+        scenario(weaker, { execute: [artifacts('alpha\n', undefined, by('big'), fileOf(weaker))], judge: [{ respond: 'verdicts', run: catOf(fileOf(weaker)), verdicts: verdictsFor(passH()), usage: by('small') }] }, fileOf(weaker)),
+      ]),
+      looks: [{ model: 'big' }],
+      weaker: ['small'],
+    },
     rules(),
   );
+  const seen = await submit(d, weaker);
+  const asked = await until(d, seen, 'the judgment of the whole result', pendingKind('judge_criteria'));
+  assert.deepEqual([asked.pendingDecision?.kind === 'judge_criteria' ? asked.pendingDecision.criteria : null, criterionOf(asked, 'H')?.result, kindsOf(d, seen).includes('accepted')], [[], 'pass', false]);
+  assert.match(asked.waiting?.detail ?? '', /a person must judge the result as a whole \(H: .*\)\. Only a model weaker than the one that did the work looked at the result, so a person decides\.$/);
+  assert.deepEqual(concluded(d, seen).map((c) => [c.mode, c.verdict]), [['auto', 'escalate']]);
+  await decideOk(d, 'approve', seen, asked.stateVersion);
+  assert.equal((await until(d, seen, 'closure', inState('closed'))).outcome, 'succeeded');
   for (const u of uncounted) {
     const orderId = await submit(d, u.match);
     const waiting = await until(d, orderId, `${u.name}: the judgment of a criterion`, pendingKind('judge_criteria'));

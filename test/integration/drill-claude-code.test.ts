@@ -157,7 +157,7 @@ test('an order is worked by the chosen agent from submit to a closed order; what
   assert.deepEqual(Object.keys(view).sort(), ['connections', 'containment', 'delivery', 'executor', 'notes', 'page', 'projectId', 'schemaVersion']);
   assert.equal(view.schemaVersion, 1);
   assert.match(view.projectId, /^prj_/);
-  assert.deepEqual(Object.keys(view.executor ?? {}).sort(), ['attemptsNamed', 'billingSource', 'budget', 'callTimeoutSeconds', 'chosenAt', 'chosenBy', 'credential', 'executor', 'lighterWork', 'model', 'permissions', 'planningModel', 'writes']);
+  assert.deepEqual(Object.keys(view.executor ?? {}).sort(), ['attemptsNamed', 'billingSource', 'budget', 'callTimeoutSeconds', 'chosenAt', 'chosenBy', 'credential', 'executor', 'lighterWork', 'model', 'permissions', 'planningModel', 'strongerWork', 'writes']);
   // The agent brings its own login and edits a copy of the project.
   assert.equal(view.executor?.planningModel, null);
   assert.deepEqual([view.executor?.model, view.executor?.callTimeoutSeconds, view.executor?.credential, view.executor?.writes], [null, 1800, null, 'work_copy']);

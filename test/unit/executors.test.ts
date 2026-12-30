@@ -29,7 +29,7 @@ interface Rig {
   projectId: ProjectId;
   // What the credential reader was asked: the reference and the root.
   keyReads: { reference: string; root: string }[];
-  choose: (choiceId: string, planningModel?: string, lighterWork?: true) => void;
+  choose: (choiceId: string, planningModel?: string, lighterWork?: true, strongerWork?: true) => void;
 }
 
 async function rig(use: (rig: Rig) => Promise<void>): Promise<void> {
@@ -53,12 +53,12 @@ async function rig(use: (rig: Rig) => Promise<void>): Promise<void> {
     );
     const projectId = newProjectId();
     insertProject(db, projectId, '/first/root', AT);
-    const choose = (choiceId: string, planningModel?: string, lighterWork?: true): void =>
+    const choose = (choiceId: string, planningModel?: string, lighterWork?: true, strongerWork?: true): void =>
       insertExecutorChoice(db, {
         choiceId,
         projectId,
         executor: MODEL_API,
-        settings: { model: null, ...(planningModel === undefined ? {} : { planningModel }), ...(lighterWork ? { lighterWork } : {}), credential: CREDENTIAL, billingSource: `api_key:${CREDENTIAL}@${model.host}`, budget: { maxTokens: null, maxAttempts: 3 }, callTimeoutSeconds: 30 },
+        settings: { model: null, ...(planningModel === undefined ? {} : { planningModel }), ...(lighterWork ? { lighterWork } : {}), ...(strongerWork ? { strongerWork } : {}), credential: CREDENTIAL, billingSource: `api_key:${CREDENTIAL}@${model.host}`, budget: { maxTokens: null, maxAttempts: 3 }, callTimeoutSeconds: 30 },
         chosenBy: 'person:test',
         chosenAt: AT,
       });
@@ -120,6 +120,14 @@ test('the planning is asked of the model named for it; a choice stored without o
     const lighter = await registry.source(projectId)?.lighter?.([]);
     assert.match(lighter?.model ?? '', /sonnet/);
     assert.equal(await lighter?.lighter?.([]), null);
+    // And the stronger one, one tier above, which above the model API's default is Fable.
+    assert.equal(choiceView(latestExecutorChoice(db, projectId))?.strongerWork, false);
+    assert.equal(await registry.source(projectId)?.stronger?.([]), null);
+    choose('exc_4', undefined, undefined, true);
+    assert.equal(choiceView(latestExecutorChoice(db, projectId))?.strongerWork, true);
+    const stronger = await registry.source(projectId)?.stronger?.([]);
+    assert.match(stronger?.model ?? '', /fable/);
+    assert.equal(await stronger?.stronger?.([]), null);
   });
 });
 

@@ -2,7 +2,7 @@
 import { useState, type ReactNode } from 'react';
 import type { Criterion, CriterionReview, DeliveryReport } from '../../core/contracts.ts';
 import type { OrderPage } from '../../core/page-views.ts';
-import { kindWords, notToBeHadWords, testsWords, workedWords } from '../../core/words.ts';
+import { kindWords, largeWords, notToBeHadWords, testsWords, workedWords } from '../../core/words.ts';
 import { Tabs } from '../glass.tsx';
 import { Icon, type IconName } from '../parts.tsx';
 import type { Language } from '../words.ts';
@@ -141,7 +141,7 @@ function Asked({ page, own, language }: { page: OrderPage; own: OrderWords; lang
       <h3>{own.original}</h3>
       <p>{originalRequest}</p>
       {workOrder?.goal && <><h3>{own.goal}</h3><p lang="en">{workOrder.goal}</p></>}
-      {workOrder?.workKind && <><h3>{own.kind}</h3><p>{kindWords(workOrder.workKind, language)}</p><p className="dim">{workOrder.workKind.reason}</p></>}
+      {workOrder?.workKind && <><h3>{own.kind}</h3><p>{kindWords(workOrder.workKind, language)}</p><p className="dim">{workOrder.workKind.reason}</p>{page.status.largeWork && <p className="dim">{largeWords(page.status.largeWork, language)}</p>}</>}
       {workOrder && workOrder.deliverables.length > 0 && <><h3>{own.delivers}</h3><ul>{workOrder.deliverables.map((d) => <li key={d.path}><code>{d.path}</code><span lang="en">{d.description}</span></li>)}</ul></>}
       {workOrder?.doNotTouch && workOrder.doNotTouch.length > 0 && <><h3>{own.untouched}</h3><ul>{workOrder.doNotTouch.map((what) => <li key={what}><code>{what}</code></li>)}</ul></>}
     </div>

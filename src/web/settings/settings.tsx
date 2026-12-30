@@ -204,7 +204,11 @@ function Limits({ reach, plan, now, changed, pick, own, language }: { reach: Pro
       {SWITCHES.map((name) => (
         <label key={name} className="turn">
           <input type="checkbox" name={name} checked={plan.switches[name]} onChange={(e) => pick({ [name]: e.target.checked })} />
-          <span><b>{own[name]}</b><small>{own[`${name}Hint`]}</small></span>
+          <span>
+            <b>{own[name]}</b><small>{own[`${name}Hint`]}</small>
+            {plan.beyondPlan.includes(name) && <em className="warn">{own.beyondPlan} {own.creditsOff}</em>}
+            {plan.idle[name] !== undefined && <em className="warn">{own.idle(plan.idle[name], plan.fields.model.trim())}</em>}
+          </span>
         </label>
       ))}
       {reach && <p className="dim">{own.reach(reach)}</p>}

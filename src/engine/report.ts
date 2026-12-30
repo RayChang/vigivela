@@ -40,9 +40,10 @@ import { limitWaitOf, otherModelsEnded } from './limit-wait.ts';
 import { testsOfResult } from './tests-here.ts';
 import { transition } from './transitions.ts';
 import { summarizeUsage } from './usage.ts';
-import { withWorkedBy } from './worked.ts';
+import { largeWork, withWorkedBy } from './worked.ts';
 import { listSystemDecisions, type SystemDecisionRow } from '../store/policy.ts';
 import { orderRequestOf, orderTreeOf, requestView } from '../store/deliveries.ts';
+import { latestExecutorChoice } from '../store/executors.ts';
 import { callerOf } from '../store/journal.ts';
 
 // Event kinds that are interventions, and how they count.
@@ -288,6 +289,17 @@ export function notToBeHad(events: readonly Pick<OrderEvent, 'kind' | 'payload'>
   return met.length > 0 ? { modelsNotToBeHad: met } : {};
 }
 
+// Who the project's choice lets do the large work of an order that is closed.
+function largeChoice(db: Database, projectId: OrderRow['projectId']): Parameters<typeof largeWork>[3] {
+  const row = latestExecutorChoice(db, projectId);
+  const settings = row?.settings ?? null;
+  return {
+    allowed: settings?.strongerWork === true,
+    choice: row && settings ? { executor: row.executor, model: settings.model, planningModel: settings.planningModel ?? null, chosenAt: row.chosenAt } : null,
+    closed: true,
+  };
+}
+
 function buildReport(db: Database, row: OrderRow, reason: string, closure: DeliveryReport['closure']): DeliveryReport {
   const closedAt = row.closedAt ?? row.updatedAt;
   const outcome = row.outcome as ClosureOutcome;
@@ -338,6 +350,7 @@ function buildReport(db: Database, row: OrderRow, reason: string, closure: Deliv
     ...notToBeHad(events),
     ...(workOrder?.workKind ? { workKind: workOrder.workKind } : {}),
     ...withWorkedBy(db, row.orderId),
+    ...largeWork(db, row.orderId, workOrder?.workKind, largeChoice(db, row.projectId)),
     autonomy: autonomyFrom(db, row, workOrder, finalReview, events),
     ...withSeries(db, row.orderId),
     closedAt,

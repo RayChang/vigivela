@@ -1,4 +1,4 @@
-import { WORK_EFFORTS, type HowFar } from '../../core/contracts.ts';
+import { WORK_EFFORTS, type HowFar, type IdleSwitch } from '../../core/contracts.ts';
 import { forMore } from '../../core/words.ts';
 // The words of the page of a project's settings (src/web/settings/), and those of the page that adds one where they say
 // something else here.
@@ -28,16 +28,25 @@ const en = {
   lighterWork: 'Let a lighter model try simple orders first',
   lighterWorkHint: 'It uses less of your plan and has one try. If its result does not pass, the usual model takes over, and the try does not count as an attempt. Simple are orders whose cause is known and whose result a check of yours can prove.',
   lighterWorkShort: { yes: 'a lighter model first', no: 'the usual model' },
+  strongerWork: 'Let a stronger model do large orders',
+  strongerWorkHint: 'It does large orders from the start, such as a major refactor, a migration or a new architecture, and takes over orders that still come back after the usual model has thought its hardest. It uses more of your plan.',
+  strongerWorkShort: { yes: 'a stronger model for large orders', no: 'the usual model' },
   beyondPlan: 'Fable can cost money beyond your plan. The AI does not ask first, and Vigivela cannot tell when it happens.',
+  creditsOff: 'Turn the credits off, or give them a monthly limit, at claude.ai.',
+  idle: (why: IdleSwitch, model: string): string => ({
+    none_below: `This does nothing with ${model}: there is no model below it that may do the work.`,
+    none_above: `This does nothing with ${model}: there is no model above it.`,
+    unnamed: 'The planning has a model of its own, so which model does the work cannot be told. Name it under “Model”; until then this may do nothing.',
+  })[why],
   looks: 'Where results are handed over without asking you, each one is looked at twice: first by the model under “Model”, then by the one your rules name. If they name none, or one that is weaker than the model that did the work or cannot be used, a stronger one takes its place; where there is none stronger, the same one, thinking harder.',
   attempts: 'Attempts per order',
   attemptsHint: '1 to 100. Empty: 3, or 6 where your rules let an order go all the way',
   reach: (reach: HowFar) => {
-    const { attempts, rounds, effort, mayStopEarlier } = reach;
+    const { attempts, rounds, effort, mayStopEarlier, stronger } = reach;
     const level = { medium: 'stays at that level', high: 'gets to hard thinking', xhigh: 'gets to very hard thinking', max: 'gets to thinking as hard as it can' }[effort];
     const need = forMore(reach);
-    const more = [...(need.rules ? ['accept rules that let it go all the way (in a terminal: vigivela policy)'] : []), ...(need.attempts ? [`allow at least ${WORK_EFFORTS.length} attempts`] : [])];
-    return `With ${attempts} attempts${rounds === null ? '' : ` and ${rounds} rounds of review`}, the AI starts at a medium level and thinks harder each time the work comes back. That way it ${level}.${mayStopEarlier ? ' It can stop before that, when two reviews in a row find the same things wrong.' : ''}${more.length === 0 ? '' : ` To get further: ${more.join(', and ')}.`}`;
+    const more = [...(need.rules ? ['accept rules that let it go all the way (in a terminal: vigivela policy)'] : []), ...(need.attempts ? [`allow at least ${need.whole} attempts`] : [])];
+    return `With ${attempts} attempts${rounds === null ? '' : ` and ${rounds} rounds of review`}, the AI starts at a medium level and thinks harder each time the work comes back. That way it ${level}${stronger === true ? ', and after that a stronger model takes over' : ''}.${stronger === false ? ' It does not get as far as the stronger model.' : ''}${mayStopEarlier ? ' It can stop before that, when two reviews in a row find the same things wrong.' : ''}${more.length === 0 ? '' : ` To get further: ${more.join(', and ')}.`}`;
   },
   minutes: 'Minutes per call',
   minutesHint: 'Up to 1440. Empty: 30',
@@ -62,7 +71,7 @@ const en = {
   unchanged: 'Nothing is changed',
   changed: (n: number) => `${n} ${n === 1 ? 'change' : 'changes'} not saved yet`,
   how: 'Change what you want. Nothing is saved before you press the button here.',
-  labels: { payer: 'Who pays', model: 'Model', planningModel: 'Model for planning', attempts: 'Attempts', minutes: 'Minutes per call', lighterWork: 'Simple orders', tokens: 'Tokens per order' },
+  labels: { payer: 'Who pays', model: 'Model', planningModel: 'Model for planning', attempts: 'Attempts', minutes: 'Minutes per call', lighterWork: 'Simple orders', tokens: 'Tokens per order', strongerWork: 'Large orders' },
   from: 'before',
   itsOwn: 'the AI’s own choice',
   asWork: 'the same as for the work',
@@ -88,6 +97,7 @@ const en = {
     calls: 'Open orders have it too, from the AI’s next call on.',
     attempts: 'An order you agreed to already keeps its number of attempts.',
     lighterWork: 'Open orders have it too, where the work has not begun.',
+    strongerWork: 'Open orders have it too, from their next attempt on.',
     alone: 'It holds for open orders too, from their next step on.',
     aloneFolder: 'Those that write straight into the folder ask you all the same.',
   },
@@ -115,16 +125,25 @@ const zh: typeof en = {
   lighterWork: '簡單的訂單先給較輕的模型試',
   lighterWorkHint: '比較省方案的用量，只試一次。成果沒通過就換回平常的模型，這一次不算進次數。只用在原因已經清楚、而且有你採用的檢查能證明做對了的訂單。',
   lighterWorkShort: { yes: '先給較輕的模型試', no: '都用平常的模型' },
+  strongerWork: '大型訂單交給較強的模型',
+  strongerWorkHint: '大型的工作（例如大幅重構、搬遷、新的架構）一開始就交給較強的模型；平常的模型用盡力道思考後還是被退回的訂單，也改由較強的模型接手。比較耗用方案的用量。',
+  strongerWorkShort: { yes: '大型訂單交給較強的模型', no: '都用平常的模型' },
   beyondPlan: 'Fable 可能在訂閱方案之外另外收費。AI 不會先問你，Vigivela 也無法知道什麼時候發生。',
+  creditsOff: '請到 claude.ai 把額外用量（credits）關閉，或設定每月上限。',
+  idle: (why, model) => ({
+    none_below: `使用 ${model} 時這個開關沒有作用：它下面沒有可以做事的模型。`,
+    none_above: `使用 ${model} 時這個開關沒有作用：它上面沒有更強的模型。`,
+    unnamed: '規劃另外指定了模型，看不出做事的是哪一個模型。請在「模型」指定；指定之前這個開關可能沒有作用。',
+  })[why],
   looks: '不必先問你就交付的時候，每個成果會審查兩次。第一次用「模型」那一格的模型，第二次用你的規則指定的模型。規則沒有指定，或指定的比做事的模型弱、用不了，就改用更強的；沒有更強的，就用同一個模型，讓它想得更仔細。',
   attempts: '每張訂單最多試幾次',
   attemptsHint: '1 到 100，留空是 3 次；規則讓訂單一路做到底時是 6 次',
   reach: (reach) => {
-    const { attempts, rounds, effort, mayStopEarlier } = reach;
+    const { attempts, rounds, effort, mayStopEarlier, stronger } = reach;
     const level = { medium: '中等', high: '高', xhigh: '超高', max: '最高' }[effort];
     const need = forMore(reach);
-    const more = [...(need.rules ? ['接受能讓訂單一路做到底的規則（在終端機執行 vigivela policy）'] : []), ...(need.attempts ? [`讓每張訂單至少可以試 ${WORK_EFFORTS.length} 次`] : [])];
-    return `每張訂單可以試 ${attempts} 次${rounds === null ? '' : `、審查 ${rounds} 次`}：AI 先用中等的力道做，每被退回一次就想得更深一層，最多到「${level}」。${mayStopEarlier ? '如果連續兩次審查都指出同樣的問題，也可能更早停下來。' : ''}${more.length === 0 ? '' : `想走得更遠：${more.join('，並')}。`}`;
+    const more = [...(need.rules ? ['接受能讓訂單一路做到底的規則（在終端機執行 vigivela policy）'] : []), ...(need.attempts ? [`讓每張訂單至少可以試 ${need.whole} 次`] : [])];
+    return `每張訂單可以試 ${attempts} 次${rounds === null ? '' : `、審查 ${rounds} 次`}：AI 先用中等的力道做，每被退回一次就想得更深一層，最多到「${level}」${stronger === true ? '，之後換較強的模型接手' : ''}。${stronger === false ? '走不到換較強模型的那一步。' : ''}${mayStopEarlier ? '如果連續兩次審查都指出同樣的問題，也可能更早停下來。' : ''}${more.length === 0 ? '' : `想走得更遠：${more.join('，並')}。`}`;
   },
   minutes: 'AI 每次最多做幾分鐘',
   minutesHint: '最多 1440，留空是 30 分鐘',
@@ -148,7 +167,7 @@ const zh: typeof en = {
   unchanged: '沒有改動',
   changed: (n) => `有 ${n} 項改動還沒儲存`,
   how: '改好想改的項目，再按這裡的按鈕儲存。按下之前什麼都不會變。',
-  labels: { payer: '誰付費', model: '模型', planningModel: '規劃用的模型', attempts: '最多試幾次', minutes: '每次最多幾分鐘', lighterWork: '簡單的訂單', tokens: '每張訂單的 token 上限' },
+  labels: { payer: '誰付費', model: '模型', planningModel: '規劃用的模型', attempts: '最多試幾次', minutes: '每次最多幾分鐘', lighterWork: '簡單的訂單', tokens: '每張訂單的 token 上限', strongerWork: '大型訂單' },
   from: '原本',
   itsOwn: '由 AI 決定',
   asWork: '跟做事的一樣',
@@ -174,6 +193,7 @@ const zh: typeof en = {
     calls: '進行中的訂單也適用，從 AI 的下一步開始。',
     attempts: '你已經同意的訂單，次數不變。',
     lighterWork: '進行中的訂單也適用，只要還沒開始執行。',
+    strongerWork: '進行中的訂單也適用，從下一次嘗試開始。',
     alone: '進行中的訂單也適用，從下一步開始。',
     aloneFolder: '直接寫進資料夾的訂單還是會問你。',
   },

@@ -20,7 +20,7 @@ import { ViewRefusal } from '../engine/projectview.ts';
 import { findProgram, WallRefusal } from '../engine/wall.ts';
 import type { WorkEffort } from '../core/contracts.ts';
 import { callSeconds, rejectedAnswer, takesLonger } from './adapter.ts';
-import { claudeTable, claudeWorkEfforts, lighterThan, lookChoices, weakerThanWork, type LookWish } from './looks.ts';
+import { claudeTable, claudeWorkEfforts, lighterThan, lookChoices, strongerThan, weakerThanWork, type LookWish } from './looks.ts';
 import { maskedError } from './masking.ts';
 import { neverConnected, OWN_CONNECTION, pause, type Wait } from './repeats.ts';
 import { readModels } from './usage-facts.ts';
@@ -178,6 +178,8 @@ export interface ModelApiSettings {
   planningModel?: string | null;
   // The owner lets a lighter model do clear work: `lighter()` makes its adapter.
   lighterWork?: true;
+  // The owner lets a stronger model do large work: `stronger()` makes its adapter.
+  strongerWork?: true;
   // Where the key is kept.
   credential: string;
   // The billing source the owner agreed to when they chose the executor.
@@ -380,8 +382,13 @@ export class ModelApiExecutor implements ExecutorAdapter {
     return Promise.resolve(model === null ? null : this.another(model));
   }
 
+  stronger(): Promise<ExecutorAdapter | null> {
+    const model = this.settings.strongerWork ? strongerThan([this.model], claudeTable({ mayFable: true, ids: LOOK_MODELS })) : null;
+    return Promise.resolve(model === null ? null : this.another(model));
+  }
+
   private another(model: string): ModelApiExecutor {
-    const { planningModel: _planning, lighterWork: _lighter, ...settings } = this.settings;
+    const { planningModel: _planning, lighterWork: _lighter, strongerWork: _stronger, ...settings } = this.settings;
     return new ModelApiExecutor({ ...settings, model }, this.projectRoot, this.readCredential, this.env, this.wait);
   }
 

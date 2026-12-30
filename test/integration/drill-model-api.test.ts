@@ -325,6 +325,7 @@ test('the owner names where the key is kept and agrees to who pays; a reference 
     model: 'claude-opus-5-5',
     planningModel: null,
     lighterWork: false,
+    strongerWork: false,
     attemptsNamed: true,
     billingSource: d.billing,
     credential: CREDENTIAL,

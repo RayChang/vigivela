@@ -270,18 +270,22 @@ function failedTwice(base: CriterionReview, second: CriterionReview): CriterionR
   };
 }
 
-// A review's criteria after both looks. `before` is the review before it of the same agreement.
+// A review's criteria after both looks. `before` is the review before it of the same agreement. `firstWeaker`: the first look
+// was made by a model weaker than the work's.
 //   - What the second look fails goes back like any other failure, though the first passed it.
 //   - What failed already keeps that, with what the second look says of it where it fails it too.
 //   - What it failed in the review before as well, and the first passes, the two cannot settle: with nothing else at fault the
 //     point stays open (`pending`), with what the second saw.
 //   - What the first could not judge takes the second's pass, and so does what the first only read and the second ran.
-export function afterBothLooks(checked: readonly CriterionReview[], first: readonly CriterionReview[], second: readonly CriterionReview[], agreed: WorkOrder, before: Pick<Review, 'criteria'> | null): CriterionReview[] {
+//   - What only a weaker first look passed, the second having left it unsettled or not spoken of it, is not confirmed.
+export function afterBothLooks(checked: readonly CriterionReview[], first: readonly CriterionReview[], second: readonly CriterionReview[], agreed: WorkOrder, before: Pick<Review, 'criteria'> | null, firstWeaker = false): CriterionReview[] {
   const mayPass = new Set(evaluatorCriteria(agreed).map((c) => c.criterionId));
   const failedBefore = new Set((before?.criteria ?? []).filter((c) => c.result === 'fail' && bySecondLook(c)).map(failureName));
   const merged = checked.map((own): { review: CriterionReview; again: CriterionReview | null } => {
     const base = first.find((r) => r.criterionId === own.criterionId) ?? own;
     const found = second.find((r) => r.criterionId === own.criterionId);
+    const onTheWeaker = firstWeaker && base.result === 'pass' && first.includes(base) && (!found?.evidence || found.result === 'pending');
+    if (onTheWeaker) return { review: { ...base, result: 'pending', testedVersion: null, reviewer: 'person' }, again: null };
     if (!found?.evidence) return { review: base, again: null };
     if (base.result === 'fail') return { review: found.result === 'fail' ? failedTwice(base, found) : base, again: null };
     const said: CriterionReview = { ...found, evidence: { ...found.evidence, args: { ...found.evidence.args, look: 'second' } } };

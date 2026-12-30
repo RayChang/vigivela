@@ -29,7 +29,7 @@ import type { CallRecorder, RejectedAnswer, ExecutorAdapter, ExecutorChild, Exec
 import type { UsePage } from './page-tools.ts';
 import { answerTo, checkTool, controlOptions, openingLines, pageTools, TOOL_LIMIT_VARIABLE, toolsTaken, type ServedTool } from './claude-control.ts';
 import { NO_OWN_LOGIN } from './claude-login.ts';
-import { claudeTable, claudeWorkEfforts, lighterThan, lookChoices, weakerThanWork, type LookWish } from './looks.ts';
+import { claudeTable, claudeWorkEfforts, lighterThan, lookChoices, strongerThan, weakerThanWork, type LookWish } from './looks.ts';
 import { masked, maskedError } from './masking.ts';
 import { count as factCount, readModels, type UsageFacts } from './usage-facts.ts';
 import {
@@ -512,6 +512,8 @@ export interface ClaudeCodeSettings {
   planningModel?: string | null;
   // The owner lets a lighter model do clear work: `lighter()` makes its adapter.
   lighterWork?: true;
+  // The owner lets a stronger model do large work: `stronger()` makes its adapter.
+  strongerWork?: true;
   // Set where the model above is named for a part of the order (a second look, the planning, the work in place of the usual one): it is asked for and no
   // other is taken in its place, with this effort.
   named?: { effort: string | null };
@@ -817,7 +819,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
       }
       return this.correct(request, tools, signal, ready, renew, schema, refusal, clock);
     }
-    const answered = readAnswer(started.exit, request, ready.source, this.settings.budget);
+    const answered = readAnswer(started.exit, request, ready.source, this.settings.budget, this.settings.named !== undefined);
     if (answered.kind === 'unavailable' && answered.reason === 'login') return (await this.afterLoginFailure(answered, renew, ready)).response as ExecutorResponse;
     return answered;
   }
@@ -850,7 +852,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     const result = resultOf(started.exit);
     if ('kind' in result) return withFirst(withEntry(result as Failed, unfinished({ ...usageOf({}, request, ready.source), callId: correctionId }, 'no_result')));
     const entry: UsageEntry = { ...usageOf(result, request, ready.source), callId: correctionId };
-    const failed = failedResult(result, [entry], ready.source, started.exit);
+    const failed = failedResult(result, [entry], ready.source, started.exit, this.settings.named !== undefined);
     if (failed !== null) {
       if (failed.kind === 'unavailable' && failed.reason === 'login') return withFirst((await this.afterLoginFailure(failed, renew, ready)).response);
       return withFirst(failed);
@@ -949,7 +951,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
       const started = await this.start(spawn, argv, { text: commandsPrompt(request), kept: commandsPrompt(keptRequest(request)), record: tools.record }, first.program, signal, clock);
       if ('refused' in started) return started.refused;
       if ('stopped' in started) return withEntry(started.stopped, unfinished(roleUsageOf({}, request, first.source, run), endOfStop(started)));
-      let named = readCommandsAnswer(started.exit, request, first.source, run, report);
+      let named = readCommandsAnswer(started.exit, request, first.source, run, report, this.settings.named !== undefined);
       if ('refused' in named) {
         const again = await this.correctRole(request, tools, signal, renew, JUDGE_COMMANDS_SCHEMA, named, `${run}:correction`, clock, (answer) => {
           parseJudgeCommands(answer, new Set(request.criteria.map((c) => c.criterionId)));
@@ -998,7 +1000,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     if ('refused' in started) return { ...started.refused, usage: [...usage] };
     // The first run's entry stays: the stopped run's is added to it, not put in its place.
     if ('stopped' in started) return { ...started.stopped, usage: [...usage, unfinished(roleUsageOf({}, request, second.source, run), endOfStop(started))] };
-    const read = readRoleAnswer(started.exit, request, second.source, run, report);
+    const read = readRoleAnswer(started.exit, request, second.source, run, report, this.settings.named !== undefined);
     const answered = ('refused' in read ? await this.roleAgain(request, tools, signal, renew, read, `${run}:correction`, clock) : read) as JudgeResponse;
     // A login refused in the correction run was renewed there.
     if (!('refused' in read) && answered.kind === 'unavailable' && answered.reason === 'login') {
@@ -1013,7 +1015,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
 
   // The same program asked for a model that is named, for a part of the order.
   private another(model: string): ClaudeCodeExecutor {
-    const { planningModel: _planning, lighterWork: _lighter, ...settings } = this.settings;
+    const { planningModel: _planning, lighterWork: _lighter, strongerWork: _stronger, ...settings } = this.settings;
     const made = this.others.get(model) ?? new ClaudeCodeExecutor({ ...settings, model, named: { effort: null } }, this.probe, this.clock, this.env);
     this.others.set(model, made);
     return made;
@@ -1026,6 +1028,12 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
 
   lighter(usual: readonly string[]): Promise<ExecutorAdapter | null> {
     const model = this.settings.lighterWork ? lighterThan(this.settings.model === null ? usual : [this.settings.model], claudeTable({ mayFable: false })) : null;
+    return Promise.resolve(model === null ? null : this.another(model));
+  }
+
+  // The switch is the owner's word for Fable, for the work: the looks are looked up as they are without it.
+  stronger(usual: readonly string[]): Promise<ExecutorAdapter | null> {
+    const model = this.settings.strongerWork ? strongerThan(this.settings.model === null ? usual : [this.settings.model], claudeTable({ mayFable: true })) : null;
     return Promise.resolve(model === null ? null : this.another(model));
   }
 
@@ -1058,7 +1066,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     const started = await this.start((a, o) => tools.spawn(a, o), argv, { text: rolePrompt(request), kept: rolePrompt(keptRequest(request)), record: tools.record }, ready.program, signal, clock);
     if ('refused' in started) return started.refused;
     if ('stopped' in started) return withEntry(started.stopped, unfinished(roleUsageOf({}, request, ready.source, 1), endOfStop(started)));
-    const answered = readRoleAnswer(started.exit, request, ready.source, 1, (entry) => tools.reportUsage(entry));
+    const answered = readRoleAnswer(started.exit, request, ready.source, 1, (entry) => tools.reportUsage(entry), this.settings.named !== undefined);
     if ('refused' in answered) return this.roleAgain(request, tools, signal, renew, answered, '1:correction', clock);
     if (answered.kind === 'unavailable' && answered.reason === 'login') return (await this.afterLoginFailure(answered, renew, ready)).response as RoleResponse;
     return answered;
@@ -1109,7 +1117,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     const entry = named(roleUsageOf(result, request, ready.source, 1));
     tools.reportUsage(entry);
     const usage = [first.entry, entry];
-    const failed = failedResult(result, [entry], ready.source, started.exit);
+    const failed = failedResult(result, [entry], ready.source, started.exit, this.settings.named !== undefined);
     if (failed !== null) {
       const ended = failed.kind === 'unavailable' && failed.reason === 'login' ? ((await this.afterLoginFailure(failed, renew, ready)).response as Failed) : failed;
       return { ...ended, usage: [first.entry, ...ended.usage] };
@@ -1372,6 +1380,21 @@ function isRefusingEvent(event: Record<string, unknown>): boolean {
 // or null where it does not pass by itself (the account must buy credits). The time is the last refusing event's
 // `resetsAt`, seconds since 1970; it is not judged here. A missing, odd or cut-off event gives no time and never fails.
 function limitPasses(exit: Exit | null): { until: string | null } | null {
+  const event = refusingEvent(exit);
+  if (event === null) return { until: null };
+  if (asksForCredits(event)) return null;
+  const at = (event.rate_limit_info as Record<string, unknown>).resetsAt;
+  if (typeof at !== 'number' || !Number.isFinite(at)) return { until: null };
+  const date = new Date(at * 1000);
+  // A year beyond four digits has no plain ISO form: not a time of a limit.
+  return { until: Number.isNaN(date.getTime()) || date.getUTCFullYear() > 9999 ? null : date.toISOString() };
+}
+
+// Whether a refusing event says that the account must buy credits for the call.
+const asksForCredits = (event: Record<string, unknown>): boolean => (event.rate_limit_info as Record<string, unknown>).errorCode === 'credits_required' || event.errorCode === 'credits_required';
+
+// The last event of the stream that says a limit refused the call, or null.
+function refusingEvent(exit: Exit | null): Record<string, unknown> | null {
   let event: Record<string, unknown> | null = null;
   for (const text of exit === null ? [] : linesOf(exit)) {
     if (!text.includes('rate_limit_event')) continue;
@@ -1382,14 +1405,7 @@ function limitPasses(exit: Exit | null): { until: string | null } | null {
       // Cut off: skipped.
     }
   }
-  if (event === null) return { until: null };
-  const info = event.rate_limit_info as Record<string, unknown>;
-  if (info.errorCode === 'credits_required' || event.errorCode === 'credits_required') return null;
-  const at = info.resetsAt;
-  if (typeof at !== 'number' || !Number.isFinite(at)) return { until: null };
-  const date = new Date(at * 1000);
-  // A year beyond four digits has no plain ISO form: not a time of a limit.
-  return { until: Number.isNaN(date.getTime()) || date.getUTCFullYear() > 9999 ? null : date.toISOString() };
+  return event;
 }
 
 // The program's own words where the model it was asked for is not to be had: not known to it or the plan, or its own share of the plan used up.
@@ -1398,12 +1414,15 @@ export const modelNotOffered = (said: string): boolean =>
 
 // The failed call a result that says it failed is, with what the run used; null for a result that succeeded.
 // `source` is who pays, as the usage names it (null for a try-out, which nothing waits on): the limit of a subscription
-// passes by itself, and the spending limit of a key may need its owner.
-function failedResult(result: Record<string, unknown>, usage: UsageEntry[], source: string | null, exit: Exit | null = null): Failed | null {
+// passes by itself, and the spending limit of a key may need its owner. `named`: the call asked for a model that the owner
+// named for a part of the order alone, or lets do one. Where such a model asks for credits it is not to be had, whatever
+// words come with it; the usual model stays what it is.
+function failedResult(result: Record<string, unknown>, usage: UsageEntry[], source: string | null, exit: Exit | null = null, named = false): Failed | null {
   if (result.is_error !== true && result.subtype === 'success') return null;
   const said = short(maskedError(text(result.result) ?? (Array.isArray(result.errors) ? result.errors.filter((e) => typeof e === 'string').join(' ') : '')));
   const status = count(result.api_error_status);
-  const missing = modelNotOffered(said) ? { notOffered: true as const } : {};
+  const event = named ? refusingEvent(exit) : null;
+  const missing = modelNotOffered(said) || (event !== null && asksForCredits(event)) ? { notOffered: true as const } : {};
   if (status === 429) {
     const passes = source?.startsWith(`${CLAUDE_CODE}:subscription:`) ? limitPasses(exit) : null;
     return { kind: 'unavailable', reason: 'quota', detail: `Claude Code reports that its usage limit is reached${said ? `: ${said}` : '.'}`, usage, ...(passes === null ? {} : { passes }), ...missing };
@@ -1416,11 +1435,11 @@ function failedResult(result: Record<string, unknown>, usage: UsageEntry[], sour
 // Turn what the program wrote into the adapter's response. Anything that is
 // not the agreed shape is a failed call with the reason, never a result.
 // `budget` is what a proposal is given where no agreement is in force yet.
-export function readAnswer(exit: Exit, request: ExecutorRequest, source: string, budget: Budget): ExecutorResponse {
+export function readAnswer(exit: Exit, request: ExecutorRequest, source: string, budget: Budget, named = false): ExecutorResponse {
   const result = resultOf(exit);
   if ('kind' in result) return withEntry(result as Failed, unfinished(usageOf({}, request, source), 'no_result'));
   const usage = [usageOf(result, request, source)];
-  const failed = failedResult(result, usage, source, exit);
+  const failed = failedResult(result, usage, source, exit, named);
   if (failed !== null) return failed;
   const answer = result.structured_output;
   if (!isRecord(answer)) return { kind: 'error', message: 'Claude Code finished without the structured answer it was asked for.', retryable: false, usage };
@@ -1435,7 +1454,7 @@ export function readAnswer(exit: Exit, request: ExecutorRequest, source: string,
 // The same for a role's run: the structured output is one JSON object, which goes to the service's parser
 // as the model API's answer does (the same step), with the usage of the run, which is the service's to
 // name whatever the agent wrote. `report` tells the service the usage as soon as it is known.
-export function readRoleAnswer(exit: Exit, request: RoleRequest, source: string, run: number, report: (entry: UsageEntry) => void): RoleResponse | RefusedAnswer {
+export function readRoleAnswer(exit: Exit, request: RoleRequest, source: string, run: number, report: (entry: UsageEntry) => void, named = false): RoleResponse | RefusedAnswer {
   const result = resultOf(exit);
   // A run that ended with no result leaves its entry in the usage the call returns, and is not reported: the service
   // records returned usage only where it is not itself stopping.
@@ -1443,7 +1462,7 @@ export function readRoleAnswer(exit: Exit, request: RoleRequest, source: string,
   const entry = roleUsageOf(result, request, source, run);
   report(entry);
   const usage = [entry];
-  const failed = failedResult(result, usage, source, exit);
+  const failed = failedResult(result, usage, source, exit, named);
   if (failed !== null) return failed;
   const answer = result.structured_output;
   if (!isRecord(answer)) return { kind: 'error', message: 'Claude Code finished without the structured answer it was asked for.', retryable: false, usage };
@@ -1459,13 +1478,13 @@ export function readRoleAnswer(exit: Exit, request: RoleRequest, source: string,
 // The same for the first run of a judgment: the commands the evaluator named, or the failed call that its not having
 // named any is. The usage is the service's to name, as for any run of a role. An answer out of shape (a kind only the
 // service gives, more than 20 commands, a criterion that was not asked about) fails the call.
-export function readCommandsAnswer(exit: Exit, request: JudgeRequest, source: string, run: number, report: (entry: UsageEntry) => void): JudgeCommand[] | Failed | RefusedAnswer {
+export function readCommandsAnswer(exit: Exit, request: JudgeRequest, source: string, run: number, report: (entry: UsageEntry) => void, named = false): JudgeCommand[] | Failed | RefusedAnswer {
   const result = resultOf(exit);
   if ('kind' in result) return withEntry(result as Failed, unfinished(roleUsageOf({}, request, source, run), 'no_result'));
   const entry = roleUsageOf(result, request, source, run);
   report(entry);
   const usage = [entry];
-  const failed = failedResult(result, usage, source, exit);
+  const failed = failedResult(result, usage, source, exit, named);
   if (failed !== null) return failed;
   const answer = result.structured_output;
   if (!isRecord(answer)) return { kind: 'error', message: 'Claude Code finished without the structured answer it was asked for.', retryable: false, usage };

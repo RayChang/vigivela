@@ -50,7 +50,7 @@ import { CANARY_VARIANTS, RENEWAL_EVENT_KIND, SCHEMA_VERSION, WORK_ORDER_FIELDS 
 import { isRunning, startChild, stopGroup, type ProcessRecord, type StartedChild } from '../executor/process.ts';
 import { takesLonger } from '../executor/adapter.ts';
 import { answeredBy, modelsOfWork, workToLookAt, type LookWish } from '../executor/looks.ts';
-import { higherThan, lighterEffort, nextStep, WORK_EFFORTS, type WorkEffort, type WorkStep as EffortStep } from './steps.ts';
+import { hasHigherStep, lighterEffort, nextStep, WORK_EFFORTS, type Stepped, type WorkEffort, type WorkStep as EffortStep } from './steps.ts';
 import { VigivelaError } from '../core/errors.ts';
 import type { OrderId, ProjectId } from '../core/ids.ts';
 import { newId } from '../core/ids.ts';
@@ -210,7 +210,7 @@ import type { Machine } from './why-failed.ts';
 import { evaluatorCriteria, failedBeside, findingsInProject, judgedReviews, judgeFailureSentence, judgeRequest, judgmentConclusion, leftToPerson, RUN_CAP, RUN_EMPTY, RUN_NOT_ALLOWED, RUNS_PER_CALL, runSeconds, type CallRun, type JudgmentConclusion } from './judging.ts';
 import { SHIPPED_DIGEST } from './shipped-cases.ts';
 import { evaluatorActor, Trials, type Evaluator, type RunAsked, type Standing } from './trials.ts';
-import { heldAmong, lookTwice, togetherOf, type Looker, type Looks } from './two-looks.ts';
+import { heldAmong, lookTwice, togetherOf, WEAKER_LOOK, type Looker, type Looks } from './two-looks.ts';
 import { readChecksFile } from '../project/checks-file.ts';
 import { isE2e } from '../project/find-e2e.ts';
 import { checkEnvironment, OUTPUT_TAIL_CHARS, runCommand, type CommandResult } from './command.ts';
@@ -2638,11 +2638,19 @@ export class Engine {
       const { documents, versions } = this.contextFor(row.projectId, filesOf(this.db, row));
       const workers = [`${executor.name}@${process.pid}`];
       if (this.faults.has('race_second_worker')) workers.push(`${executor.name}@${process.pid}/second`);
-      // Who does this attempt: a lighter model that has its one try at clear work, else the usual one.
+      // Who does this attempt: a lighter model that has its one try at clear work, else the one whose step it is, the usual
+      // model or a stronger one. From the attempts before this one, so it is taken before the claim inserts it: a claim made
+      // on a state that changed meanwhile is refused.
       const lighter = await this.lighterFor(row, executor);
-      if (lighter) await this.prepared(lighter);
-      const by = lighter ?? executor;
-      const levels = lighter ? ((await lighter.workEfforts?.([])) ?? WORK_EFFORTS) : await this.workLevels(row, executor);
+      let by = lighter ?? executor;
+      let step: EffortStep;
+      if (lighter) step = { whose: 'lighter', effort: lighterEffort((await lighter.workEfforts?.([])) ?? WORK_EFFORTS) };
+      else {
+        const plan = await this.workPlan(row, executor);
+        step = this.stepFor(row, plan);
+        if (step.whose === 'stronger' && plan.stronger) by = plan.stronger.adapter;
+      }
+      if (by !== executor) await this.prepared(by);
       await Promise.all(
         workers.map(async (worker) => {
           // Let every contender see the same queued state before any of them claims.
@@ -2650,15 +2658,12 @@ export class Engine {
           let outcome: ClaimOutcome;
           try {
             outcome = transaction(this.db, () => {
-              // From the attempts before this one, so it is taken before the claim inserts it.
-              const step = lighter ? { whose: 'lighter' as const, effort: lighterEffort(levels) } : this.stepFor(row, levels);
               const claimed = claimStep(this.db, { orderId: row.orderId, expectedVersion: row.stateVersion, worker, executor: by, contextVersions: versions }, this.now());
               // The claim inserts the attempt; what it runs under goes with it.
               if (claimed.kind !== 'claimed') return claimed;
               recordAttemptCircumstances(this.db, claimed.attempt.attemptId, this.attemptCircumstances(by, row.projectId));
-              const meantFor = step?.whose ?? 'usual';
-              recordAttemptStep(this.db, claimed.attempt.attemptId, meantFor, step?.effort ?? null);
-              return { ...claimed, attempt: { ...claimed.attempt, meantFor, effort: step?.effort ?? null } };
+              recordAttemptStep(this.db, claimed.attempt.attemptId, step.whose, step.effort);
+              return { ...claimed, attempt: { ...claimed.attempt, meantFor: step.whose, effort: step.effort } };
             });
           } catch (error) {
             // Another worker claimed the step first: this one runs nothing.
@@ -2823,7 +2828,21 @@ export class Engine {
 
   // The models that the calls of an order reported where the usual one was asked.
   private usualReported(row: Pick<OrderRow, 'orderId'>, executor: ExecutorAdapter): string[] {
-    return modelsOfWork(listAttemptsAsMade(this.db, row.orderId).filter((a) => a.meantFor !== 'lighter'), executor.planner?.() != null);
+    return modelsOfWork(listAttemptsAsMade(this.db, row.orderId).filter((a) => a.meantFor !== 'lighter' && a.meantFor !== 'stronger'), executor.planner?.() != null);
+  }
+
+  // What the step of an order's next attempt is worked out from, beside its attempts: the levels of the usual model, the
+  // stronger one that may work it with its levels, and whether its work is large. No stronger one where the owner does not
+  // allow it, there is none above the usual one, or it was not to be had in this order.
+  private async workPlan(row: Pick<OrderRow, 'orderId' | 'projectId' | 'revision'>, executor: ExecutorAdapter | null = this.executorFor(row.projectId)): Promise<WorkPlan> {
+    const large = getRevision(this.db, row.orderId, row.revision)?.workOrder.workKind?.kind === 'large';
+    const adapter = executor?.stronger && !this.strongerEnded(row.orderId) ? await executor.stronger(this.usualReported(row, executor)) : null;
+    const usual = await this.workLevels(row, executor);
+    return { usual, stronger: adapter && { adapter, levels: (await adapter.workEfforts?.([])) ?? WORK_EFFORTS }, large };
+  }
+
+  private strongerEnded(orderId: string): boolean {
+    return otherModelsEnded(listEvents(this.db, orderId)).some((e) => e.use === 'stronger');
   }
 
   // The lighter model that does the next attempt at an order, or null: the work is clear, the owner allows it, and its one
@@ -2861,23 +2880,23 @@ export class Engine {
     if (last) this.noteEndOfTry(row, last, 'Its result was sent back.');
   }
 
-  // The attempts at the work of an order that the usual model made, oldest first.
-  private usualAttempts(orderId: string): AttemptRow[] {
-    return listOrderAttempts(this.db, orderId, 'execute').filter((a) => a.meantFor !== 'lighter');
-  }
-
   // The reviews that the caps of the work loop count: not the one that ended a lighter model's try.
   private countedReviews(orderId: string): Review[] {
-    const tried = new Set(otherModelsEnded(listEvents(this.db, orderId)).map((e) => e.attemptId));
+    const tried = new Set(otherModelsEnded(listEvents(this.db, orderId)).flatMap((e) => (e.use === 'lighter' ? [e.attemptId] : [])));
     const left = listOrderAttempts(this.db, orderId, 'execute').filter((a) => tried.has(a.attemptId));
     return listReviews(this.db, orderId).filter((r) => !left.some((a) => a.revision === r.revision && a.number === r.candidate));
   }
 
-  // The step of the usual model's next attempt at an order.
-  private stepFor(row: Pick<OrderRow, 'orderId'>, levels: readonly WorkEffort[]): EffortStep | null {
-    const attempts = this.usualAttempts(row.orderId);
+  // The attempts that the steps of an order are counted from: not those of a lighter model, nor one whose model was not to be
+  // had.
+  private steppedAttempts(orderId: string): AttemptRow[] {
+    return listOrderAttempts(this.db, orderId, 'execute').filter((a) => a.meantFor !== 'lighter' && !lacksModel(a.response));
+  }
+
+  private stepFor(row: Pick<OrderRow, 'orderId'>, { usual, stronger, large }: WorkPlan): EffortStep {
+    const attempts = this.steppedAttempts(row.orderId);
     const last = attempts.at(-1);
-    return nextStep(attempts, last !== undefined && this.cameBack(row.orderId, last), levels);
+    return nextStep(stepped(attempts), last !== undefined && this.cameBack(row.orderId, last), usual, stronger?.levels ?? null, large);
   }
 
   // Whether the result of an attempt was sent back: its review failed, or a person returned it.
@@ -3648,12 +3667,12 @@ export class Engine {
           break;
         case 'unavailable':
           endActiveClaim(this.db, row.orderId, 'released', now);
-          if (this.lighterNotToBeHad(row, attempt, response, response.detail, now)) break;
+          if (this.lighterNotToBeHad(row, attempt, response, response.detail, now) || this.strongerNotToBeHad(row, attempt, response, response.detail, now)) break;
           this.waitForExecutor(row, attempt, response.reason, response.detail, 'execute', now, response.hold === true, passingOf(response));
           break;
         case 'error':
           endActiveClaim(this.db, row.orderId, 'released', now);
-          if (this.lighterNotToBeHad(row, attempt, response, response.message, now)) break;
+          if (this.lighterNotToBeHad(row, attempt, response, response.message, now) || this.strongerNotToBeHad(row, attempt, response, response.message, now)) break;
           if (attempt.refusals?.ended) this.blockAfterRefusals(row, attempt, attempt.refusals, now);
           else this.failedCall(row, attempt, response.message, response.retryable, 'execute', now);
           break;
@@ -3668,6 +3687,18 @@ export class Engine {
     const end = lacksModel(response) ? this.endOfTry(attempt, `The lighter model is not to be had: ${detail}`, true) : null;
     if (end) this.queueAgain(row, end, now);
     return end !== null;
+  }
+
+  // The stronger model was not to be had, which only its refusal says. Nothing failed, and the usual model is what the owner
+  // agreed to: it goes on with the order at once, whoever has the `resume` gate, and the call uses no attempt. Call inside
+  // transaction().
+  private strongerNotToBeHad(row: OrderRow, attempt: AttemptRow, response: ExecutorResponse, detail: string, now: string): boolean {
+    if (attempt.meantFor !== 'stronger' || !lacksModel(response)) return false;
+    const model = attemptModel(this.db, attempt.attemptId) ?? answeredBy(response.usage);
+    const why = `The stronger model is not to be had: ${detail}`;
+    this.log(`order ${row.orderId}: the stronger model ${model ?? ''} is not to be had: the usual model goes on`);
+    this.queueAgain(row, { kind: 'other_model_ended', reason: `${why} The usual model goes on with the order.`, payload: { use: 'stronger', model, reason: why, callId: attempt.attemptId } }, now);
+    return true;
   }
 
   private queueAgain(row: OrderRow, why: { kind: string; reason: string; payload: object }, now: string): void {
@@ -4193,7 +4224,9 @@ export class Engine {
     const twice = judged ? null : this.deliversByItself(row) ? await this.judgeTwice(row, attempt, revision.workOrder, root, artifacts, checks) : null;
     const judging = judged || twice ? null : await this.judgeReview(row, attempt, revision.workOrder, root, artifacts, checks);
     // Whether a failure the last review had too stops the order follows from whether a higher step is left to take.
-    const levels = this.rules(row.projectId)?.limits.noProgress === 'last_step' ? await this.workLevels(row) : [];
+    const plan = this.rules(row.projectId)?.limits.noProgress === 'last_step' ? await this.workPlan(row) : null;
+    // A look by a model weaker than the work accepts nothing by itself.
+    const weaker = judging ? await this.weakerThanTheWork(row, judging.rules) : null;
     let again = false;
     transaction(this.db, () => {
       const current = loadOrder(this.db, row.orderId);
@@ -4225,7 +4258,7 @@ export class Engine {
           return;
         }
       }
-      const judgment = judging ? this.judgment(judging, revision.workOrder, checks.criteria, artifacts, now) : null;
+      const judgment = judging && weaker ? this.judgment(judging, revision.workOrder, checks.criteria, artifacts, weaker, now) : null;
       let concluded = false;
       const rulesNow = this.rules(row.projectId);
       const concludeTwice = (stateVersion: number): void => {
@@ -4254,7 +4287,7 @@ export class Engine {
       const failed = criteria.filter((c) => c.result === 'fail');
       const pending = criteria.filter((c) => c.result === 'pending');
       // Where the owner is not asked, a point that stays open is handed over as one; a result nobody fit looked at is not.
-      const asks = judged ? false : twice ? twice.asks : pending.length > 0;
+      const asks = judged ? false : twice ? twice.asks : pending.length > 0 || judgment?.tooWeak === true;
       const unseen = twice?.asks ? ` ${twice.conclusion.reason}` : '';
       const grant = activeAuthorization(this.db, row.orderId, row.revision);
       const payload = { reviewId: review.reviewId, passed, total: review.total };
@@ -4326,8 +4359,7 @@ export class Engine {
         const rules = this.rules(row.projectId);
         // An attempt the owner gave the order comes with its review.
         const given = listEvents(this.db, row.orderId).reduce((sum, e) => sum + givenAttempts(e), 0);
-        const next = nextStep([attempt], true, levels);
-        const higherStep = next !== null && higherThan(next.effort, attempt.effort ?? 'medium');
+        const higherStep = plan !== null && hasHigherStep(stepped(this.steppedAttempts(row.orderId)), plan.usual, plan.stronger?.levels ?? null, plan.large);
         const stop = rules ? reviewStop(this.countedReviews(row.orderId), { ...rules.limits, reviewRounds: rules.limits.reviewRounds + given }, higherStep) : null;
         if (limits.exhausted) {
           scopeBlock(`Review ${sequence} failed with these changes left out. No attempt is left to try another way.`);
@@ -5075,6 +5107,14 @@ export class Engine {
     return { projectId, policyDigest: rules.digest, acceptedAt: latestPolicySet(this.db, projectId)?.acceptedAt ?? '' };
   }
 
+  // Whether an answer of a model is weaker than the work of an order, as the evaluator tells models apart. The work is the
+  // strongest model that any attempt at it reported; a draft is no work. What is not known is not weaker.
+  private async weakerThanTheWork(row: Pick<OrderRow, 'orderId' | 'projectId'>, rules: Rules): Promise<(answered: string | null) => boolean> {
+    const work = modelsOfWork(listOrderAttempts(this.db, row.orderId, 'execute'), false);
+    const looks = work.length > 0 ? await (this.executorFor(row.projectId) as Evaluator | null)?.looks?.({ work, named: rules.acceptance.secondLookModel }) : undefined;
+    return looks ? looks.weaker : () => false;
+  }
+
   // The ways to look a second time at what the models `work` did, in the order they are tried.
   private async secondLookers(evaluator: Evaluator, work: readonly string[], rules: Rules, asked: NonNullable<LookWish['asked']>): Promise<Looker[]> {
     const looks = await evaluator.looks?.({ work, named: rules.acceptance.secondLookModel, asked });
@@ -5138,8 +5178,10 @@ export class Engine {
         oneCall: evaluator.oneCall === true,
       }),
     };
+    const weakerThanTheWork = await this.weakerThanTheWork(row, rules);
     return lookTwice({
       together: looks.together,
+      weakerThanTheWork,
       workOrder,
       checked: checks.criteria,
       hides: this.hides(row.projectId),
@@ -5214,15 +5256,20 @@ export class Engine {
     workOrder: WorkOrder,
     checked: readonly CriterionReview[],
     artifacts: ArtifactRef[],
+    weakerThanTheWork: (answered: string | null) => boolean,
     now: string,
-  ): { criteria: CriterionReview[] | null; conclusion: JudgmentConclusion; failure: string | null } {
+  ): { criteria: CriterionReview[] | null; conclusion: JudgmentConclusion; failure: string | null; tooWeak?: true } {
     const { call, mode } = judging;
     markRoleCallApplied(this.db, call.callId, now);
     const response = call.response as JudgeResponse | null;
     if (response?.kind === 'verdicts') {
       const { reviews, judged } = this.reviewsOf(call, response, roleActor('judge', call.executor, call.model), artifacts, now);
       // The criteria the evaluator judged take its results; every other keeps what the checks gave.
-      return { criteria: mode === 'auto' ? checked.map((c) => reviews.find((r) => r.criterionId === c.criterionId) ?? c) : null, conclusion: judgmentConclusion(judged, leftToPerson(workOrder)), failure: null };
+      const criteria = mode === 'auto' ? checked.map((c) => reviews.find((r) => r.criterionId === c.criterionId) ?? c) : null;
+      const conclusion = judgmentConclusion(judged, leftToPerson(workOrder));
+      if (conclusion.verdict !== 'allow' || !weakerThanTheWork(answeredBy(response.usage))) return { criteria, conclusion, failure: null };
+      const why = `${WEAKER_LOOK}, so a person decides.`;
+      return { criteria, conclusion: { verdict: 'escalate', reason: why }, failure: mode === 'auto' ? why : null, ...(mode === 'auto' ? { tooWeak: true as const } : {}) };
     }
     const sentence = response ? judgeFailureSentence(response) : 'The evaluator gave no usable answer (the call has no answer on record).';
     return { criteria: null, conclusion: { verdict: 'escalate', reason: sentence }, failure: mode === 'auto' ? sentence : null };
@@ -8049,6 +8096,15 @@ function agreed(workOrder: WorkOrder, field: WorkOrderField): unknown {
   if (field === 'doNotTouch') return [...(workOrder.doNotTouch ?? [])].sort();
   if (field !== 'criteria') return workOrder[field] ?? null;
   return workOrder.criteria.map(asAgreed);
+}
+
+// The attempts as the steps are counted from them.
+const stepped = (attempts: readonly AttemptRow[]): Stepped[] => attempts.map((a) => ({ whose: a.meantFor, effort: a.effort }));
+
+interface WorkPlan {
+  usual: readonly WorkEffort[];
+  stronger: { adapter: ExecutorAdapter; levels: readonly WorkEffort[] } | null;
+  large: boolean;
 }
 
 const kindOf = (workKind: WorkKind | undefined): Pick<WorkOrder, 'workKind'> => (workKind ? { workKind } : {});

@@ -1,6 +1,6 @@
 // Words a person reads for what the records hold: the service's sentences and the command line use the same ones.
 import { WORK_EFFORTS, type HowFar, type WorkEffort } from './contracts.ts';
-import type { Brief, ChangedScript, DashboardView, HostingService, OrderView, ProjectRemote, StalePackages, ModelNotToBeHad, TestsOfResult, WorkKind, WorkedBy } from './contracts.ts';
+import type { Brief, ChangedScript, DashboardView, HostingService, OrderView, ProjectRemote, StalePackages, ModelNotToBeHad, TestsOfResult, WorkKind, WorkedBy, LargeWork, IdleSwitch } from './contracts.ts';
 
 // An executor by the name a person knows it by. Where a person is to type the name, it stays as it is stored.
 export const executorName = (executor: string): string => (executor === 'claude-code' ? 'Claude Code' : executor === 'model-api' ? 'the model API' : executor === 'codex-cli' ? 'Codex CLI' : executor);
@@ -79,6 +79,7 @@ const NOT_RUN: Record<'en' | 'zh', Record<TestsOfResult['notRun'][number]['why']
 };
 
 export function notToBeHadWords({ use, model }: ModelNotToBeHad, language: 'en' | 'zh'): string {
+  if (use === 'stronger') return language === 'zh' ? `較強的模型 ${model} 用不了，改由平常的模型做。` : `The stronger model ${model} was not to be had, so the usual model did the work.`;
   if (use === 'lighter') return language === 'zh' ? `較輕的模型 ${model} 用不了，改由平常的模型做。` : `The lighter model ${model} was not to be had, so the usual model did the work.`;
   return language === 'zh'
     ? `指定用來規劃的模型 ${model} 用不了，改用平常的模型。`
@@ -122,27 +123,48 @@ const KIND_WORDS: Record<'en' | 'zh', Record<WorkKind['kind'], string>> = {
 };
 export const kindWords = ({ kind }: WorkKind, language: 'en' | 'zh'): string => KIND_WORDS[language][kind];
 
+// Who works a large order, told with its kind.
+export function largeWords({ by, why }: LargeWork, language: 'en' | 'zh'): string {
+  if (by === 'stronger') return language === 'zh' ? '由較強的模型做' : 'a stronger model does it';
+  if (why === 'not_to_be_had') return language === 'zh' ? '由平常的模型做，因為較強的模型用不了' : 'the usual model does it: the stronger one was not to be had';
+  if (why === 'none_above') return language === 'zh' ? '由平常的模型做，沒有更強的可用' : 'the usual model does it: there is no stronger one';
+  if (why === undefined) return language === 'zh' ? '由平常的模型做' : 'the usual model does it';
+  return language === 'zh' ? '由平常的模型做；可以在專案設定開啟，改由較強的模型做（--stronger-work）' : 'the usual model does it; you can allow a stronger one (--stronger-work)';
+}
+
+// What is said of a switch for another model than the usual one that does nothing as the choice stands.
+export function idleWords(which: 'lighter' | 'stronger', why: IdleSwitch, model: string | null): string {
+  if (why === 'none_below') return `--lighter-work does nothing with the model ${model}: there is no model below it that may do the work.`;
+  if (why === 'none_above') return `--stronger-work does nothing with the model ${model}: there is none above it.`;
+  if (which === 'lighter') return '--lighter-work does nothing until the usual model is named (--model): the planning has a model of its own, so nothing tells which it is.';
+  return '--stronger-work cannot act until it is known which model the usual one is, since the planning has a model of its own: name it with --model. Until a call of the work has shown it, the usual model does every order.';
+}
+
 export function workedWords({ model, whose, attempts, effort }: WorkedBy, language: 'en' | 'zh'): string {
   if (language === 'zh') return `${model ?? 'AI 自己選的模型'}${whose === 'lighter' ? '（較輕的模型）' : whose === 'stronger' ? '（較強的模型）' : ''}：做了 ${attempts} 次${effort === null ? '' : `，推理強度${attempts > 1 ? '最高到' : ''}「${EFFORT_ZH[effort]}」`}`;
   return `${model ?? "the agent's own choice of model"}${whose === 'usual' ? '' : ` (a ${whose} model)`}: ${attempts} attempt${attempts === 1 ? '' : 's'}${effort === null ? '' : `, ${attempts > 1 ? 'up to ' : 'at '}${EFFORT_WORDS[effort]} effort`}`;
 }
 
 // What an owner can do where an order does not get as far as it could: accept rules that give it the rounds and do not
-// stop it early, name a higher number of attempts.
-export const forMore = ({ attempts, rounds, mayStopEarlier }: HowFar): { rules: boolean; attempts: boolean } => ({
-  rules: (rounds !== null && rounds < WORK_EFFORTS.length) || mayStopEarlier,
-  attempts: attempts < WORK_EFFORTS.length,
+// stop it early, name a higher number of attempts. Where a stronger model may take over, the whole way has one step more.
+const wholeWay = ({ stronger }: HowFar): number => WORK_EFFORTS.length + (stronger === undefined ? 0 : 1);
+export const forMore = (reach: HowFar): { rules: boolean; attempts: boolean; whole: number } => ({
+  rules: (reach.rounds !== null && reach.rounds < wholeWay(reach)) || reach.mayStopEarlier,
+  attempts: reach.attempts < wholeWay(reach),
+  whole: wholeWay(reach),
 });
 
 // How far an order gets with the numbers in force, and what to do for more.
 export function howFarWords(reach: HowFar): string {
-  const { attempts, rounds, effort, mayStopEarlier } = reach;
+  const { attempts, rounds, effort, mayStopEarlier, stronger } = reach;
   const counted = `${attempts} attempt(s)${rounds === null ? '' : ` and ${rounds} round(s) of review`}`;
   const early = mayStopEarlier ? ', and it can stop before that where two reviews in a row fail the same points' : '';
+  const beyond = stronger === true ? ' and after that to a stronger model' : '';
+  const not = stronger === false ? ' It does not get to a stronger model.' : '';
   const need = forMore(reach);
   const more = [
     ...(need.rules ? ['accept rules that let it take every step (vigivela policy)'] : []),
-    ...(need.attempts ? [`name a higher number of attempts (vigivela config executor <name> --max-attempts ${WORK_EFFORTS.length} or more)`] : []),
+    ...(need.attempts ? [`name a higher number of attempts (vigivela config executor <name> --max-attempts ${need.whole} or more)`] : []),
   ];
-  return `With ${counted}, an order gets up to ${EFFORT_WORDS[effort]} effort${early}.${more.length === 0 ? '' : ` For more: ${more.join(', and ')}.`}`;
+  return `With ${counted}, an order gets up to ${EFFORT_WORDS[effort]} effort${beyond}${early}.${not}${more.length === 0 ? '' : ` For more: ${more.join(', and ')}.`}`;
 }

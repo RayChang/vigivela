@@ -66,6 +66,7 @@ function rowsOf(settings: ProjectSettings, plan: SettingsPlan, language: Languag
     attempts: () => ({ was: field('attempts', plan.was.attempts), now: field('attempts', plan.fields.attempts) }),
     minutes: () => ({ was: field('minutes', plan.was.minutes), now: field('minutes', plan.fields.minutes) }),
     lighterWork: () => ({ was: executor === null ? null : own.lighterWorkShort[plan.switches.lighterWork ? 'no' : 'yes'], now: own.lighterWorkShort[plan.switches.lighterWork ? 'yes' : 'no'] }),
+    strongerWork: () => ({ was: executor === null ? null : own.strongerWorkShort[plan.switches.strongerWork ? 'no' : 'yes'], now: own.strongerWorkShort[plan.switches.strongerWork ? 'yes' : 'no'] }),
     tokens: () => ({ was: null, now: plan.tokens === null ? rows.none : tokensSaid(plan.tokens, language) }),
     alone: () => ({ was: plan.alone ? rows.aloneShort.no : rows.aloneShort.yes, now: plan.alone ? rows.aloneShort.yes : rows.aloneShort.no }),
   };

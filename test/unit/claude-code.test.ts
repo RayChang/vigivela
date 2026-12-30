@@ -1204,6 +1204,11 @@ test('each run of a judging role has its own renewal: a judgment that may run co
   // A lighter model for clear work only where the owner allows it, by the model that is named or, where none is, was reported.
   const lighterOf = async (settings: object, reported: string[] = []): Promise<string | null | undefined> => (await new ClaudeCodeExecutor({ ...SETTINGS, ...settings }, async () => READY).lighter(reported))?.model;
   assert.deepEqual([await lighterOf({ model: 'opus' }), await lighterOf({ model: 'opus', lighterWork: true }), await lighterOf({ lighterWork: true }, ['claude-opus-5-6']), await lighterOf({ lighterWork: true })], [undefined, 'sonnet', 'sonnet', undefined]);
+  // A stronger one the same way. The switch is the owner's word for Fable, for the work: the looks are not given it.
+  const strongerOf = async (settings: object, reported: string[] = []): Promise<string | null | undefined> => (await new ClaudeCodeExecutor({ ...SETTINGS, ...settings }, async () => READY).stronger(reported))?.model;
+  assert.deepEqual([await strongerOf({ model: 'opus' }), await strongerOf({ model: 'opus', strongerWork: true }), await strongerOf({ strongerWork: true }, ['claude-sonnet-5-6']), await strongerOf({ strongerWork: true }), await strongerOf({ model: 'fable', strongerWork: true })], [undefined, 'fable', 'opus', undefined, undefined]);
+  const allowed = await new ClaudeCodeExecutor({ ...SETTINGS, model: 'opus', strongerWork: true, billingSource: 'subscription:max' }, async () => READY).looks({ work: ['claude-opus-5-6'], named: null });
+  assert.equal(allowed.list.some((l) => /fable/.test(l.adapter.model ?? '')), false);
   await planner?.run(request(), base.tools, new AbortController().signal);
   const planned = base.started.at(-1);
   assert.deepEqual([flag(planned?.argv ?? [], '--model'), planned?.argv.includes('--effort'), planned?.options?.environment], ['opus', false, { CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK: '1' }]);
@@ -1772,6 +1777,15 @@ test('a call refused at its limit gives the time the limit ends from the last re
   // Credits are to be bought: no time, and no wait.
   assert.equal(await passes([rejected({ resetsAt: 1_800_000_000, errorCode: 'credits_required' })]), null);
   assert.equal(await passes([{ type: 'rate_limit_event', errorCode: 'credits_required', rate_limit_info: { status: 'rejected', resetsAt: 1_800_000_000 } }]), null);
+  // For a model named for a part of the order alone, that is a model not to be had, whatever words come with it; the usual
+  // model stays what it is.
+  const lacking = (named: boolean, events: unknown[]): unknown => {
+    const exit = result({ is_error: true, api_error_status: 429, result: 'no' });
+    const got = readAnswer({ ...exit, stdout: [...events.map(line), exit.stdout].join('\n') }, request(), 'claude-code:subscription:max', BUDGET, named);
+    return got.kind === 'unavailable' && got.notOffered === true;
+  };
+  const credits = rejected({ errorCode: 'credits_required' });
+  assert.deepEqual([lacking(true, [credits]), lacking(false, [credits]), lacking(true, [rejected({ resetsAt: 1_800_000_000 })])], [true, false, false]);
   // A key's limit and a line that is not cut change nothing about who may wait.
   assert.equal(await passes([rejected({ resetsAt: 1_800_000_000 })], 'api_key:ANTHROPIC_API_KEY'), null);
   const plain = await refused([rejected({ resetsAt: 1_800_000_000 })], 'subscription:max', false);

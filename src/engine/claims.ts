@@ -48,14 +48,18 @@ const FREE_QUESTIONS = 3;
 // The execute attempts of an order, by whether each counts against the attempt limit. The limit holds across every
 // revision (an approved change does not reset it). Not counted: an attempt cut short by a restart and rerun, one that met
 // a used-up quota, one that asked for another agreement and handed nothing in, whatever became of the request, one that
-// ended in a question, whoever answers it, and the one that ended a lighter model's try.
-function countAttempts(db: Database, orderId: string): { used: number; refused: number; asked: number; questions: number; lighter: number } {
+// ended in a question, whoever answers it, the one that ended a lighter model's try, and one whose stronger model was not to
+// be had.
+function countAttempts(db: Database, orderId: string): { used: number; refused: number; asked: number; questions: number; lighter: number; stronger: number } {
   const events = listEvents(db, orderId);
-  const lighter = new Set(otherModelsEnded(events).map((e) => e.attemptId));
+  const ended = otherModelsEnded(events);
+  const lighter = new Set(ended.flatMap((e) => (e.use === 'lighter' ? [e.attemptId] : [])));
+  const stronger = new Set(ended.flatMap((e) => (e.use === 'stronger' ? [e.callId] : [])));
   const handedIn = new Set(events.flatMap((e) => (e.kind === 'submitted' ? [(e.payload as { attemptId?: string } | null)?.attemptId] : [])));
-  const n = { used: 0, refused: 0, asked: 0, questions: 0, lighter: 0 };
+  const n = { used: 0, refused: 0, asked: 0, questions: 0, lighter: 0, stronger: 0 };
   for (const a of listOrderAttempts(db, orderId, 'execute')) {
     if (lighter.has(a.attemptId)) n.lighter += 1;
+    else if (stronger.has(a.attemptId)) n.stronger += 1;
     else if (usesNoAttempt(a)) n.refused += a.outcome === 'interrupted' ? 0 : 1;
     else if (n.asked < FREE_REQUESTS && a.response?.kind === 'result' && a.response.proposal && !handedIn.has(a.attemptId)) n.asked += 1;
     else if (n.questions < FREE_QUESTIONS && a.response?.kind === 'needsDecision') n.questions += 1;
@@ -68,12 +72,13 @@ export const attemptsUsed = (db: Database, orderId: string): number => countAtte
 
 // Where the limit is told, so are the attempts that do not count.
 function notCounted(db: Database, orderId: string): string {
-  const { refused, asked, questions, lighter } = countAttempts(db, orderId);
+  const { refused, asked, questions, lighter, stronger } = countAttempts(db, orderId);
   return [
     refused === 0 ? '' : refused === 1 ? ' 1 try that a used-up quota refused is not counted.' : ` ${refused} tries that a used-up quota refused are not counted.`,
     asked === 0 ? '' : asked === 1 ? ' 1 request to change the agreement is not counted.' : ` ${asked} requests to change the agreement are not counted.`,
     questions === 0 ? '' : questions === 1 ? ' 1 question asked during work is not counted.' : ` ${questions} questions asked during work are not counted.`,
     lighter === 0 ? '' : ' The try of a lighter model is not counted.',
+    stronger === 0 ? '' : ' The call for a stronger model that was not to be had is not counted.',
   ].join('');
 }
 
