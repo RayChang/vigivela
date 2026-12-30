@@ -803,10 +803,10 @@ export type IdleSwitch = 'none_below' | 'none_above' | 'unnamed';
 
 // Which model works a large order, and why it is the usual one where it is: the owner has not allowed a stronger one, there
 // is none above the usual one, the stronger one was not to be had, or nothing told which the usual one is. No reason where the
-// record does not tell it.
+// record does not tell it. `if_offered`: a stronger one is to work it, and whether the account has one shows at its first attempt.
 export interface LargeWork {
   by: 'usual' | 'stronger';
-  why?: 'switch_off' | 'none_above' | 'not_to_be_had' | 'unnamed';
+  why?: 'switch_off' | 'none_above' | 'not_to_be_had' | 'unnamed' | 'if_offered';
 }
 
 // Who did the work of an order, in the order they did: consecutive attempts of one model in one entry.

@@ -26,12 +26,12 @@ export function workedBy(db: Database, orderId: string): WorkedBy[] {
 }
 
 // What is known of who works a large order. `worked`: the attempts that came to the work, oldest first; `showed`: its call
-// reported a model. `ended`: a stronger model was not to be had. `allowed`: the owner lets one work. `choice`: the one in force,
-// null where a test executor works every project.
+// reported a model. `ended`: a stronger model was not to be had. `allowed`: the owner lets one work; null where no agent is
+// chosen, so that nothing tells. `choice`: the one in force, null where there is none or a test executor works every project.
 export interface LargeFacts {
   worked: readonly { meantFor: AttemptRow['meantFor']; startedAt: string; showed: boolean }[];
   ended: boolean;
-  allowed: boolean;
+  allowed: boolean | null;
   choice: Pick<ExecutorChoice, 'executor' | 'model' | 'planningModel' | 'chosenAt'> | null;
   closed: boolean;
 }
@@ -47,7 +47,7 @@ export function whoWorksLarge({ worked, ended, allowed, choice, closed }: LargeF
   }
   if (ended) return usual('not_to_be_had');
   // Why the usual one worked it is only known while the choice is the one it worked under.
-  if (closed && last && choice !== null && choice.chosenAt > last.startedAt) return usual();
+  if (allowed === null || (closed && last && choice !== null && choice.chosenAt > last.startedAt)) return usual();
   if (!allowed) return usual('switch_off');
   const idle = choice && idleSwitch('stronger', choice.executor, choice.model, choice.planningModel);
   if (idle === 'none_above') return usual('none_above');
@@ -57,7 +57,8 @@ export function whoWorksLarge({ worked, ended, allowed, choice, closed }: LargeF
   if (!told(worked.length)) return usual('unnamed');
   // The usual one was asked although a stronger one was allowed and the usual one known: the agent has none to give.
   if (last && last.meantFor !== 'stronger' && choice !== null && last.startedAt >= choice.chosenAt && told(worked.length - 1)) return usual('none_above');
-  return { by: 'stronger' };
+  // Which models a Codex account has only the agent can tell, and the first attempt shows it.
+  return choice?.executor === 'codex-cli' && last?.meantFor !== 'stronger' ? { by: 'stronger', why: 'if_offered' } : { by: 'stronger' };
 }
 
 // The same from the record; nothing for an order whose work is not large.

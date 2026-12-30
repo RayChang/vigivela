@@ -980,12 +980,13 @@ export function orderView(ctx: ServiceContext, row: OrderRow): OrderView {
   };
 }
 
-// Who may do the large work of an order: the owner's choice, or the test executor that works every project.
+// Who may do the large work of an order: the owner's choice, or the test executor that works every project. Null where
+// neither is there.
 function largeChoice(ctx: ServiceContext, row: OrderRow): Parameters<typeof largeWork>[3] {
   const working = ctx.engine.executorFor(row.projectId);
   const choice = projectChoice(ctx.db, row.projectId);
   const chosen = choice !== null && choice.executor === working?.name;
-  return { allowed: chosen ? choice.strongerWork : working?.stronger !== undefined, choice: chosen ? choice : null, closed: row.state === 'closed' };
+  return { allowed: chosen ? choice.strongerWork : working ? working.stronger !== undefined : null, choice: chosen ? choice : null, closed: row.state === 'closed' };
 }
 
 export function statusOf(ctx: ServiceContext, row: OrderRow): OrderStatus {

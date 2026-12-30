@@ -294,7 +294,7 @@ function largeChoice(db: Database, projectId: OrderRow['projectId']): Parameters
   const row = latestExecutorChoice(db, projectId);
   const settings = row?.settings ?? null;
   return {
-    allowed: settings?.strongerWork === true,
+    allowed: row && settings === null ? null : settings?.strongerWork === true,
     choice: row && settings ? { executor: row.executor, model: settings.model, planningModel: settings.planningModel ?? null, chosenAt: row.chosenAt } : null,
     closed: true,
   };

@@ -125,6 +125,7 @@ export const kindWords = ({ kind }: WorkKind, language: 'en' | 'zh'): string => 
 
 // Who works a large order, told with its kind.
 export function largeWords({ by, why }: LargeWork, language: 'en' | 'zh'): string {
+  if (why === 'if_offered') return language === 'zh' ? '由較強的模型做，如果你的帳號有的話' : 'a stronger model does it, where your account has one';
   if (by === 'stronger') return language === 'zh' ? '由較強的模型做' : 'a stronger model does it';
   if (why === 'not_to_be_had') return language === 'zh' ? '由平常的模型做，因為較強的模型用不了' : 'the usual model does it: the stronger one was not to be had';
   if (why === 'none_above') return language === 'zh' ? '由平常的模型做，沒有更強的可用' : 'the usual model does it: there is no stronger one';

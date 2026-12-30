@@ -241,6 +241,9 @@ test('which model works a large order is told as the record and the choice have 
   assert.deepEqual([who({}), who({ allowed: false }), who({ ended: true }), who({ choice: null })], ['stronger', 'usual: switch_off', 'usual: not_to_be_had', 'stronger']);
   assert.deepEqual([who({ worked: [at('stronger')] }), who({ worked: [at('stronger')], choice: { ...chosen, model: 'fable' } })], ['stronger', 'usual: none_above'], 'the choice of now counts');
   assert.deepEqual([who({ worked: [at('usual')] }), who({ worked: [at('usual', '2026-01-01')] })], ['usual: none_above', 'stronger'], 'asked although a stronger one was allowed: there is none');
+  // Which models a Codex account has shows at the first attempt.
+  const codex = { ...chosen, executor: 'codex-cli', model: 'gpt-6-sol' };
+  assert.deepEqual([[], [at('stronger')], [at('usual')]].map((worked) => who({ worked, choice: codex })), ['stronger: if_offered', 'stronger', 'usual: none_above']);
   // No model is named and the planning has its own: the first call of the work shows which the usual one is.
   const unnamed = { ...chosen, model: null, planningModel: 'fable' };
   assert.deepEqual([[], [at('usual')], [at('usual', '2026-01-03', false)], [at('usual'), at('usual')]].map((worked) => who({ worked, choice: unnamed })), ['usual: unnamed', 'stronger', 'usual: unnamed', 'usual: none_above']);
@@ -248,6 +251,7 @@ test('which model works a large order is told as the record and the choice have 
   const closed = (facts: Partial<LargeFacts>): string => who({ closed: true, worked: [at('usual')], ...facts });
   assert.deepEqual([closed({ worked: [] }), closed({ worked: [at('usual'), at('stronger')] }), closed({ allowed: false }), closed({}), closed({ ended: true })], ['nobody', 'stronger', 'usual: switch_off', 'usual: none_above', 'usual: not_to_be_had']);
   assert.deepEqual([closed({ choice: unnamed }), closed({ worked: [at('usual', '2026-01-01')] }), closed({ worked: [at('usual', '2026-01-01')], allowed: false })], ['usual: unnamed', 'usual', 'usual']);
+  assert.equal(closed({ choice: null, allowed: null }), 'usual', 'no agent is chosen any more');
 });
 
 test('how far an order gets follows from the fewer of its attempts and rounds, and says what gives more', () => {
