@@ -1,9 +1,10 @@
 // The time budget (scripts/test-budget.ts) and the lock of the suite runner (scripts/test-suite.ts): the reader of the
 // junit report, the rules of test/budget.json, the verdict before and after the second look, the entry made from
-// measured runs, and the lock that keeps one whole suite at a time. Pure functions and temporary directories: no clock,
-// no sleep, no test run.
+// measured runs, the lock that keeps one whole suite at a time, and what a run left behind. Pure functions, temporary
+// directories and one idle process: no clock, no sleep, no test run.
 import { afterEach, expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,7 +24,7 @@ import {
   timings,
   TOO_MANY,
 } from '../../scripts/test-budget.ts';
-import { releaseLock, takeLock } from '../../scripts/test-suite.ts';
+import { leftBehind, releaseLock, takeLock } from '../../scripts/test-suite.ts';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -278,4 +279,18 @@ test('the measured times go to Bun in milliseconds, so that it starts the slow f
     version: 1,
     files: { 'test/a.test.ts': 1234, 'test/b.test.ts': 60710 },
   });
+});
+
+test.skipIf(process.platform !== 'linux')('a process is left behind once the directory of its test is gone, and not before', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vgv-left-'));
+  dirs.push(dir);
+  const child = spawn('sleep', ['60'], { cwd: dir, stdio: 'ignore' });
+  try {
+    const found = () => leftBehind().filter((one) => one.pid === child.pid).map((one) => one.command);
+    expect(found()).toEqual([]);
+    rmSync(dir, { recursive: true });
+    expect(found()).toEqual(['sleep 60']);
+  } finally {
+    child.kill('SIGKILL');
+  }
 });

@@ -3,9 +3,10 @@
 //
 // Only one whole suite runs on a machine at a time: the times mean nothing if two runs share it, and some drills would
 // disturb their twins. A lock file in dist/ holds the process of the run; a second run refuses to start beside it.
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { cpus, loadavg, platform } from 'node:os';
 import { join, resolve } from 'node:path';
+import { startToken } from '../src/executor/process.ts';
 import { type BudgetFile, machineKey, runCheck, timings } from './test-budget.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
@@ -76,6 +77,35 @@ function slowFirst(dist: string, machine: string): string[] {
   return [`--timings=${path}`];
 }
 
+export interface Leftover { pid: number; startToken: string; command: string }
+
+/**
+ * Processes that a test started and nobody ends any more: the directory of the test they run in is gone. In two weeks 1,202 of them had gathered on a Linux machine. They used no processor time, but the service looks
+ * at every process when it stops one, and a file of drills took 29.4 s in place of 25.1 s (2026-12-30). Linux only.
+ */
+export function leftBehind(): Leftover[] {
+  if (!existsSync('/proc/self/stat')) return [];
+  return readdirSync('/proc').flatMap((entry) => {
+    if (!/^\d+$/.test(entry)) return [];
+    try {
+      if (!/\/vgv-[^/]+(\/.*)? \(deleted\)$/.test(readlinkSync(`/proc/${entry}/cwd`))) return [];
+      const started = startToken(Number(entry));
+      if (started === null) return [];
+      return [{ pid: Number(entry), startToken: started, command: readFileSync(`/proc/${entry}/cmdline`, 'utf8').split('\0').join(' ').trim().slice(0, 160) }];
+    } catch {
+      return []; // It ended meanwhile, or is another user's.
+    }
+  });
+}
+
+// Those that this run left. What is on its way out gets a moment.
+async function leftByThisRun(before: readonly Leftover[]): Promise<Leftover[]> {
+  const known = new Set(before.map((one) => `${one.pid} ${one.startToken}`));
+  const now = (): Leftover[] => leftBehind().filter((one) => !known.has(`${one.pid} ${one.startToken}`));
+  for (let i = 0; i < 20 && now().length > 0; i++) await Bun.sleep(100);
+  return now();
+}
+
 async function step(title: string, command: string[]): Promise<number> {
   console.log(`\n== ${title}: ${command.join(' ')}`);
   const child = Bun.spawn(command, { cwd: ROOT, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
@@ -112,8 +142,12 @@ async function main(): Promise<number> {
     mkdirSync(dist, { recursive: true });
     const report = join('dist', 'test-report.xml');
     const machine = machineKey(platform(), cpus().length);
+    const before = leftBehind();
+    if (before.length > 0) console.log(`${before.length} processes of earlier test runs are still here (${before[0]?.command}); they make every run slower`);
     code = await step('tests', ['bun', 'test', '--timeout', '30000', ...(serial ? [] : ['--parallel', ...slowFirst(dist, machine)]), '--reporter=junit', `--reporter-outfile=${report}`, 'test/']);
-    if (code !== 0) return code;
+    const left = await leftByThisRun(before);
+    if (left.length > 0) console.log(`\nRED: the tests left ${left.length} processes running, which make every later run slower. End them, and have the test that started them do it:\n${left.map((one) => `  ${one.pid} ${one.command}`).join('\n')}`);
+    if (code !== 0 || left.length > 0) return code || 1;
     code = await step('checkpointer conformance', ['bun', 'run', 'scripts/checkpointer-conformance.ts']);
     if (code !== 0) return code;
     if (serial) return 0;
