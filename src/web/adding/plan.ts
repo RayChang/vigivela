@@ -39,6 +39,8 @@ export interface Document {
   // The name of a skill; null for any other.
   skill: string | null;
   on: boolean;
+  // Found since the owner last said which are read.
+  fresh?: true;
 }
 
 export interface Plan {

@@ -105,7 +105,7 @@ export function Adding({ words, language }: { projects: ProjectOverview[]; words
             {trouble !== null && <p className="refused" role="alert" lang="en">{trouble}</p>}
             {rows && (
               <div className="add-card">
-                <Documents {...rows} />
+                <Documents {...rows} onTurn={(d) => rows.pick({ left: d.on ? [...picked.left, d.path] : picked.left.filter((path) => path !== d.path) })} />
                 <Results key={rows.look.preview.root} {...rows} mainLine={mainLine} onMainLine={setMainLine} />
                 {(rows.plan.program || rows.plan.programsToKnow.length > 0) && (
                   <section className="add-row follows"><div className="answer"><Program {...rows} onAgain={() => again.current()} busy={asked?.busy ?? false} /></div></section>

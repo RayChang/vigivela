@@ -1,7 +1,7 @@
 // The page of one project: its orders, with labels, a filter and a search.
 import type { ReactNode } from 'react';
 import { STAGES, type OrderRowView, type ProjectPage } from '../core/page-views.ts';
-import { Link, orderAddress, useQuery } from './address.tsx';
+import { Link, orderAddress, settingsAddress, useQuery } from './address.tsx';
 import { Tabs } from './glass.tsx';
 import { ProjectFigures, Usage } from './figures/figures.tsx';
 import { Remove } from './removing/removing.tsx';
@@ -45,6 +45,7 @@ export function Project({ projectId, color, words, language }: { projectId: stri
         <div className="proj-facts">
           {project.missing && <Gone words={words} />}
           <Facts project={project} words={words} />
+          {!project.missing && <Link to={settingsAddress(projectId)} className="onward"><Icon name="sliders" size={16} />{words.settings}</Link>}
           <Remove project={project} words={words} language={language} />
         </div>
       </header>

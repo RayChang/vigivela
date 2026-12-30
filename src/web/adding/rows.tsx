@@ -1,11 +1,11 @@
-// The questions of the page, one row each, filled with what is proposed.
+// The questions of the page that adds a project, one row each. The page of its settings puts the same ones.
 import { useState, type ReactNode } from 'react';
 import type { HostingService, ProgramFound } from '../../core/contracts.ts';
 import type { AddingLook } from '../../core/page-views.ts';
 import { AgentMark, Command, Icon, Mark, placeOf, type IconName } from '../parts.tsx';
 import { AGENTS, payerSaid, type Language, type Words } from '../words.ts';
 import type { AddingWords } from '../words/adding.ts';
-import type { Picked, Plan, Way } from './plan.ts';
+import type { Document, Picked, Plan, Way } from './plan.ts';
 
 export interface RowProps {
   look: AddingLook;
@@ -38,7 +38,7 @@ function Choice({ name, on, disabled = false, onPick, children }: { name: string
   );
 }
 
-export function Documents({ look, plan, picked, pick, own }: RowProps): ReactNode {
+export function Documents({ look, plan, picked, pick, own, onTurn, fresh, children }: RowProps & { onTurn: (document: Document) => void; fresh?: string; children?: ReactNode }): ReactNode {
   const [typed, setTyped] = useState('');
   const add = (): void => {
     const path = typed.trim();
@@ -52,8 +52,9 @@ export function Documents({ look, plan, picked, pick, own }: RowProps): ReactNod
         {plan.documents.map((d) => (
           <li key={d.path}>
             <label>
-              <input type="checkbox" checked={d.on} onChange={() => pick({ left: d.on ? [...picked.left, d.path] : picked.left.filter((p) => p !== d.path) })} />
+              <input type="checkbox" checked={d.on} onChange={() => onTurn(d)} />
               <span>{d.skill === null ? d.path : own.skill(d.skill)}</span>
+              {d.fresh && fresh !== undefined && <em className="tag">{fresh}</em>}
             </label>
           </li>
         ))}
@@ -64,6 +65,7 @@ export function Documents({ look, plan, picked, pick, own }: RowProps): ReactNod
           </li>
         ))}
       </ul>
+      {children}
       {look.preview.skipped.length > 0 && (
         <ul className="skipped">
           {look.preview.skipped.map((s) => <li key={s.path}>{own.skipped}{s.path} <span lang="en">({s.reason})</span></li>)}
@@ -79,8 +81,7 @@ export function Documents({ look, plan, picked, pick, own }: RowProps): ReactNod
 
 const placeOfWay = (way: Way & { kind: 'request' }, service: HostingService | null) => placeOf({ service: way.remote.service ?? service, host: way.remote.host });
 
-export function Results(props: RowProps & { mainLine: string | null; onMainLine: (name: string | null) => void }): ReactNode {
-  const { look, plan, picked, pick, own, onMainLine, mainLine } = props;
+export function Results({ look, plan, pick, own, mainLine, onMainLine, children }: RowProps & { mainLine: string | null; onMainLine: (name: string | null) => void; children?: ReactNode }): ReactNode {
   const offer = look.preview.offer;
   const status = offer?.repository;
   const { way } = plan;
@@ -88,6 +89,7 @@ export function Results(props: RowProps & { mainLine: string | null; onMainLine:
   const line = mainLine ?? plan.mainLine;
   return (
     <Row icon="send" title={own.results} ask={own.resultsAsk}>
+      {children}
       {status?.status === 'unusable' && <p className="warn" lang="en">{own.unusable(status.reason.replace(/ Name it with --main-line .*$/, ''))}</p>}
       <fieldset className="choices">
         <legend className="sr">{own.resultsAsk}</legend>
@@ -103,7 +105,7 @@ export function Results(props: RowProps & { mainLine: string | null; onMainLine:
           );
         })}
       </fieldset>
-      {way && (
+      {way && (plan.mainLine !== null || way.kind === 'directory' || way.kind === 'make') && (
         <p className="dim">
           {way.kind === 'request' ? own.saysRequest(way.remote.name, way.remote.path ?? '', plan.mainLine ?? '') : way.kind === 'branch' ? own.saysBranch(plan.mainLine ?? '') : way.kind === 'directory' ? own.saysDirectory : status?.status === 'empty' ? own.saysMakeEmpty : own.saysMakeNone}
         </p>
@@ -157,6 +159,13 @@ export function Program({ plan, pick, own, words, onAgain, busy }: RowProps & { 
             <p className="dim">{own.adds[found.name]}</p>
             <button type="button" className="act act-side small" onClick={() => pick({ program: used === 'git' ? found.name : 'git' })}>{used === 'git' ? own.useProgram(found.name) : own.gitOnly}</button>
           </>
+        ) : used !== 'git' ? (
+          // It was chosen for the project and cannot be used now.
+          <>
+            <p><b>{own.needed(found.name)}</b></p>
+            <Remedy found={found} own={own} words={words} />
+            <div className="pair">{again}<button type="button" className="act act-side small" onClick={() => pick({ program: 'git' })}>{own.gitOnly}</button></div>
+          </>
         ) : (
           <>
             <p><b>{found.unreadable ? own.shut(found.name) : own.recommend[found.state](found.name)}</b></p>
@@ -203,7 +212,7 @@ export function PageCommand({ look, plan, pick, own }: RowProps): ReactNode {
   );
 }
 
-export function Who({ plan, pick, own, words, language }: RowProps): ReactNode {
+export function Who({ plan, pick, own, words, language, none = plan.agent === null, children }: RowProps & { none?: boolean; children?: ReactNode }): ReactNode {
   const ready = plan.agents.some((a) => a.selectable);
   return (
     <Row icon="key" title={own.who} ask={own.whoAsk}>
@@ -221,14 +230,15 @@ export function Who({ plan, pick, own, words, language }: RowProps): ReactNode {
             </div>
           );
         })}
-        {ready && <Choice name="agent" on={plan.agent === null} onPick={() => pick({ agent: 'none' })}>{own.agentNone}</Choice>}
+        {ready && <Choice name="agent" on={none} onPick={() => pick({ agent: 'none' })}>{own.agentNone}</Choice>}
       </fieldset>
-      <p className="dim">{!ready ? own.noAgentReady : plan.agent === null ? own.noneSays : own.loginOnce}</p>
+      <p className="dim">{!ready ? own.noAgentReady : none ? own.noneSays : own.loginOnce}</p>
+      {children}
     </Row>
   );
 }
 
-export function Alone({ plan, pick, own }: RowProps): ReactNode {
+export function Alone({ plan, pick, own, trial = true, children }: RowProps & { trial?: boolean; children?: ReactNode }): ReactNode {
   if (plan.alone === null) return null;
   return (
     <Row icon="spark" title={own.alone} ask={own.aloneAsk}>
@@ -237,7 +247,8 @@ export function Alone({ plan, pick, own }: RowProps): ReactNode {
         <Choice name="alone" on={plan.alone} onPick={() => pick({ alone: true })}>{own.aloneYes}</Choice>
         <Choice name="alone" on={!plan.alone} onPick={() => pick({ alone: false })}>{own.aloneNo}</Choice>
       </fieldset>
-      {plan.alone && <p className="dim">{own.aloneTrial}</p>}
+      {plan.alone && trial && <p className="dim">{own.aloneTrial}</p>}
+      {children}
     </Row>
   );
 }

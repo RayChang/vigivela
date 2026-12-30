@@ -10,7 +10,7 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { existsSync, rmSync } from 'node:fs';
 import { basename } from 'node:path';
-import type { DashboardTicket, DashboardView, DoctorView, ErrorRecord, MachineSettingsView, ProjectList } from '../../src/core/contracts.ts';
+import type { DashboardTicket, DashboardView, DoctorView, ErrorRecord, InitPreview, MachineSettingsView, ProjectList } from '../../src/core/contracts.ts';
 import type { Changes, OrderPage, ProjectPage, ProjectsPage } from '../../src/core/page-views.ts';
 import { BROWSER, openTab, type Tab } from '../helpers/browser.ts';
 import { cleanup, makeTempDir, queryDb, runCli, startService, waitFor, type Sandbox } from '../helpers/harness.ts';
@@ -128,7 +128,7 @@ test('a browser that was let in reads what the CLI reads, until the port is anot
   assert.deepEqual(queryDb(d.sb, 'SELECT dashboard_port, changed_by IS NOT NULL AS told FROM machine_settings ORDER BY rowid'), [port, next, 0].map((dashboard_port) => ({ dashboard_port, told: 1 })));
 });
 
-test.skipIf(BROWSER === undefined)(`in a browser the owner answers what an order waits for, agrees to it, sees it go on by itself, removes the project, and adds it again with its checks${BROWSER === undefined ? ' (no browser on this machine; name one with VIGIVELA_TEST_BROWSER)' : ''}`, async () => {
+test.skipIf(BROWSER === undefined)(`in a browser the owner answers what an order waits for, agrees to it, sees it go on by itself, removes the project, adds it again with its checks, and changes its settings${BROWSER === undefined ? ' (no browser on this machine; name one with VIGIVELA_TEST_BROWSER)' : ''}`, async () => {
   const d = await setup(
     script([
       {
@@ -202,6 +202,17 @@ test.skipIf(BROWSER === undefined)(`in a browser the owner answers what an order
   await click('.adding-side a', '前往這個專案');
   const accepted = await waitFor('the check to be accepted', async () => queryDb<{ checks: string }>(d.sb, 'SELECT checks FROM project_check_sets')[0]);
   assert.match(accepted.checks, /check\.sh/);
+
+  // What was answered there is changed on the project's own page, before it has an order: a document found since, and no more.
+  await writeFiles(d.project, { 'AGENTS.md': 'Say it in plain words.\n' });
+  await click('.proj-head a', '設定');
+  await there('.side-state', '沒有改動');
+  await click('.documents label', 'AGENTS.md');
+  await there('.adding-side dl', '+ AGENTS.md');
+  await click('.adding-side button:enabled', '儲存改動');
+  await there('.side-state', '已儲存');
+  const preview = await cli<InitPreview>(d.sb, ['init', d.project, '--preview']);
+  assert.deepEqual(preview.saved?.contextSources.map((s) => s.path), ['AGENTS.md']);
   assert.match((await runCli(d.sb, d.project, ['journal'])).stdout, /\(asked through the page of the service\) {2}checks\.accept .*done/);
   assert.deepEqual(at.errors, []);
 });

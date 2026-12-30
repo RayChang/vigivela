@@ -1,9 +1,9 @@
 // What only the page asks for (PAGE_ONLY_METHODS in core/protocol.ts): the projects with their open orders, one project
-// with all of its orders, one order with every step, and whether anything changed since. It only reads.
+// with all of its orders, or with its settings, one order with every step, and whether anything changed since. It only reads.
 import type { DeliveryReport, OrderStatus } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
-import type { AddingLook, But, Changes, FolderList, OrderCall, OrderPage, OrderRowView, ProjectPage, ProjectsPage, SeriesOnPage, Stage, WorkerCheck } from '../core/page-views.ts';
-import { parseAddingLook, parseFolder, parseMachineShowParams, parseOrderNamed, parseProjectNamed, type PageOnlyMethod } from '../core/protocol.ts';
+import type { AddingLook, But, Changes, FolderList, OrderCall, OrderPage, OrderRowView, ProjectPage, ProjectSettings, ProjectsPage, SeriesOnPage, Stage, WorkerCheck } from '../core/page-views.ts';
+import { parseAddingLook, parseFolder, parseMachineShowParams, parseOrderNamed, parseProjectNamed, parseProjectSettings, type PageOnlyMethod } from '../core/protocol.ts';
 import { seriesOf, standingOf, toldAt } from '../engine/series.ts';
 import { listOpenBlocks } from '../store/blocks.ts';
 import { listCheckRuns } from '../store/checks.ts';
@@ -18,11 +18,11 @@ import { latestMachineSettings } from '../store/machine.ts';
 import { listRoleCalls } from '../store/roles.ts';
 import { placeInSeries, placesOf, withSeries } from '../store/series.ts';
 import { calledOf, describeState, projectSummary, requireProject, standsOf, statusOf, type ServiceContext } from './handlers.ts';
-import { foldersIn, lookAtFolder } from './adding.ts';
+import { foldersIn, lookAtFolder, settingsOf } from './adding.ts';
 import { barsOf, tally, tokensByOrder, usageOf } from './figures.ts';
 import { wayOf, type Way } from './steps.ts';
 
-export function answerPageOnly(ctx: ServiceContext, method: PageOnlyMethod, body: unknown): Changes | ProjectsPage | ProjectPage | Promise<OrderPage | FolderList | AddingLook> {
+export function answerPageOnly(ctx: ServiceContext, method: PageOnlyMethod, body: unknown): Changes | ProjectsPage | ProjectPage | Promise<OrderPage | FolderList | AddingLook | ProjectSettings> {
   switch (method) {
     case 'changes.since':
       parseMachineShowParams(body);
@@ -40,6 +40,10 @@ export function answerPageOnly(ctx: ServiceContext, method: PageOnlyMethod, body
     case 'project.page': {
       const project = requireProject(ctx.db, parseProjectNamed(body));
       return { project: projectSummary(ctx, project), orders: rowsOf(ctx, project) };
+    }
+    case 'project.settings': {
+      const { projectId, mainLine } = parseProjectSettings(body);
+      return settingsOf(ctx, requireProject(ctx.db, { projectId }), mainLine);
     }
     case 'order.page': {
       const { projectId, orderId } = parseOrderNamed(body);

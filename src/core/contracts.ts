@@ -145,7 +145,8 @@ export type RepositoryState = { status: 'ok'; mainLine: string } | { status: 'no
 export interface InitOffer {
   repository: RepositoryState;
   // The remotes of the repository, the one that is proposed first. `service` is null where the host's name does not say it.
-  remotes: (Pick<ProjectRemote, 'name' | 'host' | 'path'> & { service: HostingService | null })[];
+  // `web` is absent from a service of an earlier version.
+  remotes: (Pick<ProjectRemote, 'name' | 'host' | 'path'> & { web?: ProjectRemote['web']; service: HostingService | null })[];
   // Where results go now; null where nobody chose it.
   delivery: DeliveryChoice | null;
   // The branch the owner is on where it is not the main line above, and how many commits it has that the main line lacks. Absent on the main line and on none.

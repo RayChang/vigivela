@@ -729,6 +729,10 @@
           "measured": 0.01,
           "ceiling": 5.0
         },
+        "test/unit/web-settings.test.ts": {
+          "measured": 0.02,
+          "ceiling": 5.0
+        },
         "test/unit/web-waiting.test.ts": {
           "measured": 0.02,
           "ceiling": 5.0
@@ -1481,6 +1485,10 @@
         },
         "test/unit/web-project.test.ts": {
           "measured": 0.01,
+          "ceiling": 5.0
+        },
+        "test/unit/web-settings.test.ts": {
+          "measured": 0.02,
           "ceiling": 5.0
         },
         "test/unit/web-waiting.test.ts": {
