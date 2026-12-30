@@ -29,6 +29,8 @@ export interface ModelTable {
   tier(model: string): number | null;
   // The effort after the one the model works with by itself; null where it has none.
   moreEffort(model: string): string | null;
+  // The one it works with by itself; null where it is not known.
+  standard(model: string): string | null;
   // The levels of effort it has, lowest first.
   levels(model: string): readonly string[];
   // The model of a tier, as the agent is asked for it; null where there is none, or where it is not taken without the owner's word.
@@ -49,9 +51,21 @@ function keptUp(work: string, table: ModelTable, asked: LookWish['asked']): { ef
   const levels = table.levels(work).filter((level) => rank(level) >= 0).sort((a, b) => rank(a) - rank(b));
   const above = levels.find((level) => rank(level) > high) ?? levels.at(-1);
   if (above === undefined) return null;
-  const anyway = table.moreEffort(work);
+  const standard = table.standard(work);
+  const own = standard === null ? -1 : BEYOND_MAX.includes(standard) ? ALL_EFFORTS.length : rank(standard);
+  // Nothing is above a standard at the top, which is itself more than a level it would be raised to.
+  const anyway = table.moreEffort(work) ?? (own >= rank('max') ? (levels.at(-1) ?? null) : null);
   const effort = anyway !== null && rank(anyway) > rank(above) ? anyway : above;
-  return { effort, step: rank(effort) > high ? 'more_effort' : 'same', asItIs: anyway !== null && rank(anyway) > high };
+  return { effort, step: rank(effort) > high ? 'more_effort' : 'same', asItIs: own >= high };
+}
+
+// The model that may be given clear work in place of the usual one: the one a tier below it. Null where the usual one is not
+// known, and where only the agent's smallest tier is below it, which never does the work. `usual`: its name, else the models
+// that were reported.
+export function lighterThan(usual: readonly string[], table: ModelTable): string | null {
+  const own = strongest(usual, table);
+  const tier = own === null ? null : table.tier(own);
+  return tier === null || tier < 2 ? null : table.at(tier - 1);
 }
 
 // The looks to try, in order: the next is taken where the agent does not offer the one before.
@@ -89,6 +103,17 @@ export function modelsOfWork(attempts: readonly { purpose: string; response: { u
   return [...new Set(worked.flatMap((a) => (a.response?.usage ?? []).flatMap((u) => (u.models ?? []).map((m) => m.model))))];
 }
 
+// What a second look at the work of an order is chosen by. Where a lighter model worked, the usual one stands beside it, so
+// that the look is no weaker than after its work. `usual`: the model the owner named, null where they named none.
+export function workToLookAt(calls: readonly { purpose: string; meantFor: string | null; effort: WorkEffort | null; response: { usage: UsageEntry[] } | null }[], planningHasItsOwn: boolean, usual: string | null): { work: string[]; asked: NonNullable<LookWish['asked']> } {
+  const beside = usual !== null && calls.some((c) => c.meantFor === 'lighter') ? [usual] : [];
+  return {
+    work: [...new Set([...modelsOfWork(calls, planningHasItsOwn), ...beside])],
+    // One with no step on record counts as medium.
+    asked: calls.filter((c) => c.purpose === 'execute' && c.meantFor !== 'lighter').map((c) => ({ models: modelsOfWork([c], false), effort: c.effort ?? 'medium' })),
+  };
+}
+
 // The model that answered: the one that wrote most, since an agent may use a small one beside it. Null where none is named.
 export const answeredBy = (usage: readonly UsageEntry[]): string | null => writersOf(usage)[0] ?? null;
 
@@ -121,6 +146,8 @@ function claudeModel(model: string): { family: ClaudeFamily; version: number } |
 }
 
 const ALL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+// What Codex has above it. A model may work with one by itself, and none is asked for.
+const BEYOND_MAX = ['ultra', 'persistent'];
 
 // The efforts a Claude model has and the one Claude Code uses by itself.
 function claudeEfforts(model: string): { levels: string[]; standard: string } | null {
@@ -151,6 +178,7 @@ export const claudeTable = (options: { mayFable: boolean; ids?: Partial<Record<C
     const efforts = claudeEfforts(model);
     return efforts ? nextEffort(efforts.levels, options.effort ?? efforts.standard) : null;
   },
+  standard: (model) => options.effort ?? claudeEfforts(model)?.standard ?? null,
   levels: (model) => claudeEfforts(model)?.levels ?? [],
   at: (tier) => {
     const family = CLAUDE[tier];
@@ -211,6 +239,7 @@ export const codexTable = (offered: readonly OfferedModel[]): ModelTable => ({
     const found = offered.find((o) => o.model === model);
     return found?.standard ? nextEffort(codexLevels(model, offered), found.standard) : null;
   },
+  standard: (model) => offered.find((o) => o.model === model)?.standard ?? null,
   levels: (model) => codexLevels(model, offered),
   at: (tier) => offered.map((o) => o.model).filter((m) => codexTier(m) === tier).sort(newer)[0] ?? null,
 });

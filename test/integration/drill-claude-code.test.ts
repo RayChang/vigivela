@@ -157,7 +157,7 @@ test('an order is worked by the chosen agent from submit to a closed order; what
   assert.deepEqual(Object.keys(view).sort(), ['connections', 'containment', 'delivery', 'executor', 'notes', 'page', 'projectId', 'schemaVersion']);
   assert.equal(view.schemaVersion, 1);
   assert.match(view.projectId, /^prj_/);
-  assert.deepEqual(Object.keys(view.executor ?? {}).sort(), ['billingSource', 'budget', 'callTimeoutSeconds', 'chosenAt', 'chosenBy', 'credential', 'executor', 'model', 'permissions', 'planningModel', 'writes']);
+  assert.deepEqual(Object.keys(view.executor ?? {}).sort(), ['attemptsNamed', 'billingSource', 'budget', 'callTimeoutSeconds', 'chosenAt', 'chosenBy', 'credential', 'executor', 'lighterWork', 'model', 'permissions', 'planningModel', 'writes']);
   // The agent brings its own login and edits a copy of the project.
   assert.equal(view.executor?.planningModel, null);
   assert.deepEqual([view.executor?.model, view.executor?.callTimeoutSeconds, view.executor?.credential, view.executor?.writes], [null, 1800, null, 'work_copy']);
@@ -330,11 +330,12 @@ test('a project without a chosen executor keeps its orders; choosing one starts 
   assert.deepEqual(circumstances(d, 'attempts', first).map((r) => r[2]), ['sonnet'], 'the model the settings named');
 
   // A model for the planning is kept with the choice, and one that can cost beyond the plan is told before it is saved.
-  const planned = await choose(d, 'claude-code', ['--billing', BILLING, '--planning-model', 'claude-fable-5-2']);
+  const planned = await choose(d, 'claude-code', ['--billing', BILLING, '--planning-model', 'claude-fable-5-2', '--lighter-work']);
   assert.equal(planned.code, 0, planned.stdout + planned.stderr);
   assert.match(planned.stderr, /Fable can be billed beyond the plan/);
   assert.equal((await config(d)).executor?.planningModel, 'claude-fable-5-2');
-  assert.match((await runCli(d.sb, d.project, ['config'])).stdout, /Model for the planning: claude-fable-5-2/);
+  assert.equal((await config(d)).executor?.lighterWork, true);
+  assert.match((await runCli(d.sb, d.project, ['config'])).stdout, /Model for the planning: claude-fable-5-2\n {2}Clear work: a lighter model has one try at it before the usual one/);
 
   const none = await choose(d, 'none');
   assert.equal(none.code, 0, none.stdout + none.stderr);

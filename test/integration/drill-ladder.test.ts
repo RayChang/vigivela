@@ -864,6 +864,7 @@ test('status lists the blocks of an order, open and ended', async () => {
     'updatedAt',
     'waiting',
     'workOrder',
+    'workedBy',
   ]);
   assert.deepEqual(closed.rejectedAnswers, []);
 });

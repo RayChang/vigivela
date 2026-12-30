@@ -3,7 +3,7 @@
 // looks the name up in the checks the project owner accepted and copies that
 // definition into the criterion, where the person approving sees the command
 // and where it is frozen with the revision.
-import type { CheckSet, ChecksFile, CommandCheck, Criterion, Deliverable, RegisteredCheck } from '../core/contracts.ts';
+import type { CheckSet, ChecksFile, CommandCheck, Criterion, Deliverable, RegisteredCheck, WorkOrder } from '../core/contracts.ts';
 import { normalizeRelativePath } from '../core/workspace.ts';
 import { hiddenDeliverableProblems, hiddenPathsOf, hiddenToolProblems, hiddenWriteRefusal } from './holdout.ts';
 import { WORKER_MARK } from './negotiation.ts';
@@ -302,6 +302,18 @@ export function restedOn(agreement: { criteria: readonly Criterion[]; deliverabl
     const under = resting.find((check) => [...check.dependsOn, ...check.named].some((file) => coversFolded(d.path, file)));
     return under ? [`${d.path} (it holds files the check ${under.name} rests on)`] : [];
   });
+}
+
+// Why the usual model works an order all the same where a lighter one may do clear work; null where the order is clear. The
+// draft says the kind, and what it says counts only where the service sees what shows that the work holds.
+export function notClear(agreement: Pick<WorkOrder, 'workKind' | 'criteria' | 'deliverables' | 'budget'>, set: CheckSet | undefined): string | null {
+  if (agreement.workKind?.kind !== 'clear') return 'the draft does not call it clear';
+  const { shownBy } = agreement.workKind;
+  const check = agreement.criteria.find((c) => c.id === shownBy)?.check;
+  if (check?.kind !== 'command' || !stillAccepted(check, set)) return 'no accepted check that runs a command was named that shows that it holds';
+  if (restedOn(agreement, set).length > 0) return 'it changes something that a check rests on';
+  if (agreement.budget === null || agreement.budget.maxTokens !== null) return 'its tokens are limited, and a try that fails would use them up';
+  return null;
 }
 
 // What a hosting service runs by itself as soon as a branch arrives there, with the secrets the project gave it.

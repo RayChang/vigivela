@@ -212,8 +212,8 @@ Usage:
       pays) and the one chosen for the current project, with the limits
       proposed for each order and the tools it is given.
   vigivela config executor <name> [--billing <source>] [--credential <store>:<name>]
-          [--model <model>] [--planning-model <model>] [--max-attempts <n>] [--max-tokens <n>]
-          [--call-timeout <seconds>] [--json]
+          [--model <model>] [--planning-model <model>] [--lighter-work] [--max-attempts <n>]
+          [--max-tokens <n>] [--call-timeout <seconds>] [--json]
       Choose the executor that works the project's orders: claude-code (the
       coding agent installed on this machine, with its own login), model-api
       (a model the service calls with a key), or none to take it away.
@@ -224,7 +224,9 @@ Usage:
       reads the key from that store for each call and keeps only the
       reference; the billing source is then api_key:<store>:<name>.
       --model names the model that does the work, --planning-model the one for
-      the planning: the draft, its review, the resolver and the arbiter. A
+      the planning: the draft, its review, the resolver and the arbiter.
+      --lighter-work lets the model a tier below the usual one try an order
+      whose work is clear first, once; its try uses none of the attempts. A
       choice is made whole: what is left out is not set.
       The stores: file (the line NAME=value of the project's key file),
       machine (the same in the key file every project of this machine can
@@ -709,6 +711,7 @@ async function cmdConfig(args: string[]): Promise<number> {
         billing: { type: 'string' },
         model: { type: 'string' },
         'planning-model': { type: 'string' },
+        'lighter-work': { type: 'boolean' },
         credential: { type: 'string' },
         'max-attempts': { type: 'string' },
         'max-tokens': { type: 'string' },
@@ -718,7 +721,7 @@ async function cmdConfig(args: string[]): Promise<number> {
   );
   const json = values.json ?? false;
   const [sub, name, ...extra] = positionals;
-  const settings = [values.billing, values.model, values['planning-model'], values.credential, values['max-attempts'], values['max-tokens'], values['call-timeout']];
+  const settings = [values.billing, values.model, values['planning-model'], values['lighter-work'], values.credential, values['max-attempts'], values['max-tokens'], values['call-timeout']];
   if (sub === undefined) {
     if (settings.some((v) => v !== undefined)) throw new VigivelaError('usage', 'These options belong to "vigivela config executor <name>".');
     const view = await call<ConfigView>('config.show', { cwd: process.cwd() });
@@ -749,7 +752,7 @@ async function cmdConfig(args: string[]): Promise<number> {
   if (sub !== 'executor' || name === undefined || extra.length > 0) {
     throw new VigivelaError(
       'usage',
-      'Usage: vigivela config [dashboard [port <number> | off] | delivery [git|gh|glab] [--credential <store>:<name>|none] | language [<tag> | none] | executor <name> [--billing <source>] [--credential <store>:<name>] [--model <model>] [--planning-model <model>] [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>]].',
+      'Usage: vigivela config [dashboard [port <number> | off] | delivery [git|gh|glab] [--credential <store>:<name>|none] | language [<tag> | none] | executor <name> [--billing <source>] [--credential <store>:<name>] [--model <model>] [--planning-model <model>] [--lighter-work] [--max-attempts <n>] [--max-tokens <n>] [--call-timeout <seconds>]].',
     );
   }
   let billing = values.billing ?? null;
@@ -760,6 +763,7 @@ async function cmdConfig(args: string[]): Promise<number> {
     executor: name,
     model: values.model ?? null,
     ...(values['planning-model'] === undefined ? {} : { planningModel: values['planning-model'] }),
+    ...(values['lighter-work'] ? { lighterWork: true } : {}),
     credential: values.credential ?? null,
     maxAttempts: wholeNumber(values['max-attempts'], '--max-attempts'),
     maxTokens: wholeNumber(values['max-tokens'], '--max-tokens'),

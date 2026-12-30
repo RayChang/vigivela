@@ -46,6 +46,10 @@ test('a proposal says what is not to be touched, and is refused where it deliver
   assert.throws(() => parseProposal(deliver('src/old/a.ts')), /deliverables names src\/old\/a\.ts, and doNotTouch says that src\/old stays as it is/);
   assert.doesNotThrow(() => parseProposal(deliver('src')), 'a directory may hold a place that stays as it is');
   assert.throws(() => parseProposal(proposal({ doNotTouch: ['../x'] })), /doNotTouch\[0\]/);
+  // Of what kind the work is: a draft that does not say it is taken, and one that says another kind is not.
+  const kind = { kind: 'clear', reason: 'One line.', shownBy: 'A' } as const;
+  assert.deepEqual([parseProposal(proposal({ workKind: kind })).workKind, 'workKind' in parseProposal(proposal()), 'workKind' in parseProposal(proposal({ workKind: null }))], [kind, false, false]);
+  assert.throws(() => parseProposal(proposal({ workKind: { ...kind, kind: 'easy' } })), /workKind\.kind must be one of clear, usual, large/);
 });
 
 test('a draft is shown as the form, and one that was changed by what is different in it', () => {

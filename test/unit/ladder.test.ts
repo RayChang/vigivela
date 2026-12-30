@@ -12,7 +12,7 @@ import { acceptMode, acceptStanding, briefFor, DEFAULT_LIMITS, gateMode, isBlock
 import { takesLonger } from '../../src/executor/adapter.ts';
 import { howFarWords } from '../../src/core/words.ts';
 import { attemptsOf } from '../../src/engine/policy.ts';
-import { howFar, nextStep, WORK_EFFORTS, type WorkEffort } from '../../src/engine/steps.ts';
+import { howFar, lighterEffort, nextStep, WORK_EFFORTS, type WorkEffort } from '../../src/engine/steps.ts';
 import { BY_ITSELF_POLICY, parsePolicy, parsePolicyValue } from '../../src/project/policy-file.ts';
 import { blockRecord, getBlock, listBlocks, listOpenBlocks, listPendingResumes, setBlockResume } from '../../src/store/blocks.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
@@ -161,6 +161,8 @@ test('work that comes back is asked one level higher, and nothing else moves the
   assert.equal(next(['max'], false, ['medium', 'high']), 'high');
   assert.equal(next([], false, []), null);
   assert.deepEqual(['medium', 'high', 'xhigh', 'max', undefined].map(takesLonger), [false, false, true, true, false]);
+  // The one try of a lighter model.
+  assert.deepEqual([WORK_EFFORTS, ['medium'], []].map((levels) => lighterEffort(levels as WorkEffort[])), ['high', 'medium', null]);
 });
 
 test('where the rules say last_step, the same failures stop the work only with no higher step left, and the cap on rounds still counts', () => {

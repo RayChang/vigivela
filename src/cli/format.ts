@@ -59,7 +59,7 @@ import type {
 } from '../core/contracts.ts';
 import { goalIn } from '../core/order-form.ts';
 import type { HealthResult } from '../core/protocol.ts';
-import { briefRows, changeWords, executorName, isReady, languageName, placeWord, requestLabel, requestWord, staleWords, statusRow, testsWords, notToBeHadWords, waitsForOwner, howFarWords } from '../core/words.ts';
+import { briefRows, changeWords, executorName, isReady, languageName, placeWord, requestLabel, requestWord, staleWords, statusRow, testsWords, notToBeHadWords, waitsForOwner, howFarWords, kindWords, workedWords } from '../core/words.ts';
 
 // Text without the characters that steer a terminal or turn the order in which a line is read. An agent, a file of the
 // project and a server that answers can write some: whatever is shown to a person goes through here, so that they read what is there.
@@ -374,6 +374,7 @@ export function orderStatus(s: OrderStatus): string {
           ['goal', s.workOrder.goal ?? '(none yet)'],
           ...(s.workOrder.context ? [['context', s.workOrder.context]] : []),
           ...(s.workOrder.doNotTouch?.length ? [['not to touch', s.workOrder.doNotTouch.join(', ')]] : []),
+          ...(s.workOrder.workKind ? [['kind of work', `${kindWords(s.workOrder.workKind, 'en')}: ${s.workOrder.workKind.reason}`]] : []),
           ['criteria', s.workOrder.criteria.map(criterionLine).join('; ') || 'none'],
           ...(s.workOrder.replaces?.length ? [['given up', s.workOrder.replaces.map((r) => `${r.criterion}: ${r.expected} (${r.reason})`).join('; ')]] : []),
           ...(s.workOrder.baseline ? ([['baseline', baselineLine(s.workOrder.baseline)]] as [string, string][]) : []),
@@ -388,6 +389,7 @@ export function orderStatus(s: OrderStatus): string {
           ...(s.workOrder.impactStudy ? ([['impact study', impactLine(s.workOrder.impactStudy)]] as [string, string][]) : []),
         ] as [string, string][])
       : []),
+    ...(s.workedBy ?? []).map((w): [string, string] => ['worked by', workedWords(w, 'en')]),
     ...(s.latestReview ? ([['last review', reviewLine(s.latestReview)]] as [string, string][]) : []),
     ...(s.latestReview?.removed?.length ? ([['removed', s.latestReview.removed.join(', ')]] as [string, string][]) : []),
     ...(s.latestReview?.leftOut?.length ? ([['left out', leftOutLine(s.latestReview.leftOut)]] as [string, string][]) : []),
@@ -760,6 +762,7 @@ function numberedLines(o: NumberedOrder): string[] {
   const said = o.fault?.what?.trim().replace(/\s+/g, ' ');
   return [
     `  ${o.orderId}  ${o.closedAt.slice(0, 10)}  ${o.goal}`,
+    ...((o.workedBy ?? []).length > 0 ? [`    worked by ${o.workedBy.map((w) => workedWords(w, 'en')).join('; then ')}`] : []),
     ...(o.stops.length > 0 ? [`    waited for you: ${o.stops.join('; ')}`] : []),
     ...(o.fault ? [`    ${FAULTS[o.fault.kind]}${said ? `: ${said}` : ''}`] : []),
     ...(o.young ? ['    taken in less than two weeks ago: a fault may still turn up'] : []),
@@ -780,6 +783,10 @@ export function numbersView(v: NumbersView): string {
     `  no fault found: ${v.right} of ${n} were taken in as first delivered, and nobody told a fault since${aim}${young > 0 ? `; ${young} of them less than two weeks ago` : ''}`,
     `  used:           ${v.averageTokens === null ? 'unknown, no order was measured whole' : `${v.averageTokens} tokens an order on average${v.measured < n ? `, over the ${v.measured} measured whole` : ''}`}`,
     ...(tooMany ? [`  Take care: ${faults} of the last ${orders} order(s) taken in had a fault, more than 1 in 10. Each further request says so at its top.`] : []),
+    ...(v.byModels ?? []).flatMap((m) => [
+      `  ${m.models.map((model) => model ?? "the agent's own choice").join(', then ')}:`,
+      `    ${m.alone} of ${m.orders} never waited for you, ${m.right} of ${m.orders} had no fault, ${m.averageTokens === null ? 'tokens unknown' : `${m.averageTokens} tokens on average`}`,
+    ]),
     '',
     ...v.orders.flatMap(numberedLines),
     ...notCounted,
@@ -974,6 +981,8 @@ export function reportView(v: ReportView): string {
     for (const c of r.finalReview?.changedScripts ?? []) lines.push(`  checks changed: ${changeWords(c)}`);
     if (r.tests) lines.push(`  tests:          ${testsWords(r.tests, 'en')}.`, ...r.tests.notRun.map((t) => `                  ${t.name}: ${t.say}`));
     for (const m of r.modelsNotToBeHad ?? []) lines.push(`  model:          ${notToBeHadWords(m, 'en')} ${m.reason}`);
+    if (r.workKind) lines.push(`  kind of work:   ${kindWords(r.workKind, 'en')}: ${r.workKind.reason}`);
+    for (const w of r.workedBy ?? []) lines.push(`  worked by:      ${workedWords(w, 'en')}`);
     if (r.autonomy) lines.push(...autonomyLines(r.autonomy));
     if (r.unresolvedCriteria.length > 0) lines.push(`  unresolved:     ${r.unresolvedCriteria.join(', ')}`);
     for (const e of r.exceptions) lines.push(`  exception:      ${e}`);
@@ -1005,6 +1014,7 @@ export function configView(v: ConfigView): string {
     if (e.credential !== null) lines.push(`  Key kept at: ${e.credential}`);
     lines.push(`  Model: ${e.model ?? "the executor's default"}`);
     if (e.planningModel) lines.push(`  Model for the planning: ${e.planningModel}`);
+    if (e.lighterWork) lines.push('  Clear work: a lighter model has one try at it before the usual one');
     lines.push(`  Limits proposed for each order: ${e.budget.maxAttempts} attempt(s), ${e.budget.maxTokens === null ? 'no token budget' : `${e.budget.maxTokens} token(s)`}; one call may take ${e.callTimeoutSeconds} second(s)`);
     lines.push(`  Tools at intake: ${e.permissions.intake.join(', ')}`);
     lines.push(`  Tools at work: ${e.permissions.execute.join(', ')} (${e.writes === 'mediated' ? 'each carried out by the service, which decides every write as it is asked for' : 'in a copy of the project'})`);

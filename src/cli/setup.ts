@@ -673,15 +673,17 @@ export async function checkUseDefault(billing: string | undefined): Promise<void
   }
 }
 
-// The machine has no word on the planning's model: the project's own stays where the same agent goes on working it.
+// The machine has no word on the planning's model, nor on who does clear work: the project's own stays where the same agent
+// goes on working it.
 async function recordDefault(root: string, def: MachineDefaultExecutor, own: ConfigView['executor']): Promise<ConfigView> {
-  const planningModel = own?.executor === def.executor ? own.planningModel : null;
+  const { planningModel, lighterWork } = own?.executor === def.executor ? own : { planningModel: null, lighterWork: false };
   return call<ConfigView>('config.executor', {
     cwd: root,
     executor: def.executor,
     billing: def.billingSource,
     model: def.model,
     ...(planningModel ? { planningModel } : {}),
+    ...(lighterWork ? { lighterWork } : {}),
     credential: def.credential,
     maxTokens: def.budget.maxTokens,
     maxAttempts: def.attemptsNamed === false ? null : def.budget.maxAttempts,

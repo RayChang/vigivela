@@ -217,6 +217,12 @@
       "services": 32,
       "raisedLimits": []
     },
+    "test/integration/drill-lighter-model.test.ts": {
+      "covers": "A clear order begins with a lighter model where the owner allows it: a failed review, an error, refused writes, a person's return and a model that is not to be had each end its one try, and the usual model goes on with every attempt of the agreement; a failure that passes and a question do not end it; status, report and numbers tell who did the work.",
+      "whyNotUnit": "It needs the check a project accepted run on the result, the order carried on by the built service with and without the right to retry, a restart between the try and the owner's retry, and the calls as the agent got them.",
+      "services": 2,
+      "raisedLimits": []
+    },
     "test/integration/drill-limit-roles.test.ts": {
       "covers": "A judging role (draft review, judgment, resolver, arbiter) that meets the subscription limit makes the order wait and asks the role again after the limit ends; nobody is asked, except in shadow mode.",
       "whyNotUnit": "It needs the built service with its resume timer and order engine on a stand-in program, and reads the role calls and order state from the database.",

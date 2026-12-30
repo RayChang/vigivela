@@ -29,7 +29,7 @@ import type { CallRecorder, RejectedAnswer, ExecutorAdapter, ExecutorChild, Exec
 import type { UsePage } from './page-tools.ts';
 import { answerTo, checkTool, controlOptions, openingLines, pageTools, TOOL_LIMIT_VARIABLE, toolsTaken, type ServedTool } from './claude-control.ts';
 import { NO_OWN_LOGIN } from './claude-login.ts';
-import { claudeTable, claudeWorkEfforts, lookChoices, weakerThanWork, type LookWish } from './looks.ts';
+import { claudeTable, claudeWorkEfforts, lighterThan, lookChoices, weakerThanWork, type LookWish } from './looks.ts';
 import { masked, maskedError } from './masking.ts';
 import { count as factCount, readModels, type UsageFacts } from './usage-facts.ts';
 import {
@@ -510,7 +510,9 @@ export interface ClaudeCodeSettings {
   callTimeoutSeconds: number;
   // The model the owner named for the planning, of which `planner()` makes an adapter.
   planningModel?: string | null;
-  // Set where the model above is named for a part of the order (a second look, the planning): it is asked for and no
+  // The owner lets a lighter model do clear work: `lighter()` makes its adapter.
+  lighterWork?: true;
+  // Set where the model above is named for a part of the order (a second look, the planning, the work in place of the usual one): it is asked for and no
   // other is taken in its place, with this effort.
   named?: { effort: string | null };
 }
@@ -1006,13 +1008,25 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     return { ...answered, usage: [...usage, ...answered.usage.filter((u) => !usage.some((seen) => seen.callId === u.callId))] } as JudgeResponse;
   }
 
-  // Kept, so that what it learned of the program is kept between calls.
-  private planning: ClaudeCodeExecutor | null = null;
+  // Kept, so that what each learned of the program is kept between calls.
+  private readonly others = new Map<string, ClaudeCodeExecutor>();
+
+  // The same program asked for a model that is named, for a part of the order.
+  private another(model: string): ClaudeCodeExecutor {
+    const { planningModel: _planning, lighterWork: _lighter, ...settings } = this.settings;
+    const made = this.others.get(model) ?? new ClaudeCodeExecutor({ ...settings, model, named: { effort: null } }, this.probe, this.clock, this.env);
+    this.others.set(model, made);
+    return made;
+  }
 
   planner(): ExecutorAdapter | null {
     const model = this.settings.planningModel;
-    if (!model || model === this.settings.model) return null;
-    return (this.planning ??= new ClaudeCodeExecutor({ ...this.settings, model, planningModel: null, named: { effort: null } }, this.probe, this.clock, this.env));
+    return !model || model === this.settings.model ? null : this.another(model);
+  }
+
+  lighter(usual: readonly string[]): Promise<ExecutorAdapter | null> {
+    const model = this.settings.lighterWork ? lighterThan(this.settings.model === null ? usual : [this.settings.model], claudeTable({ mayFable: false })) : null;
+    return Promise.resolve(model === null ? null : this.another(model));
   }
 
   workEfforts(models: readonly string[]): Promise<readonly WorkEffort[]> {

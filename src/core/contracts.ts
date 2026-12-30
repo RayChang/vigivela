@@ -405,6 +405,8 @@ export interface OrderStatus extends OrderView {
   place: OrderPlace | null;
   // The closed order whose work this one goes on from. Absent for one that begins anew.
   continues?: OrderId;
+  // Who worked it so far. Absent before its work began.
+  workedBy?: WorkedBy[];
 }
 
 // `vigivela report`: the closure report once closed; for open work, the
@@ -784,6 +786,27 @@ export interface Authorization {
   revokeReason: string | null;
 }
 
+// clear: something is added or repaired inside what exists, its cause known, and a criterion shows that it holds. large: a
+// major refactor, a migration, a new architecture. usual: everything else, and whatever is in doubt.
+export const WORK_KINDS = ['clear', 'usual', 'large'] as const;
+export interface WorkKind {
+  kind: (typeof WORK_KINDS)[number];
+  reason: string;
+  // The criterion that shows that the work holds; null where none does.
+  shownBy: string | null;
+}
+
+// Who did the work of an order, in the order they did: consecutive attempts of one model in one entry.
+export interface WorkedBy {
+  // The model that answered, else the one that was asked for; null where nothing names it.
+  model: string | null;
+  // Whether it was the usual model of the project, or one that was put in its place.
+  whose: 'lighter' | 'usual' | 'stronger';
+  attempts: number;
+  // The highest effort it was asked with; null where none was named.
+  effort: WorkEffort | null;
+}
+
 export interface WorkOrder {
   schemaVersion: typeof SCHEMA_VERSION;
   projectId: ProjectId;
@@ -813,6 +836,8 @@ export interface WorkOrder {
   stopConditions: string[];
   openQuestions: Question[];
   impactStudy: ImpactStudy | null;
+  // Of what kind the work is, as the draft says it. A change of the agreement keeps it. Absent where the draft gave none.
+  workKind?: WorkKind;
   // The project sources, and their digests, that intake used for this revision.
   contextVersions: ContextVersion[];
   // The tool criteria run on the project before any work under this revision.
@@ -825,6 +850,9 @@ export type DecisionCommand = 'reply' | 'approve' | 'return' | 'cancel' | 'retry
 // The agreement fields a proposed change can alter.
 export const WORK_ORDER_FIELDS = ['goal', 'context', 'scope', 'constraints', 'doNotTouch', 'deliverables', 'criteria', 'replaces', 'requiredCapabilities', 'budget', 'stopConditions', 'impactStudy'] as const;
 export type WorkOrderField = (typeof WORK_ORDER_FIELDS)[number];
+// Those the evaluator may object to in a draft: the kind of the work too, which no change alters.
+export const OBJECTION_FIELDS = [...WORK_ORDER_FIELDS, 'workKind'] as const;
+export type ObjectionField = (typeof OBJECTION_FIELDS)[number];
 
 // The one decision an order is waiting for, and the commands that answer it.
 // `brief` is what a person needs to decide a block: it is added when the order
@@ -1202,6 +1230,8 @@ export interface ExecutorChoice {
   model: string | null;
   // The model asked for in the planning; null where the usual model is asked there too.
   planningModel: string | null;
+  // Whether clear work is given to a lighter model first.
+  lighterWork: boolean;
   // The billing source the owner saw. A call is not started on another one.
   billingSource: string;
   // Where the executor's key is kept, as `<store>:<name>`: a reference, never
@@ -1981,14 +2011,18 @@ export interface DeliveryReport {
   tests?: TestsOfResult;
   // Not there on an order by itself.
   series?: SeriesPlaceView;
-  // The models the owner named that were not to be had for this order, so that the usual one was asked instead; not there
+  // The models in the place of the usual one that were not to be had for this order, so that the usual one was asked instead; not there
   // where every one was.
   modelsNotToBeHad?: ModelNotToBeHad[];
+  // Of what kind the work was, as the draft had it, and who did it; not there where nothing says it.
+  workKind?: WorkKind;
+  workedBy?: WorkedBy[];
   closedAt: string;
 }
 
+// `lighter`: the one that was to try clear work first.
 export interface ModelNotToBeHad {
-  use: 'planning';
+  use: 'planning' | 'lighter';
   model: string;
   reason: string;
 }
@@ -2114,6 +2148,7 @@ export interface NumberedOrder {
   // As in `UsageSummary`: the total is null where a call was not measured.
   totalTokens: number | null;
   knownTokens: number;
+  workedBy: WorkedBy[];
 }
 
 // Of the newest orders that were taken in, how many had a fault, and whether that is more than 1 in 10.
@@ -2134,6 +2169,9 @@ export interface NumbersView {
   // The average over the orders with every call measured; null where there is none.
   averageTokens: number | null;
   measured: number;
+  // The same for the orders of each model, or of each that took over from another, named in the order they worked; not there
+  // where all were worked by the same.
+  byModels?: { models: (string | null)[]; orders: number; alone: number; right: number; averageTokens: number | null; measured: number }[];
   withdrawn: number;
   open: number;
   recent: FaultShare;

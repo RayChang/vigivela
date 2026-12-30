@@ -2,7 +2,7 @@
 // their owner, in how many no fault was found, and what they used. A merge says that a result was taken in, and never
 // that it is right: what counts there is whether anybody found a fault. Where it is not clear, an order counts as less
 // good than it may be, and its line says why.
-import { SCHEMA_VERSION, type FaultShare, type FoundFault, type NumberedOrder, type NumbersView, type Observation, type UsageSummary } from '../core/contracts.ts';
+import { SCHEMA_VERSION, type FaultShare, type FoundFault, type NumberedOrder, type NumbersView, type Observation, type UsageSummary, type WorkedBy } from '../core/contracts.ts';
 import type { ProjectId } from '../core/ids.ts';
 import type { Database } from '../store/database.ts';
 import { getRevision, listEvents, listUsage, type OrderEvent } from '../store/engine.ts';
@@ -11,6 +11,7 @@ import { listOrders, type OrderRow } from '../store/orders.ts';
 import { JOINED } from './report.ts';
 import { nameOf } from './request-text.ts';
 import { summarizeUsage } from './usage.ts';
+import { workedBy } from './worked.ts';
 
 const LAST = 10;
 const RECENT = 20;
@@ -28,6 +29,7 @@ export interface EndedOrder {
   events: readonly Pick<OrderEvent, 'kind' | 'actor' | 'fromState' | 'toState' | 'reason'>[];
   observations: readonly Pick<Observation, 'kind' | 'note'>[];
   usage: Pick<UsageSummary, 'totalTokens' | 'knownTokens'>;
+  workedBy: WorkedBy[];
 }
 
 const byPerson = (e: { actor: string }): boolean => e.actor.startsWith('person:');
@@ -73,6 +75,7 @@ export function numbered(ended: EndedOrder, now: string): NumberedOrder | null {
     young: fault === null && Date.parse(now) - Date.parse(order.closedAt) < YOUNG_MS,
     totalTokens: usage.totalTokens,
     knownTokens: usage.knownTokens,
+    workedBy: ended.workedBy,
   };
 }
 
@@ -88,7 +91,7 @@ function* endedOrders(db: Database, projectId: ProjectId): Generator<EndedOrder>
   const closed = listOrders(db, projectId).filter((o) => o.closedAt !== null);
   for (const row of closed.sort((a, b) => (b.closedAt ?? '').localeCompare(a.closedAt ?? ''))) {
     const goal = nameOf(getRevision(db, row.orderId, row.revision)?.workOrder, row.originalRequest);
-    yield { order: { orderId: row.orderId, outcome: row.outcome, closedAt: row.closedAt, goal }, events: listEvents(db, row.orderId), observations: listObservations(db, row.orderId), usage: summarizeUsage(listUsage(db, row.orderId)) };
+    yield { order: { orderId: row.orderId, outcome: row.outcome, closedAt: row.closedAt, goal }, events: listEvents(db, row.orderId), observations: listObservations(db, row.orderId), usage: summarizeUsage(listUsage(db, row.orderId)), workedBy: workedBy(db, row.orderId) };
   }
 }
 
@@ -109,18 +112,38 @@ const enoughTaken = (orders: readonly NumberedOrder[]): boolean => orders.filter
 
 export const recentFaults = (db: Database, projectId: ProjectId, now: string): FaultShare => faultShare(counted(db, projectId, now, enoughTaken).orders);
 
-export function numbersOf(db: Database, projectId: ProjectId, now: string): NumbersView {
-  const all = counted(db, projectId, now, (orders) => orders.length >= LAST && enoughTaken(orders));
-  const orders = all.orders.slice(0, LAST);
+// How many went by without their owner, how many had no fault, and what they used.
+function reckoned(orders: readonly NumberedOrder[]): Pick<NumbersView, 'alone' | 'right' | 'averageTokens' | 'measured'> {
   const measured = orders.flatMap((o) => (o.totalTokens === null ? [] : [o.totalTokens]));
   return {
-    schemaVersion: SCHEMA_VERSION,
-    projectId,
-    orders,
     alone: orders.filter((o) => o.stops.length === 0).length,
     right: orders.filter((o) => o.fault === null).length,
     averageTokens: measured.length === 0 ? null : Math.round(measured.reduce((sum, n) => sum + n, 0) / measured.length),
     measured: measured.length,
+  };
+}
+
+// The orders of each model apart, and of those that went from one to another; nothing where all had the same. An order
+// that nobody worked is of none.
+export function byModels(orders: readonly NumberedOrder[]): Pick<NumbersView, 'byModels'> {
+  const groups = new Map<string, { models: (string | null)[]; orders: NumberedOrder[] }>();
+  for (const order of orders.filter((o) => o.workedBy.length > 0)) {
+    const models = [...new Set(order.workedBy.map((w) => w.model))];
+    const key = JSON.stringify(models);
+    groups.set(key, { models, orders: [...(groups.get(key)?.orders ?? []), order] });
+  }
+  return groups.size < 2 ? {} : { byModels: [...groups.values()].map((g) => ({ models: g.models, orders: g.orders.length, ...reckoned(g.orders) })) };
+}
+
+export function numbersOf(db: Database, projectId: ProjectId, now: string): NumbersView {
+  const all = counted(db, projectId, now, (orders) => orders.length >= LAST && enoughTaken(orders));
+  const orders = all.orders.slice(0, LAST);
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    projectId,
+    orders,
+    ...reckoned(orders),
+    ...byModels(orders),
     withdrawn: all.withdrawn,
     open: listOrders(db, projectId).filter((o) => o.closedAt === null).length,
     recent: faultShare(all.orders),

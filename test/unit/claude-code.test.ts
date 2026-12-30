@@ -1201,6 +1201,9 @@ test('each run of a judging role has its own renewal: a judgment that may run co
   assert.equal(executor.planner(), null);
   const planner = new ClaudeCodeExecutor({ ...SETTINGS, planningModel: 'opus' }, async () => READY).planner();
   assert.deepEqual([planner?.model, planner?.planner?.()], ['opus', null]);
+  // A lighter model for clear work only where the owner allows it, by the model that is named or, where none is, was reported.
+  const lighterOf = async (settings: object, reported: string[] = []): Promise<string | null | undefined> => (await new ClaudeCodeExecutor({ ...SETTINGS, ...settings }, async () => READY).lighter(reported))?.model;
+  assert.deepEqual([await lighterOf({ model: 'opus' }), await lighterOf({ model: 'opus', lighterWork: true }), await lighterOf({ lighterWork: true }, ['claude-opus-5-6']), await lighterOf({ lighterWork: true })], [undefined, 'sonnet', 'sonnet', undefined]);
   await planner?.run(request(), base.tools, new AbortController().signal);
   const planned = base.started.at(-1);
   assert.deepEqual([flag(planned?.argv ?? [], '--model'), planned?.argv.includes('--effort'), planned?.options?.environment], ['opus', false, { CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK: '1' }]);

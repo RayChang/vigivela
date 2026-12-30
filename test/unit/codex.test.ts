@@ -319,6 +319,12 @@ test('the models of the account are read page by page without the hidden ones, a
   assert.equal(new CodexExecutor({ model: 'gpt-6.2-sol', planningModel: 'gpt-6.2-sol', billingSource: payer } as ConstructorParameters<typeof CodexExecutor>[0], (() => Promise.reject(new Error('unused'))) as never).planner(), null, 'the model that does the work plans as well');
   const planner = new CodexExecutor({ model: null, planningModel: 'gpt-6.2-sol', billingSource: payer } as ConstructorParameters<typeof CodexExecutor>[0], (() => Promise.reject(new Error('unused'))) as never).planner();
   assert.deepEqual([planner?.model, planner?.planner?.()], ['gpt-6.2-sol', null]);
+  // The one for clear work is a tier below, from the list of the account, which is read once.
+  let read = 0;
+  const three = ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol'].map((model) => ({ ...offered[0]!, model }));
+  const usual = new CodexExecutor({ model: null, lighterWork: true, billingSource: payer } as ConstructorParameters<typeof CodexExecutor>[0], (() => Promise.reject(new Error('unused'))) as never, async () => ({ version: '0.180.0', fingerprint: 'f' }), async () => { read += 1; return three; });
+  const lighter = await usual.lighter(['gpt-6.2-sol']);
+  assert.deepEqual([lighter?.model, (await lighter?.lighter?.(['gpt-6.2-sol'])) ?? null, await usual.lighter([]), await executor.lighter(['gpt-6.2-sol']), read], ['gpt-6.1-terra', null, null, null, 1]);
 
   const effort = mock([start, turn, finalAnswer, completed]);
   await runTurn(effort.protocol, effort.tools, { ...input, effort: 'high' }, emptyObservation());

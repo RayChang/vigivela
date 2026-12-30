@@ -2,8 +2,8 @@
 // agents and the order in which the looks are tried.
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
-import type { UsageEntry } from '../../src/core/contracts.ts';
-import { answeredBy, billedBeyondPlan, claudeTable, claudeWorkEfforts, codexTable, codexWorkEfforts, lookChoices, modelsOfWork, sameWriters, weakerThanWork, writersOf, type LookWish, type ModelTable } from '../../src/executor/looks.ts';
+import type { UsageEntry, WorkEffort } from '../../src/core/contracts.ts';
+import { answeredBy, billedBeyondPlan, claudeTable, claudeWorkEfforts, codexTable, codexWorkEfforts, lighterThan, lookChoices, modelsOfWork, sameWriters, weakerThanWork, workToLookAt, writersOf, type LookWish, type ModelTable } from '../../src/executor/looks.ts';
 
 const shown = (wish: Partial<LookWish>, table: ModelTable): string[] => lookChoices({ work: [], named: null, ...wish }, table).map((c) => `${c.step}: ${c.model ?? 'default'}${c.effort ? ` ${c.effort}` : ''}`);
 
@@ -45,8 +45,19 @@ test("the work's own model looks one level above the highest effort it worked wi
   // A level the model does not have is passed over, and ultra is never asked for.
   assert.deepEqual(shown({ work: ['claude-opus-4-6'], asked: [{ models: [], effort: 'high' }] }, plan), ['more_effort: claude-opus-4-6 max', 'same: claude-opus-4-6']);
   const offered = [{ model: 'gpt-6.2-sol', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], standard: 'max' }];
-  assert.deepEqual(shown({ work: ['gpt-6.2-sol'], asked: [{ models: [], effort: 'max' }] }, codexTable(offered)), ['same: gpt-6.2-sol max']);
+  assert.deepEqual(shown({ work: ['gpt-6.2-sol'], asked: [{ models: [], effort: 'max' }] }, codexTable(offered)), ['same: gpt-6.2-sol max', 'same: gpt-6.2-sol']);
+  // One that works at the top by itself is not asked for less.
+  for (const standard of ['max', 'ultra']) assert.deepEqual(shown({ work: ['gpt-6.2-sol'], asked: [{ models: [], effort: 'medium' }] }, codexTable([{ ...offered[0]!, standard }])), ['more_effort: gpt-6.2-sol max', 'same: gpt-6.2-sol'], standard);
   assert.equal(codexTable(offered).moreEffort('gpt-6.2-sol'), null);
+});
+
+test('the model for clear work is the one a tier below the usual one, never the smallest, and none where the usual one is not known', () => {
+  const plan = claudeTable({ mayFable: false });
+  assert.deepEqual([['claude-fable-5-2'], ['claude-opus-5-6[1m]'], ['sonnet'], ['claude-haiku-5-5'], ['another'], []].map((usual) => lighterThan(usual, plan)), ['opus', 'sonnet', null, null, null, null]);
+  assert.equal(lighterThan(['claude-haiku-5-5', 'claude-opus-5-6'], plan), 'sonnet', 'the strongest that was reported is the usual one');
+  const at = (model: string): { model: string; efforts: string[]; standard: string } => ({ model, efforts: ['medium', 'high'], standard: 'medium' });
+  assert.equal(lighterThan(['gpt-6.2-sol'], codexTable([at('gpt-6-luna'), at('gpt-6.1-terra'), at('gpt-6.2-sol')])), 'gpt-6.1-terra');
+  assert.equal(lighterThan(['gpt-6.2-sol'], codexTable([at('gpt-6.2-sol')])), null, 'the account has none');
 });
 
 test('a model has the levels its agent says, and one that nothing is known of has all', () => {
@@ -91,6 +102,13 @@ test("the model that only planned did not do the work, where the planning has on
   const attempts = [{ purpose: 'intake', response: said('opus') }, { purpose: 'execute', response: said('sonnet') }, { purpose: 'execute', response: said('sonnet') }, { purpose: 'execute', response: null }];
   assert.deepEqual(modelsOfWork(attempts, false), ['opus', 'sonnet']);
   assert.deepEqual(modelsOfWork(attempts, true), ['sonnet']);
+  // After the try of a lighter model the look is chosen as after the usual one's work, whichever of them made the result.
+  const call = (model: string, meantFor: 'lighter' | null, effort: WorkEffort | null) => ({ purpose: 'execute', meantFor, effort, response: said(model) });
+  const plan = claudeTable({ mayFable: false });
+  const looks = (...[calls, usual]: [Parameters<typeof workToLookAt>[0], string | null]): string[] => shown(workToLookAt(calls, true, usual), plan);
+  const tried = call('claude-sonnet-5-6', 'lighter', 'high');
+  assert.deepEqual(looks([tried], 'opus'), ['more_effort: opus high', 'same: opus']);
+  assert.deepEqual(looks([tried, call('claude-opus-5-6', null, 'medium')], 'opus'), looks([call('claude-opus-5-6', null, null)], 'opus'));
 });
 
 test('Fable named where a subscription pays for Claude Code can bill beyond the plan, and nothing else does', () => {

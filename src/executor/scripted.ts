@@ -10,7 +10,7 @@
 //     "efforts"?: ["medium", ...], -- the levels the model has; without it, all of them
 //     "record"?: "<file>",      -- append every request the executor is given to this file, one
 //                                 JSON object { "purpose", "request" } a line; a call for the work also carries the
-//                                 "effort" it was asked with and "twiceTheTime"
+//                                 "model" and the "effort" it was asked with and "twiceTheTime"
 //     "trace"?: "<file>",       -- append what the tools of each judging call answered to this file, one
 //                                 JSON object { "purpose", "call", "originalRequest", "seen": [text, ...] } a line
 //     "roles"?: ["judge", ...], -- the judging roles the executor plays; by default those some
@@ -21,6 +21,7 @@
 //     "weaker"?: ["<model>", ...], -- the models whose answer is no second look
 //     "planning"?: "<model>",   -- the model named for the planning: the executor's `planner()` is this one asked as that
 //                                 model, and `"when": { "model": name }` tells which of the two a call is asked of
+//     "lighter"?: "<model>",    -- the model that may do clear work: the executor's `lighter()` is this one asked as that model
 //     "scenarios": [ { "match": "<substring of the request>",
 //                      "intake": [Step, ...], "execute": [Step, ...],
 //                      "negotiate"?: [RoleStep, ...], "judge"?: [RoleStep, ...],
@@ -169,6 +170,7 @@ interface ScriptOptions {
   // Set in the executor of a look.
   look: LookChoice;
   planning: string | null;
+  lighter: string | null;
   roleCalls: RoleCalls;
 }
 
@@ -287,6 +289,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
   readonly resolve?: ExecutorAdapter['resolve'];
   readonly looks?: NonNullable<ExecutorAdapter['looks']>;
   readonly planner?: NonNullable<ExecutorAdapter['planner']>;
+  readonly lighter?: NonNullable<ExecutorAdapter['lighter']>;
   private readonly look: LookChoice | null;
   private readonly scenarios: Scenario[];
   private readonly recordTo: string | null;
@@ -310,15 +313,18 @@ export class ScriptedExecutor implements ExecutorAdapter {
     const looks = options.looks ?? [];
     if (looks.length > 0) {
       this.looks = async () => ({
-        list: looks.map((look) => ({ ...look, adapter: new ScriptedExecutor(name, version, capabilities, scenarios, { ...options, looks: [], look, planning: null, model: look.model ?? options.model ?? null, roleCalls: this.roleCalls }) })),
+        list: looks.map((look) => ({ ...look, adapter: new ScriptedExecutor(name, version, capabilities, scenarios, { ...options, looks: [], look, planning: null, lighter: null, model: look.model ?? options.model ?? null, roleCalls: this.roleCalls }) })),
         weaker: (answered) => answered !== null && (options.weaker ?? []).includes(answered),
       });
     }
     const planning = options.planning ?? null;
+    const another = (model: string): ScriptedExecutor => new ScriptedExecutor(name, version, capabilities, scenarios, { ...options, looks: [], planning: null, lighter: null, model, roleCalls: this.roleCalls });
     if (planning !== null) {
       let made: ScriptedExecutor | null = null;
-      this.planner = () => (made ??= new ScriptedExecutor(name, version, capabilities, scenarios, { ...options, looks: [], planning: null, model: planning, roleCalls: this.roleCalls }));
+      this.planner = () => (made ??= another(planning));
     }
+    const lighter = options.lighter ?? null;
+    if (lighter !== null) this.lighter = () => Promise.resolve(another(lighter));
     const roles = options.roles ?? ROLE_PURPOSES.filter((purpose) => scenarios.some((s) => s[purpose].length > 0));
     // The service validates what a role returns; the script is test data.
     if (roles.includes('negotiate')) this.negotiate = (request, tools, signal) => this.role(request, tools, signal) as never;
@@ -376,11 +382,12 @@ export class ScriptedExecutor implements ExecutorAdapter {
       })),
       weaker: Array.isArray(parsed.weaker) ? parsed.weaker.map(String) : [],
       planning: typeof parsed.planning === 'string' ? parsed.planning : null,
+      lighter: typeof parsed.lighter === 'string' ? parsed.lighter : null,
     });
   }
 
   // Keep what the executor was given, for a test that reads it afterwards.
-  private record(purpose: string, request: unknown, asked: { effort?: WorkEffort; twiceTheTime?: boolean } = {}): void {
+  private record(purpose: string, request: unknown, asked: { model?: string | null; effort?: WorkEffort; twiceTheTime?: boolean } = {}): void {
     if (this.recordTo !== null) appendFileSync(this.recordTo, `${JSON.stringify({ purpose, request, ...asked })}\n`);
   }
 
@@ -646,7 +653,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
   }
 
   async run(request: ExecutorRequest, tools: ExecutorTools, signal: AbortSignal): Promise<ExecutorResponse> {
-    this.record(request.purpose, request, { effort: tools.effort, twiceTheTime: tools.twiceTheTime });
+    this.record(request.purpose, request, { model: this.model, effort: tools.effort, twiceTheTime: tools.twiceTheTime });
     const step = this.pick(request);
     if (typeof step === 'string') return { kind: 'error', message: `Scripted executor: ${step}.`, retryable: false, usage: [] };
     // The service validates the full response shape; the script is test data.

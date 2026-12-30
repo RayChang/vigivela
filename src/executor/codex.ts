@@ -7,7 +7,7 @@ import { callSeconds, takesLonger } from './adapter.ts';
 import type { CallRecorder, ExecutorAdapter, ExecutorRequest, ExecutorResponse, ExecutorTools, Looks, TryoutResponse, TryoutTools } from './adapter.ts';
 import { CHOICES, INTAKE_ASKS, INTAKE_SCHEMA, OUTPUT_SHOWN, WORK_SCHEMA, ROLE_SCHEMAS, failureKindIn, keptRequest, parserAnswer, roleBrief, roleSystem, toResponse, type RoleToolWords } from './brief.ts';
 import { relaxed, strict } from './codex-schema.ts';
-import { codexTable, codexWorkEfforts, lookChoices, weakerThanWork, type LookWish, type OfferedModel } from './looks.ts';
+import { codexTable, codexWorkEfforts, lighterThan, lookChoices, weakerThanWork, type LookWish, type OfferedModel } from './looks.ts';
 import { intakeBrief, workBrief } from './model-api.ts';
 import { CodexFailure, CodexFault, CodexProtocol, modelList, checkAccount, emptyObservation, runTurn, type TurnObservation } from './codex-protocol.ts';
 import { PHASE_OF, type ArbiterTools, type ArbitrateRequest, type ArbitrateResponse, type JudgeRequest, type JudgeResponse, type JudgeTools, type NegotiateRequest, type NegotiateResponse, type ResolveRequest, type ResolveResponse, type RoleRequest, type RoleResponse, type RoleTools } from './roles.ts';
@@ -33,6 +33,8 @@ export interface CodexSettings {
   model: string | null;
   // The model the owner named for the planning, of which `planner()` makes an adapter.
   planningModel?: string | null;
+  // The owner lets a lighter model do clear work: `lighter()` makes its adapter.
+  lighterWork?: true;
   budget: Budget;
   callTimeoutSeconds: number;
   // Set where the model above is one the owner named for a part of the order, which may be a name the account does not have.
@@ -215,11 +217,23 @@ export class CodexExecutor implements ExecutorAdapter {
     return model && model !== this.settings.model ? this.another(model, this.settings.effort ?? null, true) : null;
   }
 
+  async lighter(usual: readonly string[]): Promise<ExecutorAdapter | null> {
+    if (!this.settings.lighterWork) return null;
+    // A list that cannot be read names no model.
+    const model = lighterThan(this.settings.model === null ? usual : [this.settings.model], codexTable(await this.models()));
+    return model === null ? null : this.another(model, null, true);
+  }
+
   async workEfforts(models: readonly string[]): Promise<readonly WorkEffort[]> {
-    // Kept once it was read: asking for it waits for a call that is under way, and a review is not to wait for that of
-    // another order. A list that cannot be read refuses no level.
+    // A list that cannot be read refuses no level.
+    return codexWorkEfforts(this.settings.model, models, await this.models());
+  }
+
+  // Kept once it was read: asking for it waits for a call that is under way, and a review is not to wait for that of
+  // another order.
+  private async models(): Promise<OfferedModel[]> {
     if (this.known.length === 0) this.known = (await this.offered?.().catch(() => [])) ?? [];
-    return codexWorkEfforts(this.settings.model, models, this.known);
+    return this.known;
   }
 
   // A second look is the same client asked for another model or more effort, from the list of the account. Only the included
@@ -238,7 +252,8 @@ export class CodexExecutor implements ExecutorAdapter {
 
   // The same client for another model or effort, with what is known of it now: a look can be recorded before it is prepared.
   private another(model: string | null, effort: string | null, named = false): CodexExecutor {
-    const made = new CodexExecutor({ ...this.settings, model, effort, planningModel: null, ...(named ? { named } : {}) }, this.launch, this.look, this.offered);
+    const { planningModel: _planning, lighterWork: _lighter, ...settings } = this.settings;
+    const made = new CodexExecutor({ ...settings, model, effort, ...(named ? { named } : {}) }, this.launch, this.look, this.offered);
     made.facts = this.facts;
     return made;
   }

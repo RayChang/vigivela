@@ -19,13 +19,19 @@ export interface Changed extends Picked {
   planningModel: string | null;
   attempts: string | null;
   minutes: string | null;
+  // Turned on or off.
+  lighterWork: boolean | null;
 }
 
-export const NOTHING_CHANGED: Changed = { ...NOTHING_PICKED, docs: {}, payer: null, model: null, planningModel: null, attempts: null, minutes: null };
+// What belongs to one AI, and to no other that is chosen in its place.
+export const OF_ONE_AGENT = { payer: null, model: null, planningModel: null, lighterWork: null } as const;
+export const NOTHING_CHANGED: Changed = { ...NOTHING_PICKED, docs: {}, ...OF_ONE_AGENT, attempts: null, minutes: null };
 
 export const FIELDS = ['model', 'planningModel', 'attempts', 'minutes'] as const;
 export type Field = (typeof FIELDS)[number];
-export const CHANGES = ['docs', 'results', 'mainLine', 'page', 'who', 'payer', ...FIELDS, 'tokens', 'alone'] as const;
+export const SWITCHES = ['lighterWork'] as const;
+export type Switch = (typeof SWITCHES)[number];
+export const CHANGES = ['docs', 'results', 'mainLine', 'page', 'who', 'payer', ...FIELDS, ...SWITCHES, 'tokens', 'alone'] as const;
 export type Change = (typeof CHANGES)[number];
 
 export interface SettingsPlan extends Plan {
@@ -52,6 +58,8 @@ export interface SettingsPlan extends Plan {
   // What is in the fields, and what is in force: another AI brings a model of its own.
   fields: Record<Field, string>;
   was: Record<Field, string>;
+  // What is turned on; as in the fields, another AI brings its own, which is off.
+  switches: Record<Switch, boolean>;
   // The limit of tokens that is kept, or set along with the AI.
   tokens: number | null;
   wrong: Field[];
@@ -82,15 +90,16 @@ const minutesOf = (seconds: number): string => String(Math.round((seconds / 60) 
 interface Set {
   model: string | null;
   planningModel: string | null;
+  switches: Record<Switch, boolean>;
   credential: string | null;
   billingSource: string | null;
   limits: Pick<ExecutorChoice, 'budget' | 'attemptsNamed' | 'callTimeoutSeconds'> | null;
 }
 function setFor(name: string, now: ExecutorChoice | null, def: MachineDefaultExecutor | null): Set {
   const its = now?.executor === name ? now : def?.executor === name ? def : null;
-  // The machine's default has no word on the planning.
-  const planningModel = now?.executor === name ? (now.planningModel ?? null) : null;
-  return { model: its?.model ?? null, planningModel, credential: its?.credential ?? null, billingSource: its?.billingSource ?? null, limits: now ?? its };
+  // The machine's default has no word on the planning, nor on the switches.
+  const own = now?.executor === name ? now : null;
+  return { model: its?.model ?? null, planningModel: own?.planningModel ?? null, switches: { lighterWork: own?.lighterWork === true }, credential: its?.credential ?? null, billingSource: its?.billingSource ?? null, limits: now ?? its };
 }
 const said = (model: string | null, planningModel: string | null, limits: Set['limits']): Record<Field, string> => ({ model: model ?? '', planningModel: planningModel ?? '', attempts: limits && limits.attemptsNamed !== false ? String(limits.budget.maxAttempts) : '', minutes: limits ? minutesOf(limits.callTimeoutSeconds) : '' });
 
@@ -171,6 +180,8 @@ export function settingsPlan(settings: ProjectSettings, changed: Changed, line: 
   const fields = Object.fromEntries(FIELDS.map((field) => [field, changed[field] ?? proposed[field]])) as Record<Field, string>;
   const others = FIELDS.filter((field) => agent !== null && fields[field].trim() !== was[field]);
   for (const field of others) changes.add(field);
+  const switches = Object.fromEntries(SWITCHES.map((name) => [name, changed[name] ?? set.switches[name]])) as Record<Switch, boolean>;
+  for (const name of SWITCHES) if (agent !== null && switches[name] !== (executor?.[name] === true)) changes.add(name);
   // It is not typed here, and comes with the first AI where the machine sets one for it.
   const tokens = agent === null ? null : (set.limits?.budget.maxTokens ?? null);
   if (agent !== null && tokens !== (executor?.budget.maxTokens ?? null)) changes.add('tokens');
@@ -219,6 +230,7 @@ export function settingsPlan(settings: ProjectSettings, changed: Changed, line: 
     payerNow,
     fields,
     was,
+    switches,
     tokens,
     wrong,
     beyondPlan,
@@ -235,7 +247,7 @@ export function settingsPlan(settings: ProjectSettings, changed: Changed, line: 
 // The changes without those that were taken back: what says the same as is in force is no choice of the owner's, and would
 // put back what a command changes meanwhile.
 export function settled(settings: ProjectSettings, changed: Changed): Changed {
-  const plan = settingsPlan(settings, { ...changed, service: null, program: null, model: null, planningModel: null, attempts: null, minutes: null }, null);
+  const plan = settingsPlan(settings, { ...changed, service: null, program: null, model: null, planningModel: null, attempts: null, minutes: null, lighterWork: null }, null);
   const { delivery: now, executor, policy } = settings;
   const was = new Map(plan.documents.map((d) => [d.path, d.was]));
   const page = settings.look.preview.offer?.page ?? null;
@@ -253,6 +265,7 @@ export function settled(settings: ProjectSettings, changed: Changed): Changed {
     agent: same(changed.agent, executor?.executor ?? 'none'),
     payer: changed.payer === plan.payerNow ? changed.payer : null,
     ...Object.fromEntries(FIELDS.map((field) => [field, same(changed[field], plan.fields[field])])),
+    ...Object.fromEntries(SWITCHES.map((name) => [name, same(changed[name], plan.switches[name])])),
     alone: same(changed.alone, policy.accepted?.rules.deliversByItself === true),
   };
 }
@@ -288,7 +301,7 @@ function initSent(settings: ProjectSettings, plan: SettingsPlan, changed: Change
 // The parameters of `config.executor`; null where nothing of the AI is changed. What it is set to beside the fields of the
 // page goes along: the place of its key, and the limit of tokens.
 function executorSent(settings: ProjectSettings, plan: SettingsPlan, changed: Changed): Record<string, unknown> | null {
-  if (!plan.changes.some((change) => change === 'who' || change === 'payer' || (FIELDS as readonly string[]).includes(change))) return null;
+  if (!plan.changes.some((change) => change === 'who' || change === 'payer' || ([...FIELDS, ...SWITCHES] as readonly string[]).includes(change))) return null;
   if (plan.agent === null) return { executor: 'none' };
   const { connection } = plan.agent;
   const now = settings.executor;
@@ -303,6 +316,7 @@ function executorSent(settings: ProjectSettings, plan: SettingsPlan, changed: Ch
     credential: set.credential,
     model: fields.model.trim() || null,
     ...(fields.planningModel.trim() ? { planningModel: fields.planningModel.trim() } : {}),
+    ...Object.fromEntries(SWITCHES.filter((name) => plan.switches[name]).map((name) => [name, true])),
     maxTokens: plan.tokens,
     maxAttempts: numberOf('attempts', 1, set.limits && set.limits.attemptsNamed !== false ? set.limits.budget.maxAttempts : null),
     callTimeoutSeconds: numberOf('minutes', 60, set.limits?.callTimeoutSeconds ?? null),

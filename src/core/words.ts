@@ -1,6 +1,6 @@
 // Words a person reads for what the records hold: the service's sentences and the command line use the same ones.
 import { WORK_EFFORTS, type HowFar, type WorkEffort } from './contracts.ts';
-import type { Brief, ChangedScript, DashboardView, HostingService, OrderView, ProjectRemote, StalePackages, ModelNotToBeHad, TestsOfResult } from './contracts.ts';
+import type { Brief, ChangedScript, DashboardView, HostingService, OrderView, ProjectRemote, StalePackages, ModelNotToBeHad, TestsOfResult, WorkKind, WorkedBy } from './contracts.ts';
 
 // An executor by the name a person knows it by. Where a person is to type the name, it stays as it is stored.
 export const executorName = (executor: string): string => (executor === 'claude-code' ? 'Claude Code' : executor === 'model-api' ? 'the model API' : executor === 'codex-cli' ? 'Codex CLI' : executor);
@@ -78,7 +78,8 @@ const NOT_RUN: Record<'en' | 'zh', Record<TestsOfResult['notRun'][number]['why']
   },
 };
 
-export function notToBeHadWords({ model }: ModelNotToBeHad, language: 'en' | 'zh'): string {
+export function notToBeHadWords({ use, model }: ModelNotToBeHad, language: 'en' | 'zh'): string {
+  if (use === 'lighter') return language === 'zh' ? `較輕的模型 ${model} 用不了，改由平常的模型做。` : `The lighter model ${model} was not to be had, so the usual model did the work.`;
   return language === 'zh'
     ? `指定用來規劃的模型 ${model} 用不了，改用平常的模型。`
     : `The model ${model}, named for the planning, was not to be had, so the usual model was asked instead.`;
@@ -112,6 +113,19 @@ export const pageRemedy = ({ status, from }: Pick<DashboardView, 'status' | 'fro
     : `To ${status === 'off' ? 'turn it on' : 'give it another port'}: vigivela config dashboard port <number>.`;
 
 const EFFORT_WORDS: Record<WorkEffort, string> = { medium: 'medium', high: 'high', xhigh: 'extra high', max: 'max' };
+const EFFORT_ZH: Record<WorkEffort, string> = { medium: '中等', high: '高', xhigh: '超高', max: '最高' };
+
+// Of what kind the work of an order is, and who did it: the same words in the status, the report and the page.
+const KIND_WORDS: Record<'en' | 'zh', Record<WorkKind['kind'], string>> = {
+  en: { clear: 'simple and clear', usual: 'usual', large: 'large' },
+  zh: { clear: '簡單明確', usual: '一般', large: '大型' },
+};
+export const kindWords = ({ kind }: WorkKind, language: 'en' | 'zh'): string => KIND_WORDS[language][kind];
+
+export function workedWords({ model, whose, attempts, effort }: WorkedBy, language: 'en' | 'zh'): string {
+  if (language === 'zh') return `${model ?? 'AI 自己選的模型'}${whose === 'lighter' ? '（較輕的模型）' : whose === 'stronger' ? '（較強的模型）' : ''}：做了 ${attempts} 次${effort === null ? '' : `，推理強度${attempts > 1 ? '最高到' : ''}「${EFFORT_ZH[effort]}」`}`;
+  return `${model ?? "the agent's own choice of model"}${whose === 'usual' ? '' : ` (a ${whose} model)`}: ${attempts} attempt${attempts === 1 ? '' : 's'}${effort === null ? '' : `, ${attempts > 1 ? 'up to ' : 'at '}${EFFORT_WORDS[effort]} effort`}`;
+}
 
 // What an owner can do where an order does not get as far as it could: accept rules that give it the rounds and do not
 // stop it early, name a higher number of attempts.

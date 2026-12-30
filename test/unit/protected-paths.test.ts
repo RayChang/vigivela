@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CheckSet, ChecksFile, Criterion, Deliverable, RegisteredCheck } from '../../src/core/contracts.ts';
 import { landingPath, reachOf, WorkspacePathError } from '../../src/core/workspace.ts';
-import { checkWarnings, commandCheckFrom, draftProblems, pipelinesTouched, pipelineWarnings, protectedReason, resolveCriteria, restedOn, standingChecks, withinDeliverables, writeRefusal } from '../../src/engine/registered.ts';
+import { checkWarnings, commandCheckFrom, draftProblems, pipelinesTouched, pipelineWarnings, notClear, protectedReason, resolveCriteria, restedOn, standingChecks, withinDeliverables, writeRefusal } from '../../src/engine/registered.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
 afterEach(cleanup);
@@ -281,4 +281,18 @@ test('a write lands where its directories lead, links included', async () => {
   assert.equal(landingPath(root, 'link.sh'), 'link.sh');
   assert.throws(() => landingPath(root, 'out/x'), WorkspacePathError);
   assert.throws(() => landingPath(root, '../x'), WorkspacePathError);
+});
+
+test('work counts as clear only where the draft says so, an accepted check shows that it holds, nothing it rests on is touched, and no token is limited', () => {
+  const clear = { workKind: { kind: 'clear' as const, reason: 'One function.', shownBy: 'check:unit' }, criteria: [fileCriterion, unitCriterion], deliverables: deliver('src/a.ts'), budget: { maxTokens: null, maxAttempts: 1 } };
+  assert.equal(notClear(clear, set), null);
+  const usual = (more: Partial<Parameters<typeof notClear>[0]>, checks: CheckSet | undefined = set): string => notClear({ ...clear, ...more }, checks) ?? 'clear';
+  for (const kind of ['usual', 'large'] as const) assert.match(usual({ workKind: { ...clear.workKind, kind } }), /does not call it clear/);
+  assert.match(notClear({ ...clear, workKind: undefined } as never, set) ?? '', /does not call it clear/, 'a draft from before there were kinds');
+  for (const shownBy of [null, 'A', 'gone']) assert.match(usual({ workKind: { ...clear.workKind, shownBy } }), /no accepted check/, String(shownBy));
+  // The checks were changed or taken away since the draft.
+  assert.match(notClear(clear, undefined) ?? '', /no accepted check/);
+  assert.match(usual({}, { ...set, checks: [lint] }), /no accepted check/);
+  assert.match(usual({ deliverables: deliver('src/a.ts', 'test/a.test.ts') }), /a check rests on/);
+  assert.match(usual({ budget: { maxTokens: 5000, maxAttempts: 3 } }), /tokens are limited/);
 });

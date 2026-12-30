@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { ordersFound, orderList } from '../../src/cli/format.ts';
 import { endsTheWait } from '../../src/cli/wait.ts';
 import type { OrderList } from '../../src/core/contracts.ts';
-import { executorName, startedWords, statusRow } from '../../src/core/words.ts';
+import { executorName, startedWords, statusRow, workedWords } from '../../src/core/words.ts';
 
 test('an executor has the name a person knows it by, and any other goes by its own', () => {
   assert.equal(executorName('claude-code'), 'Claude Code');
@@ -24,6 +24,13 @@ test('a start is the time of day in UTC and how long ago it was', () => {
     // A clock that was set back.
     ['2026-12-20T02:50:00.000Z', 'just now'],
   ] as const) assert.equal(startedWords(at, now), `started 02:56 UTC, ${ago}`, now);
+});
+
+test('who worked an order is told with how often and how hard, and a model that is not the usual one by what it is', () => {
+  const by = { model: 'm', whose: 'usual' as const, attempts: 1, effort: 'medium' as const };
+  assert.deepEqual([workedWords(by, 'en'), workedWords({ ...by, whose: 'lighter', effort: 'high' }, 'en'), workedWords({ ...by, model: null, attempts: 3, effort: 'xhigh' }, 'en'), workedWords({ ...by, effort: null }, 'en')],
+    ['m: 1 attempt, at medium effort', 'm (a lighter model): 1 attempt, at high effort', "the agent's own choice of model: 3 attempts, up to extra high effort", 'm: 1 attempt']);
+  assert.deepEqual([workedWords(by, 'zh'), workedWords({ ...by, whose: 'lighter', attempts: 2, effort: 'max' }, 'zh')], ['m：做了 1 次，推理強度「中等」', 'm（較輕的模型）：做了 2 次，推理強度最高到「最高」']);
 });
 
 test('a row of status puts its value in the column after a name padded to 15, two spaces in', () => {

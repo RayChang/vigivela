@@ -99,6 +99,7 @@ import { joinedSeries, seriesWait } from '../engine/series.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import type { RolePurpose } from '../executor/roles.ts';
 import { resultWords } from '../engine/report.ts';
+import { withWorkedBy } from '../engine/worked.ts';
 import { nameOf } from '../engine/request-text.ts';
 import { briefFor } from '../engine/ladder.ts';
 import { reachOrdersAgreedBefore } from '../engine/later-checks.ts';
@@ -989,6 +990,7 @@ export function statusOf(ctx: ServiceContext, row: OrderRow): OrderStatus {
     rejectedAnswers: rejectedAnswerViews(ctx.db, row.orderId),
     place: placeOf(ctx.db, row.orderId),
     ...(row.continues === null ? {} : { continues: row.continues }),
+    ...withWorkedBy(ctx.db, row.orderId),
   };
 }
 
@@ -1286,7 +1288,7 @@ export async function handleConfigExecutor(ctx: ServiceContext, params: ConfigEx
   const connections = await ctx.executors.connections(project.projectId);
   const chosenBy = `person:${params.requester ?? 'unknown'}`;
   // The choice as the person made it: a key by its reference only.
-  const said = { executor: params.executor, billing: params.billing, model: params.model, credential: params.credential, maxTokens: params.maxTokens, maxAttempts: params.maxAttempts, callTimeoutSeconds: params.callTimeoutSeconds, ...(params.planningModel ? { planningModel: params.planningModel } : {}) };
+  const said = { executor: params.executor, billing: params.billing, model: params.model, credential: params.credential, maxTokens: params.maxTokens, maxAttempts: params.maxAttempts, callTimeoutSeconds: params.callTimeoutSeconds, ...(params.planningModel ? { planningModel: params.planningModel } : {}), ...(params.lighterWork ? { lighterWork: true } : {}) };
   if (params.executor === 'none') {
     transaction(ctx.db, () => {
       const had = choiceView(latestExecutorChoice(ctx.db, project.projectId)) !== null;
@@ -1325,6 +1327,7 @@ export async function agreedChoice(
     ...(params.maxAttempts === null ? { attemptsNamed: false as const } : {}),
     callTimeoutSeconds: params.callTimeoutSeconds ?? DEFAULT_CALL_TIMEOUT_SECONDS,
     ...(params.planningModel ? { planningModel: params.planningModel } : {}),
+    ...(params.lighterWork ? { lighterWork: true as const } : {}),
   };
   if (params.executor === MODEL_API) {
     // The owner names where the key is kept, and agrees to who pays: the key

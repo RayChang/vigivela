@@ -2,7 +2,7 @@
 import { useState, type ReactNode } from 'react';
 import type { Criterion, CriterionReview, DeliveryReport } from '../../core/contracts.ts';
 import type { OrderPage } from '../../core/page-views.ts';
-import { notToBeHadWords, testsWords } from '../../core/words.ts';
+import { kindWords, notToBeHadWords, testsWords, workedWords } from '../../core/words.ts';
 import { Tabs } from '../glass.tsx';
 import { Icon, type IconName } from '../parts.tsx';
 import type { Language } from '../words.ts';
@@ -22,7 +22,7 @@ export function Detail({ page, language }: { page: OrderPage; language: Language
       <div className="detail-in">
         {tab === 'points' && <Points page={page} own={own} />}
         {tab === 'usage' && <Usage page={page} own={own} language={language} />}
-        {tab === 'asked' && <Asked page={page} own={own} />}
+        {tab === 'asked' && <Asked page={page} own={own} language={language} />}
         {tab === 'report' && page.report && <Report report={page.report} own={own} language={language} />}
       </div>
     </section>
@@ -114,6 +114,7 @@ function Bars({ rows, language }: { rows: { name: string; tokens: number | null 
 
 function Usage({ page, own, language }: { page: OrderPage; own: OrderWords; language: Language }): ReactNode {
   const { usage } = page;
+  const worked = page.status.workedBy ?? [];
   if (usage.calls === 0) return <p className="dim">{own.noUsage}</p>;
   const steps = usage.steps.filter((s) => s.calls > 0).map((s) => ({ name: own.steps[s.step], tokens: s.tokens }));
   // A model whose program told no count is named without one, never as nothing.
@@ -128,17 +129,19 @@ function Usage({ page, own, language }: { page: OrderPage; own: OrderWords; lang
       {usage.unmeasuredCalls > 0 && <p className="dim">{own.unmeasured(usage.unmeasuredCalls)}</p>}
       {steps.length > 0 && <><h3>{own.byStep}</h3><Bars rows={steps} language={language} /></>}
       {models.length > 0 && <><h3>{own.byModel}</h3><Bars rows={models} language={language} /></>}
+      {worked.length > 0 && <><h3>{own.workedBy}</h3><ul>{worked.map((w, i) => <li key={i}>{workedWords(w, language)}</li>)}</ul></>}
     </>
   );
 }
 
-function Asked({ page, own }: { page: OrderPage; own: OrderWords }): ReactNode {
+function Asked({ page, own, language }: { page: OrderPage; own: OrderWords; language: Language }): ReactNode {
   const { originalRequest, workOrder } = page.status;
   return (
     <div className="asked">
       <h3>{own.original}</h3>
       <p>{originalRequest}</p>
       {workOrder?.goal && <><h3>{own.goal}</h3><p lang="en">{workOrder.goal}</p></>}
+      {workOrder?.workKind && <><h3>{own.kind}</h3><p>{kindWords(workOrder.workKind, language)}</p><p className="dim">{workOrder.workKind.reason}</p></>}
       {workOrder && workOrder.deliverables.length > 0 && <><h3>{own.delivers}</h3><ul>{workOrder.deliverables.map((d) => <li key={d.path}><code>{d.path}</code><span lang="en">{d.description}</span></li>)}</ul></>}
       {workOrder?.doNotTouch && workOrder.doNotTouch.length > 0 && <><h3>{own.untouched}</h3><ul>{workOrder.doNotTouch.map((what) => <li key={what}><code>{what}</code></li>)}</ul></>}
     </div>

@@ -97,7 +97,7 @@ test('an answer with an unknown kind, an unnamed property or a value of the wron
 
 // The proposal of a worker's schema with a criterion of every check, and a null scope.
 // What a draft says besides, and a change does not have to.
-const DRAFTED = { title: 'T', context: null, doNotTouch: [] };
+const DRAFTED = { title: 'T', context: null, doNotTouch: [], workKind: { kind: 'clear', reason: 'One entry.', shownBy: 'D' } };
 
 const EVERY_CHECK = {
   goal: 'Write the entry.',
@@ -132,6 +132,7 @@ test('the answers each parser takes at its edges hold against its schema, so tha
     { kind: 'agree', procedures: [], needsPerson: [] },
     { kind: 'agree', procedures: [{ criterionId: 'H1', procedure: 'Read it.' }] },
     { kind: 'object', objections: [{ field: 'criteria', mustSay: 'Name the file.' }] },
+    { kind: 'object', objections: [{ field: 'workKind', mustSay: 'Its cause is not known.' }] },
   ]) {
     assert.notEqual(parseNegotiateResponse(taken('negotiate', answer), human).kind, 'error', JSON.stringify(answer));
   }

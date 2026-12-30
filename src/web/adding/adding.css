@@ -80,6 +80,7 @@ form.line{display:flex;gap:8px;max-width:520px}form.line input{flex:1}
 .adding-side dd s{color:var(--mute);font-weight:400}.adding-side dd.effect{grid-column:1/-1;margin-top:-6px;color:var(--mute);font-size:13.5px;font-weight:400;text-align:left}
 .limits{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:12px;align-items:start}
 .limits label{display:grid;gap:5px;font-size:14px}.limits b{font-weight:600}.limits small{color:var(--mute);font-size:13px}.adding .limits input{font-family:var(--mono);font-size:14px}.adding .limits input[aria-invalid=true]{border-color:var(--bad)}.limits input[aria-invalid=true]+small{color:var(--bad)}
+.turn{display:flex;gap:10px;align-items:start;font-size:14px}.turn input{flex:none;margin-top:3px}.turn span{display:grid;gap:3px}.turn b{font-weight:600}.turn small{color:var(--mute);font-size:13px}
 .program .pair{display:flex;flex-wrap:wrap;gap:8px}.documents em{font-family:var(--sans);font-style:normal}.documents label:has(em) input:not(:checked)+span{text-decoration:none}
 .check-list.plain{display:grid;gap:10px}.check-list.plain li{display:grid;grid-template-columns:minmax(0,1fr) auto}
 

@@ -36,10 +36,11 @@ import type { OrderRow } from '../store/orders.ts';
 import { endBlocks } from './blocks.ts';
 import { REVIEWER } from './checks.ts';
 import { acceptedWords, bySecondLook } from './judging.ts';
-import { limitWaitOf } from './limit-wait.ts';
+import { limitWaitOf, otherModelsEnded } from './limit-wait.ts';
 import { testsOfResult } from './tests-here.ts';
 import { transition } from './transitions.ts';
 import { summarizeUsage } from './usage.ts';
+import { withWorkedBy } from './worked.ts';
 import { listSystemDecisions, type SystemDecisionRow } from '../store/policy.ts';
 import { orderRequestOf, orderTreeOf, requestView } from '../store/deliveries.ts';
 import { callerOf } from '../store/journal.ts';
@@ -280,12 +281,10 @@ function testsFrom(db: Database, row: Pick<OrderRow, 'projectId'>, review: Revie
   return tests === null ? {} : { tests };
 }
 
-// The models the owner named that the order did without, as its events say them.
+// The models in the place of the usual one that were not to be had, as the order's events say them. A lighter one whose try
+// came to nothing is told with those who worked.
 export function notToBeHad(events: readonly Pick<OrderEvent, 'kind' | 'payload'>[]): Pick<DeliveryReport, 'modelsNotToBeHad'> {
-  const met = events.flatMap((e): ModelNotToBeHad[] => {
-    const p = e.kind === 'other_model_ended' ? (e.payload as Partial<ModelNotToBeHad> | null) : null;
-    return p?.use === 'planning' && typeof p.model === 'string' ? [{ use: p.use, model: p.model, reason: p.reason ?? '' }] : [];
-  });
+  const met = otherModelsEnded(events).flatMap(({ use, model, reason, callId }): ModelNotToBeHad[] => (model !== null && callId !== null ? [{ use, model, reason }] : []));
   return met.length > 0 ? { modelsNotToBeHad: met } : {};
 }
 
@@ -337,6 +336,8 @@ function buildReport(db: Database, row: OrderRow, reason: string, closure: Deliv
     ...(outcome === 'succeeded' && finalReview?.looks ? { unconfirmed: unconfirmedOf(finalReview, workOrder) } : {}),
     ...(outcome === 'succeeded' ? testsFrom(db, row, finalReview) : {}),
     ...notToBeHad(events),
+    ...(workOrder?.workKind ? { workKind: workOrder.workKind } : {}),
+    ...withWorkedBy(db, row.orderId),
     autonomy: autonomyFrom(db, row, workOrder, finalReview, events),
     ...withSeries(db, row.orderId),
     closedAt,

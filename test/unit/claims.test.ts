@@ -11,7 +11,7 @@ import { attemptsUsed, checkWriteClaim, claimStep, limitBeforeApproval, limitCom
 import { transition } from '../../src/engine/transitions.ts';
 import type { ExecutorResponse } from '../../src/executor/adapter.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
-import { approveRevision, finishAttempt, insertAttempt, recordUsage, saveDraft } from '../../src/store/engine.ts';
+import { approveRevision, finishAttempt, insertAttempt, insertEvent, recordUsage, saveDraft } from '../../src/store/engine.ts';
 import { endActiveClaim, insertAuthorization, insertClaim, revokeAuthorization } from '../../src/store/execution.ts';
 import { getOrderById, insertOrder } from '../../src/store/orders.ts';
 import { insertProject } from '../../src/store/projects.ts';
@@ -222,6 +222,10 @@ test('an attempt that only asked for another agreement, or asked a question, is 
     attempt(11, { kind: 'stopConditionMet', condition: 'x', evidence: [] });
     attempt(12, { kind: 'error', message: 'broke', retryable: false });
     assert.equal(attemptsUsed(one, ORDER), 6);
+    // The try of a lighter model is not counted once it is over, whatever ended it.
+    insertEvent(one, { orderId: ORDER, revision: 1, stateVersion: 1, fromState: 'queued', toState: 'queued', kind: 'other_model_ended', actor: 'service', reason: 'x', payload: { use: 'lighter', model: 'small', attemptId: 'att_12', reason: 'x' }, createdAt: NOW });
+    assert.equal(attemptsUsed(one, ORDER), 5);
+    assert.match(said() ?? '', / The try of a lighter model is not counted\.$/);
     // What the owner can do about it: more attempts, where there are tokens for them.
     const left = { attemptsLeft: 0, tokensLeft: null, exhausted: '' };
     assert.deepEqual([left, { ...left, tokensLeft: 5 }, { ...left, tokensLeft: 0 }, { ...left, attemptsLeft: 1, tokensLeft: 0 }].map((l) => limitCommands(l).includes('retry')), [true, true, false, false]);

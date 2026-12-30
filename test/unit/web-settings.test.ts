@@ -179,6 +179,17 @@ test("the planning's model is sent as it is kept, cleared with another AI, and F
   assert.deepEqual(change(settings({ executor: { ...claude, billingSource: 'api_key:K' }, connections: [connection('claude-code', 'ready', 'api_key:K')] }), { model: 'fable' }).plan.beyondPlan, []);
 });
 
+test('clear work for a lighter model is turned on and off, kept with other changes, and off again with another AI', () => {
+  assert.deepEqual([change(settings(), {}).plan.switches.lighterWork, change(settings(), { lighterWork: false }).plan.changes], [false, []]);
+  const on = change(settings(), { lighterWork: true });
+  assert.deepEqual([on.plan.changes, on.parts.map((p) => p.method), on.parts[0]?.params.lighterWork], [['lighterWork'], ['config.executor'], true]);
+  const given = settings({ executor: { ...claude, lighterWork: true } });
+  assert.deepEqual([change(given, {}).plan.changes, change(given, { attempts: '5' }).parts[0]?.params.lighterWork], [[], true]);
+  assert.equal('lighterWork' in (change(given, { lighterWork: false }).parts[0]?.params ?? {}), false);
+  const other = change(given, { agent: 'codex-cli' });
+  assert.deepEqual([other.plan.changes, 'lighterWork' in (other.parts[0]?.params ?? {})], [['who', 'lighterWork'], false]);
+});
+
 test('another payer is agreed to by the owner only, and a field that cannot be is named', () => {
   const given = settings({ connections: [connection('claude-code', 'ready', 'subscription:pro')] });
   assert.equal(change(given, {}).plan.payerNow, 'subscription:pro');

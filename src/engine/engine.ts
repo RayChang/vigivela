@@ -40,6 +40,7 @@ import type {
   RefusedWrite,
   Review,
   UsageEntry,
+  WorkKind,
   WorkOrder,
   WorkOrderField,
   Passing,
@@ -48,8 +49,8 @@ import type { Waits, WaitingCause } from '../core/causes.ts';
 import { CANARY_VARIANTS, RENEWAL_EVENT_KIND, SCHEMA_VERSION, WORK_ORDER_FIELDS } from '../core/contracts.ts';
 import { isRunning, startChild, stopGroup, type ProcessRecord, type StartedChild } from '../executor/process.ts';
 import { takesLonger } from '../executor/adapter.ts';
-import { modelsOfWork, type LookWish } from '../executor/looks.ts';
-import { higherThan, nextStep, WORK_EFFORTS, type WorkEffort, type WorkStep as EffortStep } from './steps.ts';
+import { answeredBy, modelsOfWork, workToLookAt, type LookWish } from '../executor/looks.ts';
+import { higherThan, lighterEffort, nextStep, WORK_EFFORTS, type WorkEffort, type WorkStep as EffortStep } from './steps.ts';
 import { VigivelaError } from '../core/errors.ts';
 import type { OrderId, ProjectId } from '../core/ids.ts';
 import { newId } from '../core/ids.ts';
@@ -195,7 +196,7 @@ import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.
 import { BunSqliteSaver } from './checkpointer.ts';
 import { Turns } from './turns.ts';
 import { attemptsUsed, blockOrder, checkWriteClaim, claimStep, limitBeforeApproval, limitCommands, limitsBlock, limitUsedUp, remainingLimits, SERVICE_ACTOR, SERVICE_ERROR, serviceErrorReason, type ClaimOutcome, type LimitBeforeApproval, type Limits } from './claims.ts';
-import { callsAsMade, lacksModel, limitPlan, limitRow, limitSentence, limitWaitOf, passedOver, passingOf, timerMs, usableUntil, usesNoAttempt, type LimitWait } from './limit-wait.ts';
+import { callsAsMade, lacksModel, limitPlan, limitRow, limitSentence, limitWaitOf, otherModelsEnded, passedOver, passingOf, timerMs, usableUntil, usesNoAttempt, type LimitWait } from './limit-wait.ts';
 import { takeOverChecks } from './later-checks.ts';
 import { titled, titledIn } from './request-text.ts';
 import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause, withoutPlace } from './ladder.ts';
@@ -217,7 +218,7 @@ import { listProjectDir, readProjectFile, replaceCopyFile, skillToOpen, ViewRefu
 import { openCanonicalDescriptor, readCanonicalLink } from './view-descriptor.ts';
 import { AgentBroker, brokeredTools, type AgentActions, type AgentChild } from '../executor/agent-tools.ts';
 import { findProgram, realPath, recordedWalls, within, type Wall, type WallView } from './wall.ts';
-import { checkWarnings, draftProblems, notRunNow, pipelinesTouched, pipelineWarnings, restedOn, restsOnFile, secretsRefusal, stillAccepted, withinDeliverables, writeRefusal } from './registered.ts';
+import { checkWarnings, draftProblems, notClear, notRunNow, pipelinesTouched, pipelineWarnings, restedOn, restsOnFile, secretsRefusal, stillAccepted, withinDeliverables, writeRefusal } from './registered.ts';
 import { criteriaOf, earlierPoints, givenUpWords, ownCriteria, passedWords, pointsToTakeOver, type AgreementCriteria } from './earlier.ts';
 import { GOES_ON, goesOnFrom, goingOnFor, TOOK_OVER, tookOver, withTakenOver, type GoesOn, type TookOver } from './going-on.ts';
 import { hiddenAt, hiddenPathsOf, hiddenPlaces, workerCriterion, workerReview } from './holdout.ts';
@@ -2141,6 +2142,7 @@ export class Engine {
       stopConditions: proposal.stopConditions,
       openQuestions: listQuestions(this.db, row.orderId, row.revision),
       impactStudy: proposal.impactStudy,
+      ...kindOf(current ? current.workKind : proposal.workKind),
       contextVersions,
       baseline: null,
     };
@@ -2636,7 +2638,11 @@ export class Engine {
       const { documents, versions } = this.contextFor(row.projectId, filesOf(this.db, row));
       const workers = [`${executor.name}@${process.pid}`];
       if (this.faults.has('race_second_worker')) workers.push(`${executor.name}@${process.pid}/second`);
-      const levels = await this.workLevels(row, executor);
+      // Who does this attempt: a lighter model that has its one try at clear work, else the usual one.
+      const lighter = await this.lighterFor(row, executor);
+      if (lighter) await this.prepared(lighter);
+      const by = lighter ?? executor;
+      const levels = lighter ? ((await lighter.workEfforts?.([])) ?? WORK_EFFORTS) : await this.workLevels(row, executor);
       await Promise.all(
         workers.map(async (worker) => {
           // Let every contender see the same queued state before any of them claims.
@@ -2645,11 +2651,11 @@ export class Engine {
           try {
             outcome = transaction(this.db, () => {
               // From the attempts before this one, so it is taken before the claim inserts it.
-              const step = this.stepFor(row, levels);
-              const claimed = claimStep(this.db, { orderId: row.orderId, expectedVersion: row.stateVersion, worker, executor, contextVersions: versions }, this.now());
+              const step = lighter ? { whose: 'lighter' as const, effort: lighterEffort(levels) } : this.stepFor(row, levels);
+              const claimed = claimStep(this.db, { orderId: row.orderId, expectedVersion: row.stateVersion, worker, executor: by, contextVersions: versions }, this.now());
               // The claim inserts the attempt; what it runs under goes with it.
               if (claimed.kind !== 'claimed') return claimed;
-              recordAttemptCircumstances(this.db, claimed.attempt.attemptId, this.attemptCircumstances(executor, row.projectId));
+              recordAttemptCircumstances(this.db, claimed.attempt.attemptId, this.attemptCircumstances(by, row.projectId));
               const meantFor = step?.whose ?? 'usual';
               recordAttemptStep(this.db, claimed.attempt.attemptId, meantFor, step?.effort ?? null);
               return { ...claimed, attempt: { ...claimed.attempt, meantFor, effort: step?.effort ?? null } };
@@ -2676,25 +2682,25 @@ export class Engine {
             });
             return;
           }
-          await this.finishExecute(await this.runExecute(outcome, project.root, filesOf(this.db, row), documents));
+          await this.finishExecute(await this.runExecute(outcome, by, project.root, filesOf(this.db, row), documents));
         }),
       );
     });
   }
 
   // `root` is the project as the executor is told of it, `files` where the order's files are.
-  private async runExecute(claimed: Extract<ClaimOutcome, { kind: 'claimed' }>, root: string, files: string, documents: ContextDocument[]): Promise<AttemptRow> {
+  private async runExecute(claimed: Extract<ClaimOutcome, { kind: 'claimed' }>, by: ExecutorAdapter, root: string, files: string, documents: ContextDocument[]): Promise<AttemptRow> {
     // The call is the order's from here on, so that what stops the order stops the copy of its project too.
     const { orderId } = claimed.row;
     const controller = this.callFor(orderId);
     try {
-      return await this.callWorker(claimed, root, files, documents, controller);
+      return await this.callWorker(claimed, by, root, files, documents, controller);
     } finally {
       this.calls.end(orderId, controller);
     }
   }
 
-  private async callWorker(claimed: Extract<ClaimOutcome, { kind: 'claimed' }>, root: string, files: string, documents: ContextDocument[], controller: AbortController): Promise<AttemptRow> {
+  private async callWorker(claimed: Extract<ClaimOutcome, { kind: 'claimed' }>, by: ExecutorAdapter, root: string, files: string, documents: ContextDocument[], controller: AbortController): Promise<AttemptRow> {
     const { row, claim, attempt, grant, limits } = claimed;
     this.faultAt('work_error', row.orderId);
     const revision = getRevision(this.db, row.orderId, row.revision);
@@ -2716,11 +2722,10 @@ export class Engine {
     // for this claim. It never writes into the project: after the call the
     // service brings in what the agreement allows (importCandidate).
     let workDir: string | null = null;
-    const adapter = this.executorFor(row.projectId);
-    if (adapter?.writes === 'work_copy') {
+    if (by.writes === 'work_copy') {
       const copy = workCopyAt(this.workBase, attempt.attemptId);
       try {
-        await this.copyOf(files, copy, [...this.kept(row.projectId).dirs, ...this.holdoutAt(row.projectId, [files], files)], adapter.agentTools === true, controller.signal);
+        await this.copyOf(files, copy, [...this.kept(row.projectId).dirs, ...this.holdoutAt(row.projectId, [files], files)], by.agentTools === true, controller.signal);
       } catch (error) {
         // Without its work copy the executor is not called: it would have nowhere to write.
         void this.dropWorkCopy(copy);
@@ -2777,7 +2782,7 @@ export class Engine {
           }
         : {}),
     };
-    return this.invoke(this.requireExecutor(request.projectId), row.orderId, attempt.attemptId, request, tools, checks?.end, controller);
+    return this.invoke(by, row.orderId, attempt.attemptId, request, tools, checks?.end, controller);
   }
 
   // The last review of the order's work. A change of the agreement does not take it away: until the first one under the
@@ -2813,13 +2818,64 @@ export class Engine {
 
   // The levels the model that works the order has, of those the work is asked with.
   private async workLevels(row: Pick<OrderRow, 'orderId' | 'projectId'>, executor: ExecutorAdapter | null = this.executorFor(row.projectId)): Promise<readonly WorkEffort[]> {
-    const models = modelsOfWork(listAttemptsAsMade(this.db, row.orderId), executor?.planner?.() != null);
-    return (await executor?.workEfforts?.(models)) ?? WORK_EFFORTS;
+    return (executor && (await executor.workEfforts?.(this.usualReported(row, executor)))) ?? WORK_EFFORTS;
   }
 
-  // The step of the next attempt at the work of an order.
+  // The models that the calls of an order reported where the usual one was asked.
+  private usualReported(row: Pick<OrderRow, 'orderId'>, executor: ExecutorAdapter): string[] {
+    return modelsOfWork(listAttemptsAsMade(this.db, row.orderId).filter((a) => a.meantFor !== 'lighter'), executor.planner?.() != null);
+  }
+
+  // The lighter model that does the next attempt at an order, or null: the work is clear, the owner allows it, and its one
+  // try is neither over nor was the work begun by the usual model.
+  private async lighterFor(row: OrderRow, executor: ExecutorAdapter): Promise<ExecutorAdapter | null> {
+    const agreement = getRevision(this.db, row.orderId, row.revision)?.workOrder;
+    if (!agreement || !executor.lighter || notClear(agreement, latestCheckSet(this.db, row.projectId)) !== null) return null;
+    if (listOrderAttempts(this.db, row.orderId, 'execute').some((a) => a.meantFor !== 'lighter') || this.lighterEnded(row.orderId)) return null;
+    return executor.lighter(this.usualReported(row, executor));
+  }
+
+  private lighterEnded(orderId: string): boolean {
+    return otherModelsEnded(listEvents(this.db, orderId)).some((e) => e.use === 'lighter');
+  }
+
+  // What ends the one try of a lighter model, as the event that says so; null where the attempt was not such a try. The usual
+  // model works from then on. It is written before what is left of the order's limits is looked at, since the try counts for
+  // none of them. `refused`: the model was not to be had.
+  private endOfTry(attempt: AttemptRow, why: string, refused = false): { kind: 'other_model_ended'; reason: string; payload: object } | null {
+    if (attempt.meantFor !== 'lighter' || this.lighterEnded(attempt.orderId)) return null;
+    const model = answeredBy(attempt.response?.usage ?? []) ?? attemptModel(this.db, attempt.attemptId);
+    this.log(`order ${attempt.orderId}: the try of the lighter model ${model ?? ''} is over: ${why}`);
+    return { kind: 'other_model_ended', reason: `${why} The usual model goes on with the order.`, payload: { use: 'lighter', model, attemptId: attempt.attemptId, reason: why, ...(refused ? { callId: attempt.attemptId } : {}) } };
+  }
+
+  // As a note, where the order is moved for a reason of its own. Call inside transaction().
+  private noteEndOfTry(row: OrderRow, attempt: AttemptRow, why: string): void {
+    const end = this.endOfTry(attempt, why);
+    if (end) this.note(row, end.kind, end.reason, end.payload);
+  }
+
+  // A person sends the result of an order back. Call inside transaction(), before what is left of its limits is looked at.
+  sentBack(row: OrderRow): void {
+    const last = listOrderAttempts(this.db, row.orderId, 'execute').at(-1);
+    if (last) this.noteEndOfTry(row, last, 'Its result was sent back.');
+  }
+
+  // The attempts at the work of an order that the usual model made, oldest first.
+  private usualAttempts(orderId: string): AttemptRow[] {
+    return listOrderAttempts(this.db, orderId, 'execute').filter((a) => a.meantFor !== 'lighter');
+  }
+
+  // The reviews that the caps of the work loop count: not the one that ended a lighter model's try.
+  private countedReviews(orderId: string): Review[] {
+    const tried = new Set(otherModelsEnded(listEvents(this.db, orderId)).map((e) => e.attemptId));
+    const left = listOrderAttempts(this.db, orderId, 'execute').filter((a) => tried.has(a.attemptId));
+    return listReviews(this.db, orderId).filter((r) => !left.some((a) => a.revision === r.revision && a.number === r.candidate));
+  }
+
+  // The step of the usual model's next attempt at an order.
   private stepFor(row: Pick<OrderRow, 'orderId'>, levels: readonly WorkEffort[]): EffortStep | null {
-    const attempts = listOrderAttempts(this.db, row.orderId, 'execute');
+    const attempts = this.usualAttempts(row.orderId);
     const last = attempts.at(-1);
     return nextStep(attempts, last !== undefined && this.cameBack(row.orderId, last), levels);
   }
@@ -3592,16 +3648,30 @@ export class Engine {
           break;
         case 'unavailable':
           endActiveClaim(this.db, row.orderId, 'released', now);
+          if (this.lighterNotToBeHad(row, attempt, response, response.detail, now)) break;
           this.waitForExecutor(row, attempt, response.reason, response.detail, 'execute', now, response.hold === true, passingOf(response));
           break;
         case 'error':
           endActiveClaim(this.db, row.orderId, 'released', now);
+          if (this.lighterNotToBeHad(row, attempt, response, response.message, now)) break;
           if (attempt.refusals?.ended) this.blockAfterRefusals(row, attempt, attempt.refusals, now);
           else this.failedCall(row, attempt, response.message, response.retryable, 'execute', now);
           break;
       }
       markAttemptApplied(this.db, attempt.attemptId, now);
     });
+  }
+
+  // The lighter model asked for clear work was not to be had. Nothing failed, and the usual model is what the owner agreed
+  // to, so the order goes on with it at once, whoever has the `resume` gate. Call inside transaction().
+  private lighterNotToBeHad(row: OrderRow, attempt: AttemptRow, response: ExecutorResponse, detail: string, now: string): boolean {
+    const end = lacksModel(response) ? this.endOfTry(attempt, `The lighter model is not to be had: ${detail}`, true) : null;
+    if (end) this.queueAgain(row, end, now);
+    return end !== null;
+  }
+
+  private queueAgain(row: OrderRow, why: { kind: string; reason: string; payload: object }, now: string): void {
+    transition(this.db, { orderId: row.orderId, expectedVersion: row.stateVersion, from: ['running'], to: 'queued', actor: SERVICE_ACTOR, step: 'execute', ...why }, now);
   }
 
   // The service ended a call at a cap on refused writes. The worker was told
@@ -3611,6 +3681,7 @@ export class Engine {
     const kind = refusals.writes.some((w) => w.reason === 'protected') ? 'protected' : 'out_of_scope';
     const paths = refusals.writes.map((w): BlockPath => ({ path: w.path, change: 'write', reason: w.reason, digest: null }));
     const detail = `The service ended attempt ${attempt.number}: ${endedBecause(refusals)}`;
+    this.noteEndOfTry(row, attempt, detail);
     const about = facts(detail, { paths, cause: refusals.ended });
     openBlock(
       this.db,
@@ -4248,6 +4319,7 @@ export class Engine {
         // A change that was left out may be why a criterion fails: the executor is told.
         const leftOut = attempt.import?.leftOut ?? [];
         const reason = failedReview(review, revision.workOrder.criteria, leftOut, this.hides(row.projectId));
+        this.noteEndOfTry(current, attempt, `Review ${sequence} failed ${failedIds.join(', ')}.`);
         const limits = remainingLimits(this.db, row.orderId, grant);
         // With rules in force the work loop has caps of its own: so many
         // reviews of one order, and two in a row that fail the same criteria.
@@ -4256,7 +4328,7 @@ export class Engine {
         const given = listEvents(this.db, row.orderId).reduce((sum, e) => sum + givenAttempts(e), 0);
         const next = nextStep([attempt], true, levels);
         const higherStep = next !== null && higherThan(next.effort, attempt.effort ?? 'medium');
-        const stop = rules ? reviewStop(listReviews(this.db, row.orderId), { ...rules.limits, reviewRounds: rules.limits.reviewRounds + given }, higherStep) : null;
+        const stop = rules ? reviewStop(this.countedReviews(row.orderId), { ...rules.limits, reviewRounds: rules.limits.reviewRounds + given }, higherStep) : null;
         if (limits.exhausted) {
           scopeBlock(`Review ${sequence} failed with these changes left out. No attempt is left to try another way.`);
           // The budget is used up. Where the owner's rules allow it, it is
@@ -5074,10 +5146,7 @@ export class Engine {
       before: listReviews(this.db, row.orderId, row.revision).at(-1) ?? null,
       first: { adapter: evaluator, effort: null, weaker: () => false },
       second: async () => {
-        const attempts = listAttemptsAsMade(this.db, row.orderId);
-        const work = modelsOfWork(attempts, evaluator.planner?.() != null);
-        // What each attempt at the work was asked with; one with no step on record counts as medium.
-        const asked = attempts.filter((a) => a.purpose === 'execute').map((a) => ({ models: modelsOfWork([a], false), effort: a.effort ?? 'medium' }));
+        const { work, asked } = workToLookAt(listAttemptsAsMade(this.db, row.orderId), evaluator.planner?.() != null, this.modelAsked(evaluator, row.projectId));
         return this.secondLookers(evaluator, work, rules, asked);
       },
       standing: (who, answered) => this.trials.standing(who.adapter, who.effort, by, answered),
@@ -5738,7 +5807,7 @@ export class Engine {
     const own = new Set(ownCriteria(current).map((c) => c.id));
     const passes = (r: Review): string[] => r.criteria.filter((c) => c.result === 'pass' && own.has(c.criterionId)).map((c) => c.criterionId);
     // The review before this one, of the same order; for the first, the baseline of the revision.
-    const before = listReviews(this.db, row.orderId).at(-2);
+    const before = this.countedReviews(row.orderId).at(-2);
     const already = before ? passes(before) : (current.baseline?.alreadyPassing ?? []);
     const verdict = extensionVerdict({
       ...this.draftFacts(row, current),
@@ -7236,7 +7305,7 @@ export class Engine {
 
   private ownPlanner(row: Pick<OrderRow, 'orderId' | 'projectId'>): ExecutorAdapter | null {
     const planner = this.executorFor(row.projectId)?.planner?.() ?? null;
-    return planner && passedOver(listEvents(this.db, row.orderId)).size === 0 ? planner : null;
+    return planner && !otherModelsEnded(listEvents(this.db, row.orderId)).some((e) => e.use === 'planning') ? planner : null;
   }
 
   // A call of the planning that was refused because its model is not to be had stops nothing: that is put on record, and
@@ -7386,7 +7455,7 @@ export class Engine {
   // recovered after the next start.
   // Record an attempt whose executor was never called as a failed call.
   private finishUncalled(orderId: string, attemptId: string, message: string): AttemptRow {
-    const response: ExecutorResponse = { kind: 'error', message, retryable: false, usage: [] };
+    const response: ExecutorResponse = { kind: 'error', message, retryable: false, neverBegan: true, usage: [] };
     transaction(this.db, () => finishAttempt(this.db, attemptId, response.kind, response, this.now()));
     this.log(`order ${orderId}: ${message}`);
     const attempt = getAttempt(this.db, attemptId);
@@ -7916,6 +7985,10 @@ export class Engine {
   private failedCall(row: OrderRow, attempt: AttemptRow, message: string, retryable: boolean, step: string, now: string): void {
     const reason = `The executor reported an error: ${message}`;
     if (!retryable) {
+      // An error at its work ends the try of a lighter model; where the service may go on by itself, the usual one does.
+      const end = step === 'execute' && !(attempt.response?.kind === 'error' && attempt.response.neverBegan) ? this.endOfTry(attempt, reason) : null;
+      if (end && this.resumeBarred(row.projectId) === null) return this.queueAgain(row, end, now);
+      if (end) this.note(row, end.kind, end.reason, end.payload);
       blockOrder(this.db, row, { kind: 'executor_error', reason, step, commands: ['retry', 'fail', 'cancel'] }, now);
       return;
     }
@@ -7977,6 +8050,8 @@ function agreed(workOrder: WorkOrder, field: WorkOrderField): unknown {
   if (field !== 'criteria') return workOrder[field] ?? null;
   return workOrder.criteria.map(asAgreed);
 }
+
+const kindOf = (workKind: WorkKind | undefined): Pick<WorkOrder, 'workKind'> => (workKind ? { workKind } : {});
 
 const asAgreed = (c: Criterion): object => (c.check.kind === 'command' ? { ...c, check: { ...c.check, registration: null } } : c);
 

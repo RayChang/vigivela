@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { numbersView } from '../../src/cli/format.ts';
 import { SCHEMA_VERSION, type NumbersView } from '../../src/core/contracts.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
-import { faultShare, numbered, type EndedOrder } from '../../src/engine/numbers.ts';
+import { byModels, faultShare, numbered, type EndedOrder } from '../../src/engine/numbers.ts';
 
 type Event = EndedOrder['events'][number];
 const NOW = '2026-12-24T00:00:00.000Z';
@@ -20,6 +20,7 @@ const ended = (events: Event[], more: Partial<EndedOrder['order']> = {}, observa
   events,
   observations,
   usage: { totalTokens: 100, knownTokens: 100 },
+  workedBy: [{ model: 'claude-opus-5-6', whose: 'usual', attempts: 1, effort: 'medium' }],
 });
 const count = (...args: Parameters<typeof ended>): ReturnType<typeof numbered> => numbered(ended(...args), NOW);
 
@@ -88,13 +89,24 @@ test('the numbers in words: each order with what it waited for and what was wron
       '  Take care: 1 of the last 2 order(s) taken in had a fault, more than 1 in 10. Each further request says so at its top.',
       '',
       '  ord_1  2026-12-20  Do it',
+      '    worked by claude-opus-5-6: 1 attempt, at medium effort',
       '    waited for you: a question',
       '    taken in less than two weeks ago: a fault may still turn up',
       '  ord_2  2026-12-01  Do it',
+      '    worked by claude-opus-5-6: 1 attempt, at medium effort',
       '    a fault was told later: It adds wrong.',
       'Not counted: 1 you withdrew before anything was delivered, 2 still open.',
     ].join('\n'),
   );
+  // Where the orders were not all worked by the same models, those of each stand apart.
+  const lighter = { model: 'claude-sonnet-5-6', whose: 'lighter' as const, attempts: 1, effort: 'high' as const };
+  const [usual] = first.workedBy;
+  assert.ok(usual);
+  const mixed = [first, second, { ...second, workedBy: [lighter] }, { ...first, workedBy: [lighter, usual], totalTokens: null }, { ...second, workedBy: [] }];
+  const told = byModels(mixed);
+  assert.deepEqual(told.byModels?.map((m) => [m.models, m.orders, m.alone, m.right, m.averageTokens]), [[['claude-opus-5-6'], 2, 1, 1, 100], [['claude-sonnet-5-6'], 1, 1, 0, 100], [['claude-sonnet-5-6', 'claude-opus-5-6'], 1, 0, 1, null]]);
+  assert.deepEqual(byModels([first, second]), {});
+  assert.match(numbersView({ ...view, ...told }), /\n {2}claude-sonnet-5-6, then claude-opus-5-6:\n {4}0 of 1 never waited for you, 1 of 1 had no fault, tokens unknown\n\n {2}ord_1/);
   const ten = numbersView({ ...view, orders: Array.from({ length: 10 }, () => second), averageTokens: null, measured: 0, recent: { orders: 10, faults: 1, tooMany: false } });
   assert.match(ten, /^The last 10 orders of project prj_1\n {2}without you: +1 of 10 [^\n]*\(the aim is 8\)\n[^\n]*\n {2}used: +unknown, no order was measured whole\n\n/);
   assert.match(numbersView({ ...view, orders: [], withdrawn: 0, open: 1 }), /^No order of project prj_1 has ended yet, so there is nothing to count\.\nNot counted: 1 still open\.$/);

@@ -132,11 +132,25 @@ export function refusalOf(calls: readonly RoleCallRow[]): RoleCallRow | null {
 // The calls the order went past: the model they asked for was not to be had and the usual one was asked instead
 // (`other_model_ended`). They are no try at anything: no run of a role, and no refusal in a row, though the words of such
 // a refusal may be a limit's too.
-export function passedOver(events: readonly Pick<OrderEvent, 'kind' | 'payload'>[]): Set<string> {
-  return new Set(events.flatMap((e) => {
-    const callId = e.kind === 'other_model_ended' ? (e.payload as { callId?: unknown } | null)?.callId : undefined;
-    return typeof callId === 'string' ? [callId] : [];
-  }));
+export const passedOver = (events: readonly Pick<OrderEvent, 'kind' | 'payload'>[]): Set<string> => new Set(otherModelsEnded(events).flatMap((e) => (e.callId === null ? [] : [e.callId])));
+
+// The models in the place of the usual one that an order goes on without, as its events say it.
+export interface OtherModelEnded {
+  use: 'planning' | 'lighter';
+  model: string | null;
+  reason: string;
+  // The call its provider refused, where that ended it.
+  callId: string | null;
+  // The attempt of a lighter model that ended its try.
+  attemptId: string | null;
+}
+export function otherModelsEnded(events: readonly Pick<OrderEvent, 'kind' | 'payload'>[]): OtherModelEnded[] {
+  const said = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+  return events.flatMap((e): OtherModelEnded[] => {
+    const p = e.kind === 'other_model_ended' ? (e.payload as Record<string, unknown> | null) : null;
+    if (p?.use !== 'planning' && p?.use !== 'lighter') return [];
+    return [{ use: p.use, model: said(p.model), reason: said(p.reason) ?? '', callId: said(p.callId), attemptId: said(p.attemptId) }];
+  });
 }
 
 // Whether what came back says that the model asked for is not to be had.

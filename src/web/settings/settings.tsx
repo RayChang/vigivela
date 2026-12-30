@@ -13,7 +13,7 @@ import { payerSaid, type Language, type Words } from '../words.ts';
 import { PROJECT_WORDS } from '../words/project.ts';
 import { ROW_WORDS, SETTINGS_WORDS, type SettingsWords } from '../words/settings.ts';
 import { tokensSaid } from '../words/standing.ts';
-import { FIELDS, NOTHING_CHANGED, partsOf, settingsPlan, settled, type Changed, type Part, type SettingsPlan } from './plan.ts';
+import { FIELDS, NOTHING_CHANGED, OF_ONE_AGENT, SWITCHES, partsOf, settingsPlan, settled, type Changed, type Part, type SettingsPlan } from './plan.ts';
 import { Outcome, Side, type Saved } from './side.tsx';
 
 interface Read {
@@ -24,7 +24,7 @@ interface Read {
 // What is cleared once it is saved, by the request that saved it.
 const SENT_BY: Record<Part['method'], (keyof Changed)[]> = {
   'project.init': ['docs', 'added', 'way', 'service', 'program', 'page'],
-  'config.executor': ['agent', 'payer', ...FIELDS],
+  'config.executor': ['agent', 'payer', ...FIELDS, ...SWITCHES],
   'policy.accept': ['alone'],
 };
 const without = (changed: Changed, keys: readonly (keyof Changed)[]): Changed => ({ ...changed, ...Object.fromEntries(keys.map((key) => [key, NOTHING_CHANGED[key]])) });
@@ -99,7 +99,7 @@ export function Settings({ projectId, words, language }: { projectId: string; wo
   const pick = (more: Partial<Changed>): void => {
     setSaved(null);
     // The model typed for one AI is not meant for another.
-    setChanged((was) => settled(settings, { ...was, ...('agent' in more ? { payer: null, model: null, planningModel: null } : {}), ...more }));
+    setChanged((was) => settled(settings, { ...was, ...('agent' in more ? OF_ONE_AGENT : {}), ...more }));
   };
 
   const save = async (): Promise<void> => {
@@ -201,6 +201,12 @@ function Limits({ reach, plan, now, changed, pick, own, language }: { reach: Pro
           </label>
         ))}
       </div>
+      {SWITCHES.map((name) => (
+        <label key={name} className="turn">
+          <input type="checkbox" name={name} checked={plan.switches[name]} onChange={(e) => pick({ [name]: e.target.checked })} />
+          <span><b>{own[name]}</b><small>{own[`${name}Hint`]}</small></span>
+        </label>
+      ))}
       {reach && <p className="dim">{own.reach(reach)}</p>}
       <p className="dim">{own.looks}</p>
       {tokens !== null && <p className="dim">{own.tokens(tokensSaid(tokens, language))}</p>}

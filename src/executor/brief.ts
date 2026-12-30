@@ -2,7 +2,7 @@
 // is asked for, its translation into the service's response, and the parts
 // of a request that say what the service's records hold. How the model is
 // reached, and what it is told about its tools, is each adapter's own.
-import { MAX_CHOICES, MIN_CHOICES, WORK_ORDER_FIELDS, type Budget, type Criterion, type QuestionChoice, type UsageEntry, type WorkOrder } from '../core/contracts.ts';
+import { MAX_CHOICES, MIN_CHOICES, OBJECTION_FIELDS, WORK_KINDS, type Budget, type Criterion, type QuestionChoice, type UsageEntry, type WorkOrder } from '../core/contracts.ts';
 import { languageName } from '../core/words.ts';
 import { CHECK_NAME_PATTERN } from '../project/checks-file.ts';
 import type { ContextDocument, ExecutorRequest, ExecutorResponse, RunnableChecks } from './adapter.ts';
@@ -82,6 +82,7 @@ export function toProposal(proposal: Record<string, unknown>, limits: { budget: 
     budget: limits.budget,
     stopConditions: list(proposal.stopConditions),
     impactStudy: limits.impactStudy,
+    ...(proposal.workKind === undefined ? {} : { workKind: proposal.workKind }),
   };
 }
 
@@ -232,11 +233,22 @@ const PROPOSAL_SCHEMA = {
   additionalProperties: false,
 } as const;
 
-// A draft says each part of the form, and gives the order its title. A change has no say in either nor in the context, and one that leaves out what is not to be touched leaves it as agreed.
+// A draft says each part of the form, gives the order its title, and says of what kind the work is. A change has no say in any of these nor in the context, and one that leaves out what is not to be touched leaves it as agreed.
 const DRAFT_SCHEMA = {
   ...PROPOSAL_SCHEMA,
-  properties: { title: { type: 'string' }, titleTranslated: { type: 'string' }, ...PROPOSAL_SCHEMA.properties, context: { type: ['string', 'null'] } },
-  required: ['title', ...PROPOSAL_SCHEMA.required, 'context', 'doNotTouch'],
+  properties: {
+    title: { type: 'string' },
+    titleTranslated: { type: 'string' },
+    ...PROPOSAL_SCHEMA.properties,
+    context: { type: ['string', 'null'] },
+    workKind: {
+      type: 'object',
+      properties: { kind: { type: 'string', enum: [...WORK_KINDS] }, reason: { type: 'string' }, shownBy: { type: ['string', 'null'] } },
+      required: ['kind', 'reason', 'shownBy'],
+      additionalProperties: false,
+    },
+  },
+  required: ['title', ...PROPOSAL_SCHEMA.required, 'context', 'doNotTouch', 'workKind'],
 } as const;
 
 export const INTAKE_SCHEMA = {
@@ -287,7 +299,7 @@ export const ROLE_SCHEMAS = {
       },
       objections: {
         type: 'array',
-        items: { type: 'object', properties: { field: { type: 'string', enum: [...WORK_ORDER_FIELDS] }, mustSay: { type: 'string' } }, required: ['field', 'mustSay'], additionalProperties: false },
+        items: { type: 'object', properties: { field: { type: 'string', enum: [...OBJECTION_FIELDS] }, mustSay: { type: 'string' } }, required: ['field', 'mustSay'], additionalProperties: false },
       },
     },
     required: ['kind'],
@@ -456,6 +468,7 @@ export const PROPOSAL_RULES = `A proposal holds:
   The request may be a filled form. Then each line under "Done looks like" becomes at least one criterion, checked as "Check your work" says, and what stands under "Avoid" becomes a constraint. "Part of" and "Depends on" say how the order stands to others placed with it: the service sees to that, and nothing in the proposal comes of them.
   Prefer checks the service can run, and make them ones that fail on the project as it is now and pass only when the work is done. Write no criterion that only certain files are changed: the service itself brings nothing in from outside the deliverables.
 - stopConditions: conditions under which the work must stop and go back to the person. May be empty.
+- workKind: in a draft only, of what kind the work is, by which it is decided how strong a model does it. "clear": something is added or repaired inside what exists, its cause is known, what is to be done is settled, and one criterion with a registered check shows that it holds; name that criterion in "shownBy". A check of style or format shows nothing of the kind. "large": a major refactor, a migration, a new architecture. "usual": everything else, and whatever is in doubt. That a request is written clearly does not make the work "clear": a migration, work on speed and a fault whose cause is not known never are. Give the reason in one sentence, in the language of the request; for "large", say in it how the work could be split into smaller orders. "shownBy" is null where no criterion shows that the work holds.
 
 Paths are relative to the project root, without a leading slash and without "..".`;
 
@@ -682,11 +695,11 @@ const negotiateSystem = (words: RoleToolWords, page: boolean): string => `You ar
 
 ${words.look} Read what you need and no more: every request you make is paid for by the person.
 
-Compare the draft with the person's own words. Object when a part of the request has no criterion that would show it was done; when a criterion could pass although the work was not done, or cannot be checked by a tool, a registered check or a procedure you could carry out yourself; when the deliverables are wider than the goal needs; when the person says that something is not to be touched or is to be avoided and the draft does not say it; or when the baseline shows that every criterion already passes, so the work would prove nothing. An objection names one field of the draft and says what it must say.
+Compare the draft with the person's own words. Object when a part of the request has no criterion that would show it was done; when a criterion could pass although the work was not done, or cannot be checked by a tool, a registered check or a procedure you could carry out yourself; when the deliverables are wider than the goal needs; when the person says that something is not to be touched or is to be avoided and the draft does not say it; when the draft calls the work "clear" in "workKind" although its cause is not known, it moves or rebuilds something, or the criterion in "shownBy" could pass although the work is wrong, since a lighter model may do clear work; or when the baseline shows that every criterion already passes, so the work would prove nothing. An objection names one field of the draft and says what it must say.
 
 When you agree, write for each criterion whose check is of kind "human" the procedure you will carry out to judge it: the commands you will run on the result and what you expect to observe. The commands you run see the project read-only, without its version control metadata (.git, .hg, .jj or .svn), its secrets directories or anything a hidden check keeps back, so a procedure must not rely on version control: no git log, git show or git diff, nor the like of another system, and no command that needs the repository's history. What the work changed you will be told at the judgment: the service lists the files it delivers and, for a file that was there before, which lines are new. So a criterion that other files, or other parts of a file, stay as they were needs no person: its procedure is to read that list and to print the parts it speaks of. ${page ? `${PAGE_AHEAD} ` : ''}Write it so that it can fail. Take each value you expect from the request, or work it out step by step and check it again: a wrong one stands against good work. You will be held to it, and a pass will count only when it rests on a command the service ran for you. A criterion that only a person can judge (it needs a device, an account, a matter of taste, an effect outside the project) goes under needsPerson with the reason, and gets no procedure.
 
-Answer with one JSON object and nothing else. To agree: ${json(ROLE_EXAMPLES.negotiateAgree)}. To object: ${json(ROLE_EXAMPLES.negotiateObject)}. In "procedures" and "needsPerson", "criterionId" is the ID of a criterion of the draft whose check is of kind "human", and each such criterion is named once, in one of the two lists. In "objections", "field" is one of ${WORK_ORDER_FIELDS.join(', ')}, and an objection names at least one field.`;
+Answer with one JSON object and nothing else. To agree: ${json(ROLE_EXAMPLES.negotiateAgree)}. To object: ${json(ROLE_EXAMPLES.negotiateObject)}. In "procedures" and "needsPerson", "criterionId" is the ID of a criterion of the draft whose check is of kind "human", and each such criterion is named once, in one of the two lists. In "objections", "field" is one of ${OBJECTION_FIELDS.join(', ')}, and an objection names at least one field.`;
 
 const JUDGE_SYSTEM_HEAD = `You are the evaluator of Vigivela, a service that has work done and then checks it itself. The work on the order below is done, and the service has run its own checks. You judge the criteria listed for you, each by the procedure that was agreed before the work started.
 

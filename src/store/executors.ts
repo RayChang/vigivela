@@ -8,6 +8,8 @@ export interface ChoiceSettings {
   model: string | null;
   // The model for what settles the work (the planning); not there or null where the owner named none.
   planningModel?: string | null;
+  // The owner lets a lighter model do clear work; not there where they did not say so.
+  lighterWork?: true;
   billingSource: string;
   // Where the key is kept, for an executor the service calls with a key.
   credential?: string;

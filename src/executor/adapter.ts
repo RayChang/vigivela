@@ -44,7 +44,7 @@ import type {
   ResolveResponse,
   RoleTools,
 } from './roles.ts';
-import type { WorkEffort } from '../core/contracts.ts';
+import { WORK_KINDS, type WorkEffort, type WorkKind } from '../core/contracts.ts';
 import type { LookChoice, LookWish } from './looks.ts';
 import { readUsageFacts } from './usage-facts.ts';
 
@@ -183,6 +183,8 @@ export interface WorkOrderProposal {
   budget: Budget;
   stopConditions: string[];
   impactStudy: ImpactStudy | null;
+  // Of what kind the work is. A draft says it; a change has no say in it.
+  workKind?: WorkKind;
 }
 
 // An answer the service could not read, kept as the agent gave it (masked, cut) with the reason it was refused.
@@ -219,7 +221,8 @@ export type ExecutorResponse =
   // `passes`: with `quota` alone, where the refusal ends without anybody doing anything (the limit of a subscription).
   // `notOffered`: it is the model asked for that is not to be had (the plan has none, or none left of it), and not the agent.
   | ({ kind: 'unavailable'; reason: UnavailableReason; detail: string; usage: UsageEntry[]; hold?: true; passes?: Passing; notOffered?: true } & Kept)
-  | ({ kind: 'error'; message: string; retryable: boolean; usage: UsageEntry[]; notOffered?: true } & Kept);
+  // `neverBegan`: set by the service alone, where the call was not made at all.
+  | ({ kind: 'error'; message: string; retryable: boolean; usage: UsageEntry[]; notOffered?: true; neverBegan?: true } & Kept);
 
 export const UNAVAILABLE_REASON_LIST = ['login', 'quota', 'not_installed', 'billing', 'confinement', 'other'] as const;
 export type UnavailableReason = (typeof UNAVAILABLE_REASON_LIST)[number];
@@ -473,6 +476,9 @@ export interface ExecutorAdapter {
   // The same agent asked for the model the owner named for the planning, which no other may take the place of; null
   // where they named none, or the one that does the work.
   planner?(): ExecutorAdapter | null;
+  // The same agent asked for the model one tier below the usual one, which no other may take the place of, for an order of
+  // clear work; null where the owner did not allow that, or there is none that may work. `usual`: as in `workEfforts`.
+  lighter?(usual: readonly string[]): Promise<ExecutorAdapter | null>;
   arbitrate?(request: ArbitrateRequest, tools: ArbiterTools, signal: AbortSignal): Promise<ArbitrateResponse>;
   resolve?(request: ResolveRequest, tools: RoleTools, signal: AbortSignal): Promise<ResolveResponse>;
 }
@@ -646,7 +652,15 @@ export function parseProposal(value: unknown): WorkOrderProposal {
     budget: { maxTokens: tokenCount(budget.maxTokens, 'proposal.budget.maxTokens'), maxAttempts },
     stopConditions: strList(value.stopConditions, 'proposal.stopConditions'),
     impactStudy,
+    ...(value.workKind === undefined || value.workKind === null ? {} : { workKind: workKind(value.workKind) }),
   };
+}
+
+function workKind(value: unknown): WorkKind {
+  if (!isRecord(value)) fail('proposal.workKind must be an object');
+  const kind = WORK_KINDS.find((k) => k === value.kind);
+  if (!kind) fail(`proposal.workKind.kind must be one of ${WORK_KINDS.join(', ')}`);
+  return { kind, reason: str(value.reason, 'proposal.workKind.reason'), shownBy: nullableStr(value.shownBy ?? null, 'proposal.workKind.shownBy') };
 }
 
 function textIn(value: unknown, what: string): TextIn {

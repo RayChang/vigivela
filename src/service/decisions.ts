@@ -351,6 +351,7 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
       // The accepted result is worked on again, on the same branch. No criterion is known to have failed, so no canary
       // case is kept. Where it cannot be worked on again it goes on waiting as it is: it may still be taken in.
       const grant = activeAuthorization(ctx.db, row.orderId, row.revision);
+      ctx.engine.sentBack(row);
       const spent = grant ? remainingLimits(ctx.db, row.orderId, grant).exhausted : 'The grant was revoked.';
       if (spent) {
         throw new VigivelaError('not_authorized', `Order ${row.orderId} cannot be worked on again: ${spent} Take it in as it is, or cancel it and place a new order; its commit stays on ${pending.branch}.`, {
@@ -397,6 +398,7 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
         now,
       });
     }
+    ctx.engine.sentBack(row);
     const reason = params.text ?? '';
     const grant = activeAuthorization(ctx.db, row.orderId, row.revision);
     if (!grant) {

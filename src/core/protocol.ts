@@ -363,6 +363,8 @@ export interface ExecutorChoiceParams {
   model: string | null;
   // The model for the planning, of a project's choice alone: the machine's default has no word on it.
   planningModel?: string | null;
+  // Clear work is given to a lighter model first; of a project's choice alone too.
+  lighterWork?: boolean;
   // Where the executor's key is kept, as `<store>:<name>`: for the model API.
   credential: string | null;
   // The limits proposed for each order; null takes the default (no token
@@ -797,6 +799,13 @@ function optionalCount(obj: Record<string, unknown>, key: string, min: number, m
   return value;
 }
 
+function optionalFlag(obj: Record<string, unknown>, key: string): boolean {
+  const value = obj[key];
+  if (value === undefined || value === null) return false;
+  if (typeof value !== 'boolean') throw invalid(`"${key}" must be true or false.`);
+  return value;
+}
+
 export const EXECUTOR_NAMES = ['claude-code', 'model-api', 'codex-cli'] as const;
 
 function modelName(obj: Record<string, unknown>, field: string): string | null {
@@ -831,7 +840,7 @@ export function parseConfigExecutorParams(raw: unknown): ConfigExecutorParams {
   const obj = asObject(raw);
   const requester = optionalStr(obj, 'requester');
   if (requester !== null && (requester === '' || requester.length > 256)) throw invalid('"requester" must be 1-256 characters.');
-  return { ...inProject(obj), ...parseExecutorChoice(obj), planningModel: modelName(obj, 'planningModel'), requester };
+  return { ...inProject(obj), ...parseExecutorChoice(obj), planningModel: modelName(obj, 'planningModel'), lighterWork: optionalFlag(obj, 'lighterWork'), requester };
 }
 
 // The most directories the machine lists for the wall to show, and the longest path.

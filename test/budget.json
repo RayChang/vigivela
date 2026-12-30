@@ -176,6 +176,10 @@
           "measured": 20.33,
           "ceiling": 30.5
         },
+        "test/integration/drill-lighter-model.test.ts": {
+          "measured": 3.73,
+          "ceiling": 8.7
+        },
         "test/integration/drill-limit-roles.test.ts": {
           "measured": 5.2,
           "ceiling": 10.2

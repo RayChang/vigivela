@@ -22,7 +22,7 @@ import type { AgentTools } from './agent-tools.ts';
 import type { ViewListing } from '../engine/projectview.ts';
 import {
   NEEDS_DECISION_CATEGORIES,
-  WORK_ORDER_FIELDS,
+  OBJECTION_FIELDS,
   type ArtifactRef,
   type BlockFacts,
   type BlockKind,
@@ -39,7 +39,7 @@ import {
   type UsageEntry,
   type UsagePhase,
   type WorkOrder,
-  type WorkOrderField,
+  type ObjectionField,
 } from '../core/contracts.ts';
 import {
   UNAVAILABLE_REASON_LIST,
@@ -110,7 +110,7 @@ export interface NegotiateRequest extends RoleRequestBase {
 
 // What a field of the draft must say for the evaluator to agree.
 export interface Objection {
-  field: WorkOrderField;
+  field: ObjectionField;
   mustSay: string;
 }
 
@@ -468,8 +468,8 @@ export function parseNegotiateResponse(value: unknown, humanCriteria: ReadonlySe
   if (value.kind === 'object') {
     const objections = list(value.objections, 'objections').map((item, i) => {
       if (!isRecord(item)) fail(`objections[${i}] must be an object`);
-      const field = WORK_ORDER_FIELDS.find((f) => f === item.field);
-      if (!field) fail(`objections[${i}].field must be one of ${WORK_ORDER_FIELDS.join(', ')}`);
+      const field = OBJECTION_FIELDS.find((f) => f === item.field);
+      if (!field) fail(`objections[${i}].field must be one of ${OBJECTION_FIELDS.join(', ')}`);
       return { field, mustSay: text(item.mustSay, `objections[${i}].mustSay`) };
     });
     // An objection names what must change: none is not an objection.

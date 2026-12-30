@@ -27,7 +27,7 @@ Asked for by the user on 2026-12-30 ("開始設計各步驟用不同模型"). Th
 - [x] Slice 1, both looks at once: built by the main session, 2026-12-30; Codex keeps one look after the other (design, "The login")
 - [x] Slice 2, a model for the planning: built by a `dispatch-implementer`, 2026-12-30
 - [x] Slice 3, more effort first: built by a `dispatch-implementer`, 2026-12-30
-- [ ] Slice 4, clear orders by a lighter model
+- [x] Slice 4, clear orders by a lighter model: built by the main session, 2026-12-31
 - [ ] Slice 5, the stronger model
 - [ ] Both whole suites, once, after the last slice; the budgets of the test files
 - [ ] The number of the version: the specification says 0.9.0 until the user has named one
@@ -159,3 +159,16 @@ FAIL, one serious finding, three of medium weight and two small ones. The seriou
 - `drill-basic-policy-roles` is about what stops an order, so its scripted model has one level of effort.
 - **Verifier: FAIL, eight findings, none serious; six worked in.** The list of Codex's models is read once, since reading it waits for a call that is under way, and one order's review would have waited for another order's call. The work's own model is asked for a look as it is again, where that is no less than it worked with and the higher level is not offered. A return at the request for delivery is shown to raise the effort (`drill-order-branch`). An attempt without an effort on record leaves the step where it was. A person's return that meets used-up attempts counts as one. The sentence says that a choice made before this version keeps the number it shows, since nothing on record tells whether it was named.
 - Left as they are: under rules of the project's own with several numbers of attempts and `last_step`, an order gets the highest of them, and one that a lower rule covers asks a person; and the sentence on how far an order gets (above).
+- After the second look of the verifier (PASS): a model of Codex's that works at `max` or `ultra` by itself is no longer asked for less at its own second look. One record whose shape is pinned (`drill-claude-code`, the choice of an executor) had not got `attemptsNamed`: the file was not among those run for that slice.
+
+## Slice 4, clear orders by a lighter model (2026-12-31)
+
+- **What is clear** is said by the draft (`workKind`) and held against what the service sees (`notClear` in `src/engine/registered.ts`): the named criterion rests on an accepted check that runs a command, nothing a check rests on is changed, and no token is limited. It is asked at each claim, so checks that changed since the draft count.
+- **The try** is the attempts with `meant_for = 'lighter'`; its end is the event `other_model_ended` with `use: 'lighter'` and `attemptId`. What is not counted (attempts, rounds, two reviews compared, the step of the usual model) follows from that event and from `meant_for` alone, so nothing had to be added to the database.
+- The event is written before what is left of the order's limits is looked at: an order with one attempt goes on with the usual model after the try.
+- Where the service may not go on by itself, the order waits as before and the owner's `retry` is the usual model's: the event stands as a note, and the block keeps its own reason.
+- `neverBegan` is set by the service where a call was not made at all (no process could start, the copy was gone). Without it such an error would have ended the try.
+- The second look after a lighter model is chosen as after the usual one (`workToLookAt`), by the name the owner gave the usual model or by what other calls reported. Where neither is known there is no lighter model either.
+- `vigivela numbers` tells the models apart only where there was more than one, and names each order's.
+- The machine's default holds no such switch: `vigivela init --use-default-executor` keeps the project's own, as it does the planning's model.
+- Seen only by the scripted agent. Whether a real draft calls an order clear, and rightly, is to be watched in the next real orders.

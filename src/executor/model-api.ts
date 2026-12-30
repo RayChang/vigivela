@@ -20,7 +20,7 @@ import { ViewRefusal } from '../engine/projectview.ts';
 import { findProgram, WallRefusal } from '../engine/wall.ts';
 import type { WorkEffort } from '../core/contracts.ts';
 import { callSeconds, rejectedAnswer, takesLonger } from './adapter.ts';
-import { claudeTable, claudeWorkEfforts, lookChoices, weakerThanWork, type LookWish } from './looks.ts';
+import { claudeTable, claudeWorkEfforts, lighterThan, lookChoices, weakerThanWork, type LookWish } from './looks.ts';
 import { maskedError } from './masking.ts';
 import { neverConnected, OWN_CONNECTION, pause, type Wait } from './repeats.ts';
 import { readModels } from './usage-facts.ts';
@@ -176,6 +176,8 @@ export interface ModelApiSettings {
   model: string | null;
   // The model the owner named for the planning, of which `planner()` makes an adapter.
   planningModel?: string | null;
+  // The owner lets a lighter model do clear work: `lighter()` makes its adapter.
+  lighterWork?: true;
   // Where the key is kept.
   credential: string;
   // The billing source the owner agreed to when they chose the executor.
@@ -370,7 +372,17 @@ export class ModelApiExecutor implements ExecutorAdapter {
   // The planning is the same key asked for the model the owner named for it.
   planner(): ExecutorAdapter | null {
     const model = this.settings.planningModel;
-    return model && model !== this.model ? new ModelApiExecutor({ ...this.settings, model, planningModel: null }, this.projectRoot, this.readCredential, this.env, this.wait) : null;
+    return model && model !== this.model ? this.another(model) : null;
+  }
+
+  lighter(): Promise<ExecutorAdapter | null> {
+    const model = this.settings.lighterWork ? lighterThan([this.model], claudeTable({ mayFable: false, ids: LOOK_MODELS })) : null;
+    return Promise.resolve(model === null ? null : this.another(model));
+  }
+
+  private another(model: string): ModelApiExecutor {
+    const { planningModel: _planning, lighterWork: _lighter, ...settings } = this.settings;
+    return new ModelApiExecutor({ ...settings, model }, this.projectRoot, this.readCredential, this.env, this.wait);
   }
 
   // A second look is the same key asked for another model or more effort. The owner pays by use here, so the tier above is taken wherever there is one.

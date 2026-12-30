@@ -29,7 +29,7 @@ interface Rig {
   projectId: ProjectId;
   // What the credential reader was asked: the reference and the root.
   keyReads: { reference: string; root: string }[];
-  choose: (choiceId: string, planningModel?: string) => void;
+  choose: (choiceId: string, planningModel?: string, lighterWork?: true) => void;
 }
 
 async function rig(use: (rig: Rig) => Promise<void>): Promise<void> {
@@ -53,12 +53,12 @@ async function rig(use: (rig: Rig) => Promise<void>): Promise<void> {
     );
     const projectId = newProjectId();
     insertProject(db, projectId, '/first/root', AT);
-    const choose = (choiceId: string, planningModel?: string): void =>
+    const choose = (choiceId: string, planningModel?: string, lighterWork?: true): void =>
       insertExecutorChoice(db, {
         choiceId,
         projectId,
         executor: MODEL_API,
-        settings: { model: null, ...(planningModel === undefined ? {} : { planningModel }), credential: CREDENTIAL, billingSource: `api_key:${CREDENTIAL}@${model.host}`, budget: { maxTokens: null, maxAttempts: 3 }, callTimeoutSeconds: 30 },
+        settings: { model: null, ...(planningModel === undefined ? {} : { planningModel }), ...(lighterWork ? { lighterWork } : {}), credential: CREDENTIAL, billingSource: `api_key:${CREDENTIAL}@${model.host}`, budget: { maxTokens: null, maxAttempts: 3 }, callTimeoutSeconds: 30 },
         chosenBy: 'person:test',
         chosenAt: AT,
       });
@@ -104,6 +104,8 @@ test('the planning is asked of the model named for it; a choice stored without o
     // As every choice was stored before there was a model for the planning.
     assert.equal(registry.source(projectId)?.planner?.(), null);
     assert.equal(choiceView(latestExecutorChoice(db, projectId))?.planningModel, null);
+    assert.equal(choiceView(latestExecutorChoice(db, projectId))?.lighterWork, false);
+    assert.equal(await registry.source(projectId)?.lighter?.([]), null);
     choose('exc_2', 'claude-fable-5-2');
     assert.equal(choiceView(latestExecutorChoice(db, projectId))?.planningModel, 'claude-fable-5-2');
     const usual = registry.source(projectId);
@@ -112,6 +114,12 @@ test('the planning is asked of the model named for it; a choice stored without o
     assert.equal(await arbitrate(planner), 'decision');
     assert.equal(await arbitrate(usual), 'decision');
     assert.deepEqual(model.requests.map((r) => (r.body as { model: string }).model), ['claude-fable-5-2', usual?.model]);
+    // The model for clear work, where the owner allows it: one tier below the one that works.
+    choose('exc_3', undefined, true);
+    assert.equal(choiceView(latestExecutorChoice(db, projectId))?.lighterWork, true);
+    const lighter = await registry.source(projectId)?.lighter?.([]);
+    assert.match(lighter?.model ?? '', /sonnet/);
+    assert.equal(await lighter?.lighter?.([]), null);
   });
 });
 
