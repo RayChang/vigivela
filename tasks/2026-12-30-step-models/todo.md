@@ -18,7 +18,7 @@ Asked for by the user on 2026-12-30 ("開始設計各步驟用不同模型"). Th
 - [x] The user's word on them, 2026-12-30 ("可以，預設關閉，規格書照這份草稿"), with one thing added: work starts at medium effort, gets more as the order goes, and another model last
 - [x] Changed at the user's word the same day: all levels up to `max` before another model ("「中等 → 高 → 超高 -> MAX -> Ultra」 最後才換模型", then "那最高就只到 MAX")
 - [x] The verifier on that change: FAIL, six findings (below); five worked in, one is the user's to decide
-- [ ] The user's word: a sixth attempt, so that the resolver is still asked (design, "Open")
+- [x] The user's word: a sixth attempt, so that the resolver is still asked, 2026-12-30 ("好改六次")
 - [ ] Enter them slice by slice with the code
 - [ ] Build, after `feature/worker-makes-files` is on `develop`
 
