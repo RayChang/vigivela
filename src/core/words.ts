@@ -128,6 +128,7 @@ export function largeWords({ by, why }: LargeWork, language: 'en' | 'zh'): strin
   if (by === 'stronger') return language === 'zh' ? '由較強的模型做' : 'a stronger model does it';
   if (why === 'not_to_be_had') return language === 'zh' ? '由平常的模型做，因為較強的模型用不了' : 'the usual model does it: the stronger one was not to be had';
   if (why === 'none_above') return language === 'zh' ? '由平常的模型做，沒有更強的可用' : 'the usual model does it: there is no stronger one';
+  if (why === 'unnamed') return language === 'zh' ? '由平常的模型做，因為沒有指定它是哪一個（--model），看不出哪個模型比它強' : 'the usual model does it: which one that is was not named (--model), so nothing told which is above it';
   if (why === undefined) return language === 'zh' ? '由平常的模型做' : 'the usual model does it';
   return language === 'zh' ? '由平常的模型做；可以在專案設定開啟，改由較強的模型做（--stronger-work）' : 'the usual model does it; you can allow a stronger one (--stronger-work)';
 }
@@ -160,7 +161,7 @@ export function howFarWords(reach: HowFar): string {
   const counted = `${attempts} attempt(s)${rounds === null ? '' : ` and ${rounds} round(s) of review`}`;
   const early = mayStopEarlier ? ', and it can stop before that where two reviews in a row fail the same points' : '';
   const beyond = stronger === true ? ' and after that to a stronger model' : '';
-  const not = stronger === false ? ' It does not get to a stronger model.' : '';
+  const not = stronger === false ? ' Only a large order gets to the stronger model.' : '';
   const need = forMore(reach);
   const more = [
     ...(need.rules ? ['accept rules that let it take every step (vigivela policy)'] : []),

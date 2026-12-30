@@ -374,11 +374,13 @@ test('--use-default-executor with --billing takes the machine\'s default as the 
   assert.doesNotMatch(again.stdout, /worked by|To use it here/);
   assert.equal((await runCli(sb, project, ['checks', '--json'])).json<ChecksView>().accepted, null);
   assert.equal((await runCli(sb, project, ['policy', '--json'])).json<PolicyView>().accepted, null);
-  // The machine has no word on the planning's model, nor on who does clear work: the project's own stays where the default takes the same agent's place.
-  assert.equal((await runCli(sb, project, ['config', 'executor', 'claude-code', '--billing', BILLING, '--model', 'another', '--planning-model', 'planner', '--lighter-work'])).code, 0);
-  assert.equal((await runCli(sb, project, ['init', '--accept-discovered', '--use-default-executor', '--billing', BILLING])).code, 0);
+  // The machine has no word on the planning's model, nor on who does clear or large work: the project's own stays where the default takes the same agent's place.
+  assert.equal((await runCli(sb, project, ['config', 'executor', 'claude-code', '--billing', BILLING, '--model', 'another', '--planning-model', 'fable', '--lighter-work', '--stronger-work'])).code, 0);
+  const taking = await runCli(sb, project, ['init', '--accept-discovered', '--use-default-executor', '--billing', BILLING]);
+  assert.equal(taking.code, 0);
+  assert.match(taking.stderr, /Fable can be billed beyond the plan/, 'said again of what the project keeps');
   const kept = (await runCli(sb, project, ['config', '--json'])).json<ConfigView>().executor;
-  assert.deepEqual([kept?.model, kept?.planningModel, kept?.lighterWork], ['a-model', 'planner', true]);
+  assert.deepEqual([kept?.model, kept?.planningModel, kept?.lighterWork, kept?.strongerWork], ['a-model', 'fable', true, true]);
   // With --json the record is the same as ever.
   const json = await runCli(sb, project, ['init', '--accept-discovered', '--use-default-executor', '--billing', BILLING, '--json']);
   assert.equal(json.json<InitResult>().projectId, (await runCli(sb, project, ['init', '--preview', '--json'])).json<InitPreview>().projectId);

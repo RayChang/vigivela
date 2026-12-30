@@ -315,9 +315,11 @@ export class ScriptedExecutor implements ExecutorAdapter {
     this.roleCalls = options.roleCalls ?? { made: 0, met: new Set(), waiting: new Map() };
     const looks = options.looks ?? [];
     if (looks.length > 0) {
-      this.looks = async () => ({
+      const weaker = options.weaker ?? [];
+      this.looks = async ({ work }) => ({
         list: looks.map((look) => ({ ...look, adapter: new ScriptedExecutor(name, version, capabilities, scenarios, { ...options, looks: [], look, planning: null, lighter: null, stronger: null, model: look.model ?? options.model ?? null, roleCalls: this.roleCalls }) })),
-        weaker: (answered) => answered !== null && (options.weaker ?? []).includes(answered),
+        // Weaker than work that one of the others did, or that names no model.
+        weaker: (answered) => answered !== null && weaker.includes(answered) && (work.length === 0 || work.some((model) => !weaker.includes(model))),
       });
     }
     const planning = options.planning ?? null;

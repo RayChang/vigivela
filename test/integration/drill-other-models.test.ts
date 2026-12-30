@@ -81,6 +81,13 @@ test('a lighter model has one try at clear work; where the service may go on by 
       negotiate: [{ respond: 'agree', procedures: [{ criterionId: 'B', procedure: 'Read november.txt.' }] }],
       judge: [{ respond: 'verdicts', run: [['cat', 'november.txt']], verdicts: [{ criterionId: 'B', verdict: 'pass', cite: true, note: 'It reads well.' }], usage: uses('mid') }],
     },
+    {
+      ...above('oscar', 'large', { ...GONE, usage: uses('big') }, wrote('oscar', 'mid', 'right'), {
+        criteria: [{ id: 'A', expected: 'it is right', check: { kind: 'command', name: 'oscar' } }, { id: 'B', expected: 'it reads well', check: { kind: 'human', instructions: 'Read it.' } }],
+      }),
+      negotiate: [{ respond: 'agree', procedures: [{ criterionId: 'B', procedure: 'Read oscar.txt.' }] }],
+      judge: [{ respond: 'verdicts', run: [['cat', 'oscar.txt']], verdicts: [{ criterionId: 'B', verdict: 'pass', cite: true, note: 'It reads well.' }], usage: uses('mid') }],
+    },
     order('alpha', [wrote('alpha', 'small', 'wrong')]),
     order('bravo', [ENDED]),
     order('charlie', [PASSING, { respond: 'question', question: 'Which one?' }, wrote('charlie', 'small', 'right')], { budget: { maxTokens: null, maxAttempts: 2 } }),
@@ -156,6 +163,10 @@ test('a lighter model has one try at clear work; where the service may go on by 
   await until(d, november, 'a person', pendingKind('judge_criteria'));
   const [judged] = queryDb<{ verdict: string; reason: string }>(d.sb, "SELECT verdict, reason FROM system_decisions WHERE order_id = ? AND gate = 'accept'", november);
   assert.deepEqual([judged?.verdict, judged?.reason], ['escalate', 'Only a model weaker than the one that did the work looked at the result, so a person decides.']);
+  // A stronger model that was refused in the middle left nothing in the result, so the look is no weaker than the work.
+  const oscar = await approved(d, 'oscar');
+  await until(d, oscar, 'a person', pendingKind('judge_criteria'));
+  assert.deepEqual([asked('oscar'), queryDb(d.sb, "SELECT verdict FROM system_decisions WHERE order_id = ? AND gate = 'accept'", oscar)], [['big medium', 'mid medium'], [{ verdict: 'allow' }]]);
 });
 
 test('without the right to go on by itself an error waits for a person, whose retry is the usual model\'s, after a restart too; a model that is not to be had stops nothing', async () => {

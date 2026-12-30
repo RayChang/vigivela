@@ -5107,10 +5107,16 @@ export class Engine {
     return { projectId, policyDigest: rules.digest, acceptedAt: latestPolicySet(this.db, projectId)?.acceptedAt ?? '' };
   }
 
+  // The calls of an order whose files can be in its result: without those whose model was not to be had before they wrote any.
+  private leftTheirWork<A extends Pick<AttemptRow, 'attemptId' | 'purpose' | 'response'>>(orderId: string, calls: readonly A[]): A[] {
+    const wrote = new Set(listIntents(this.db, orderId, ['completed']).map((i) => i.attemptId));
+    return calls.filter((c) => c.purpose !== 'execute' || !lacksModel(c.response) || wrote.has(c.attemptId));
+  }
+
   // Whether an answer of a model is weaker than the work of an order, as the evaluator tells models apart. The work is the
   // strongest model that any attempt at it reported; a draft is no work. What is not known is not weaker.
   private async weakerThanTheWork(row: Pick<OrderRow, 'orderId' | 'projectId'>, rules: Rules): Promise<(answered: string | null) => boolean> {
-    const work = modelsOfWork(listOrderAttempts(this.db, row.orderId, 'execute'), false);
+    const work = modelsOfWork(this.leftTheirWork(row.orderId, listOrderAttempts(this.db, row.orderId, 'execute')), false);
     const looks = work.length > 0 ? await (this.executorFor(row.projectId) as Evaluator | null)?.looks?.({ work, named: rules.acceptance.secondLookModel }) : undefined;
     return looks ? looks.weaker : () => false;
   }
@@ -5188,7 +5194,7 @@ export class Engine {
       before: listReviews(this.db, row.orderId, row.revision).at(-1) ?? null,
       first: { adapter: evaluator, effort: null, weaker: () => false },
       second: async () => {
-        const { work, asked } = workToLookAt(listAttemptsAsMade(this.db, row.orderId), evaluator.planner?.() != null, this.modelAsked(evaluator, row.projectId));
+        const { work, asked } = workToLookAt(this.leftTheirWork(row.orderId, listAttemptsAsMade(this.db, row.orderId)), evaluator.planner?.() != null, this.modelAsked(evaluator, row.projectId));
         return this.secondLookers(evaluator, work, rules, asked);
       },
       standing: (who, answered) => this.trials.standing(who.adapter, who.effort, by, answered),

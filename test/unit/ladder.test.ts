@@ -12,6 +12,7 @@ import { acceptMode, acceptStanding, briefFor, DEFAULT_LIMITS, gateMode, isBlock
 import { takesLonger } from '../../src/executor/adapter.ts';
 import { howFarWords } from '../../src/core/words.ts';
 import { attemptsOf } from '../../src/engine/policy.ts';
+import { whoWorksLarge, type LargeFacts } from '../../src/engine/worked.ts';
 import { hasHigherStep, howFar, lighterEffort, nextStep, WORK_EFFORTS, type Stepped, type WorkEffort, type WorkStep } from '../../src/engine/steps.ts';
 import { BY_ITSELF_POLICY, parsePolicy, parsePolicyValue } from '../../src/project/policy-file.ts';
 import { blockRecord, getBlock, listBlocks, listOpenBlocks, listPendingResumes, setBlockResume } from '../../src/store/blocks.ts';
@@ -229,13 +230,33 @@ test('a policy accepted earlier means what it meant, and an order with no number
   assert.equal(attemptsOf({ budget: { maxAttempts: 3 } }, BY_ITSELF_POLICY.rules), 3, 'a number on record was named');
 });
 
+test('which model works a large order is told as the record and the choice have it, and why only where they tell', () => {
+  const chosen = { executor: 'claude-code', model: 'opus', planningModel: null, chosenAt: '2026-01-02' };
+  const at = (meantFor: 'lighter' | 'usual' | 'stronger', startedAt = '2026-01-03', showed = true): LargeFacts['worked'][number] => ({ meantFor, startedAt, showed });
+  const who = (facts: Partial<LargeFacts>): string => {
+    const by = whoWorksLarge({ worked: [], ended: false, allowed: true, choice: chosen, closed: false, ...facts });
+    return by ? `${by.by}${by.why ? `: ${by.why}` : ''}` : 'nobody';
+  };
+  // Open: who makes the next attempt.
+  assert.deepEqual([who({}), who({ allowed: false }), who({ ended: true }), who({ choice: null })], ['stronger', 'usual: switch_off', 'usual: not_to_be_had', 'stronger']);
+  assert.deepEqual([who({ worked: [at('stronger')] }), who({ worked: [at('stronger')], choice: { ...chosen, model: 'fable' } })], ['stronger', 'usual: none_above'], 'the choice of now counts');
+  assert.deepEqual([who({ worked: [at('usual')] }), who({ worked: [at('usual', '2026-01-01')] })], ['usual: none_above', 'stronger'], 'asked although a stronger one was allowed: there is none');
+  // No model is named and the planning has its own: the first call of the work shows which the usual one is.
+  const unnamed = { ...chosen, model: null, planningModel: 'fable' };
+  assert.deepEqual([[], [at('usual')], [at('usual', '2026-01-03', false)], [at('usual'), at('usual')]].map((worked) => who({ worked, choice: unnamed })), ['usual: unnamed', 'stronger', 'usual: unnamed', 'usual: none_above']);
+  // Closed: who made the last one, and why while the choice is the one it was made under.
+  const closed = (facts: Partial<LargeFacts>): string => who({ closed: true, worked: [at('usual')], ...facts });
+  assert.deepEqual([closed({ worked: [] }), closed({ worked: [at('usual'), at('stronger')] }), closed({ allowed: false }), closed({}), closed({ ended: true })], ['nobody', 'stronger', 'usual: switch_off', 'usual: none_above', 'usual: not_to_be_had']);
+  assert.deepEqual([closed({ choice: unnamed }), closed({ worked: [at('usual', '2026-01-01')] }), closed({ worked: [at('usual', '2026-01-01')], allowed: false })], ['usual: unnamed', 'usual', 'usual']);
+});
+
 test('how far an order gets follows from the fewer of its attempts and rounds, and says what gives more', () => {
   assert.deepEqual([1, 2, 3, 4, 9].map((n) => howFar(n, null, false).effort), ['medium', 'high', 'xhigh', 'max', 'max']);
   assert.deepEqual(howFar(6, 3, true), { attempts: 6, rounds: 3, effort: 'xhigh', mayStopEarlier: true });
   // Where a stronger model may take over, the whole way is one step more.
   assert.deepEqual([howFar(6, 5, false, true), howFar(6, 4, false, true).stronger], [{ attempts: 6, rounds: 5, effort: 'max', mayStopEarlier: false, stronger: true }, false]);
   assert.match(howFarWords(howFar(6, 5, false, true)), /up to max effort and after that to a stronger model\./);
-  assert.match(howFarWords(howFar(4, null, false, true)), /It does not get to a stronger model\. For more: name a higher number of attempts \(.*--max-attempts 5 or more\)\.$/);
+  assert.match(howFarWords(howFar(4, null, false, true)), /Only a large order gets to the stronger model\. For more: name a higher number of attempts \(.*--max-attempts 5 or more\)\.$/);
   assert.equal(howFarWords(howFar(6, 5, false)), 'With 6 attempt(s) and 5 round(s) of review, an order gets up to max effort.');
   assert.match(howFarWords(howFar(3, 3, true)), /up to extra high effort, and it can stop before that .* For more: accept rules that let it take every step \(vigivela policy\), and name a higher number of attempts/);
 });

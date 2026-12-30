@@ -46,7 +46,7 @@ const en = {
     const level = { medium: 'stays at that level', high: 'gets to hard thinking', xhigh: 'gets to very hard thinking', max: 'gets to thinking as hard as it can' }[effort];
     const need = forMore(reach);
     const more = [...(need.rules ? ['accept rules that let it go all the way (in a terminal: vigivela policy)'] : []), ...(need.attempts ? [`allow at least ${need.whole} attempts`] : [])];
-    return `With ${attempts} attempts${rounds === null ? '' : ` and ${rounds} rounds of review`}, the AI starts at a medium level and thinks harder each time the work comes back. That way it ${level}${stronger === true ? ', and after that a stronger model takes over' : ''}.${stronger === false ? ' It does not get as far as the stronger model.' : ''}${mayStopEarlier ? ' It can stop before that, when two reviews in a row find the same things wrong.' : ''}${more.length === 0 ? '' : ` To get further: ${more.join(', and ')}.`}`;
+    return `With ${attempts} attempts${rounds === null ? '' : ` and ${rounds} rounds of review`}, the AI starts at a medium level and thinks harder each time the work comes back. That way it ${level}${stronger === true ? ', and after that a stronger model takes over' : ''}.${stronger === false ? ' Only a large order gets to the stronger model.' : ''}${mayStopEarlier ? ' It can stop before that, when two reviews in a row find the same things wrong.' : ''}${more.length === 0 ? '' : ` To get further: ${more.join(', and ')}.`}`;
   },
   minutes: 'Minutes per call',
   minutesHint: 'Up to 1440. Empty: 30',
@@ -143,7 +143,7 @@ const zh: typeof en = {
     const level = { medium: '中等', high: '高', xhigh: '超高', max: '最高' }[effort];
     const need = forMore(reach);
     const more = [...(need.rules ? ['接受能讓訂單一路做到底的規則（在終端機執行 vigivela policy）'] : []), ...(need.attempts ? [`讓每張訂單至少可以試 ${need.whole} 次`] : [])];
-    return `每張訂單可以試 ${attempts} 次${rounds === null ? '' : `、審查 ${rounds} 次`}：AI 先用中等的力道做，每被退回一次就想得更深一層，最多到「${level}」${stronger === true ? '，之後換較強的模型接手' : ''}。${stronger === false ? '走不到換較強模型的那一步。' : ''}${mayStopEarlier ? '如果連續兩次審查都指出同樣的問題，也可能更早停下來。' : ''}${more.length === 0 ? '' : `想走得更遠：${more.join('，並')}。`}`;
+    return `每張訂單可以試 ${attempts} 次${rounds === null ? '' : `、審查 ${rounds} 次`}：AI 先用中等的力道做，每被退回一次就想得更深一層，最多到「${level}」${stronger === true ? '，之後換較強的模型接手' : ''}。${stronger === false ? '這樣只有大型訂單用得到較強的模型。' : ''}${mayStopEarlier ? '如果連續兩次審查都指出同樣的問題，也可能更早停下來。' : ''}${more.length === 0 ? '' : `想走得更遠：${more.join('，並')}。`}`;
   },
   minutes: 'AI 每次最多做幾分鐘',
   minutesHint: '最多 1440，留空是 30 分鐘',

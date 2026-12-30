@@ -802,10 +802,11 @@ export interface WorkKind {
 export type IdleSwitch = 'none_below' | 'none_above' | 'unnamed';
 
 // Which model works a large order, and why it is the usual one where it is: the owner has not allowed a stronger one, there
-// is none above the usual one, or the stronger one was not to be had. No reason where the record does not tell it.
+// is none above the usual one, the stronger one was not to be had, or nothing told which the usual one is. No reason where the
+// record does not tell it.
 export interface LargeWork {
   by: 'usual' | 'stronger';
-  why?: 'switch_off' | 'none_above' | 'not_to_be_had';
+  why?: 'switch_off' | 'none_above' | 'not_to_be_had' | 'unnamed';
 }
 
 // Who did the work of an order, in the order they did: consecutive attempts of one model in one entry.

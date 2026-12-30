@@ -29,7 +29,7 @@ import { USAGE_CREDITS_NOTE, USAGE_CREDITS_REMEDY, type LoginShowResult, type Rp
 import { executorName } from '../core/words.ts';
 import { KeyFileProblem } from '../project/secrets.ts';
 import { CredentialError, parseCredentialReference } from '../executor/credentials.ts';
-import { billedBeyondPlan } from '../executor/looks.ts';
+import { billedBeyondPlan, strongerBeyondPlan } from '../executor/looks.ts';
 import { machineKeyFileOf, writeMachineKey } from '../project/machine-keys.ts';
 import { SKILL_FILE } from '../project/skill.ts';
 import { ask, yesNo } from './interactive.ts';
@@ -673,10 +673,20 @@ export async function checkUseDefault(billing: string | undefined): Promise<void
   }
 }
 
-// The machine has no word on the planning's model, nor on who does clear or large work: the project's own stays where the same agent
-// goes on working it.
+// The machine has no word on the planning's model, nor on who does clear or large work: the project's own stays where the
+// same agent goes on working it.
+const keptOf = (def: MachineDefaultExecutor, own: ConfigView['executor']): Pick<ExecutorChoice, 'planningModel' | 'lighterWork' | 'strongerWork'> =>
+  own?.executor === def.executor ? own : { planningModel: null, lighterWork: false, strongerWork: false };
+
+// Said before the default is taken where what the project keeps can bill beyond the plan with it.
+function warnOfDefault(def: MachineDefaultExecutor, own: ConfigView['executor']): void {
+  const { planningModel, strongerWork } = keptOf(def, own);
+  if (strongerWork && strongerBeyondPlan(def.executor, def.billingSource, def.model)) process.stderr.write(`${BEYOND_PLAN} ${USAGE_CREDITS_REMEDY}\n`);
+  else if (billedBeyondPlan(def.executor, def.billingSource, [planningModel])) process.stderr.write(`${BEYOND_PLAN}\n`);
+}
+
 async function recordDefault(root: string, def: MachineDefaultExecutor, own: ConfigView['executor']): Promise<ConfigView> {
-  const { planningModel, lighterWork, strongerWork } = own?.executor === def.executor ? own : { planningModel: null, lighterWork: false, strongerWork: false };
+  const { planningModel, lighterWork, strongerWork } = keptOf(def, own);
   return call<ConfigView>('config.executor', {
     cwd: root,
     executor: def.executor,
@@ -712,6 +722,7 @@ export async function afterInit(root: string, mode: 'ask' | 'flag' | 'quiet', js
     if (own !== null && sameChoice(own, def)) {
       // Nothing to ask.
     } else if (mode === 'flag') {
+      warnOfDefault(def, own);
       config = await recordDefault(root, def, own);
       say(`\nThis project's orders are worked by ${defaultWords(def)}: the machine's default.`);
     } else if (mode === 'ask') {
@@ -726,6 +737,7 @@ export async function afterInit(root: string, mode: 'ask' | 'flag' | 'quiet', js
       } else {
         out(`This project's AI:       ${executorName(own.executor)}, paid for by ${payer(own.billingSource)}${own.credential === null ? '' : ` (key ${own.credential})`}`);
         out(`This machine's default:  ${defaultWords(def)}`);
+        warnOfDefault(def, own);
         if ((await yesNo('Change to the default? [y/N] ', false)) === true) {
           config = await recordDefault(root, def, own);
           out('Recorded: the default is now the project\'s own choice.');

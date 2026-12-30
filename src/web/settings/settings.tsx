@@ -206,7 +206,7 @@ function Limits({ reach, plan, now, changed, pick, own, language }: { reach: Pro
           <input type="checkbox" name={name} checked={plan.switches[name]} onChange={(e) => pick({ [name]: e.target.checked })} />
           <span>
             <b>{own[name]}</b><small>{own[`${name}Hint`]}</small>
-            {plan.beyondPlan.includes(name) && <em className="warn">{own.beyondPlan} {own.creditsOff}</em>}
+            {plan.beyondPlan.includes(name) && <em className="warn">{own.beyondPlan}<br />{own.creditsOff}</em>}
             {plan.idle[name] !== undefined && <em className="warn">{own.idle(plan.idle[name], plan.fields.model.trim())}</em>}
           </span>
         </label>

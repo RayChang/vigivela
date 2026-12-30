@@ -44,10 +44,17 @@ test('concurrent clients autostart one service; stop and autostart again keep th
   assert.equal(stopped.code, 0, stopped.stderr);
   assert.equal((await runCli(sb, project, ['service', 'status', '--json'])).code, EXIT.serviceUnavailable);
 
-  // The service that stopped may hold the lock for a moment longer than it answers: the next command tries again.
+  // The service that stopped may hold the lock for a moment longer than it answers, so this test waits for it. The next
+  // command that meets a lock still held tries again.
   const refused = (): number => readFileSync(join(sb.stateDir, 'service.log'), 'utf8').split('already holds').length;
   const before = refused();
-  const lock = acquireServiceLock(join(sb.stateDir, 'service.lock'));
+  const lock = await waitFor('the lock to be free', async () => {
+    try {
+      return acquireServiceLock(join(sb.stateDir, 'service.lock'));
+    } catch {
+      return undefined;
+    }
+  });
   const starting = runCli(sb, project, ['init', '--accept-discovered', '--json'], { autostart: true });
   try {
     await waitFor('a start that met the lock', async () => refused() > before || undefined, 10_000);
