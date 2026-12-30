@@ -109,7 +109,7 @@ Each `-` line is in the document today; the `+` line takes its place.
 
 ```diff
 - The second is not told what the first found. The second look is made by the same agent with the model the policy names (`acceptance.secondLookModel`), else one a tier above the one that did the work, else the same model with more effort,
-+ The two are made at the same time, or one after the other where the order's tokens are limited, and neither is told what the other found. The second look is made by the same agent with the model the policy names (`acceptance.secondLookModel`), else one a tier above the one that did the work (the usual model, where a lighter one did it), else the same model one level above the highest effort it worked with in the order (never less than one level above its own default, and at most `max`),
++ The two are made at the same time, or one after the other where the order's tokens are limited, and neither is told what the other found. The second look is made by the same agent with the model the policy names (`acceptance.secondLookModel`), else one a tier above the one that did the work (the usual model, where a lighter one did it), else the same model one level above the highest effort it worked with in the order (never less than one level above the effort its other calls have, and at most `max`),
 ```
 
 11. A look that could not be made (Delivering by itself, What 0.3.0 built)
