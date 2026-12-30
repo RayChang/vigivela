@@ -420,6 +420,7 @@ test('on a Mac a process is pointed at its own temporary directory and its own h
     FAR_DIR: '/opt/agent',
     WORD: 'plain',
   });
+  assert.equal(macEnvironment({}, { command: true }, '/Users/u', '/run').TURBO_CACHE_DIR, '/run/tmp/turbo-cache');
 });
 
 test('a directory named in a roundabout way ends in the process\'s own home or is left as it is, never beside that home', () => {

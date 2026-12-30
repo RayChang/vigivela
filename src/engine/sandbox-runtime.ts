@@ -739,7 +739,7 @@ function inOwnHome(home: string, own: string, path: string): string | null {
 // that names a directory of the user's home (where a coding agent keeps its
 // files, when the owner moved them) names that directory in the process's own
 // home: the files it needs are linked there, and it may write beside them.
-export function macEnvironment(env: NodeJS.ProcessEnv, needs: Pick<WallNeeds, 'inherit' | 'temp' | 'write'> | undefined, home: string, scratch: string): NodeJS.ProcessEnv {
+export function macEnvironment(env: NodeJS.ProcessEnv, needs: Pick<WallNeeds, 'inherit' | 'temp' | 'write' | 'command'> | undefined, home: string, scratch: string): NodeJS.ProcessEnv {
   const own = join(scratch, 'home');
   const out = walledEnvironment(env, needs, join(scratch, 'tmp'));
   for (const name of needs?.inherit ?? []) {

@@ -221,7 +221,7 @@ export const SHOWN_TO_COMMANDS = [...SYSTEM_DIRS, ...(process.platform === 'darw
 // find programs and to speak the user's language. No key or token passes.
 const INHERITED = new Set(['PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LANGUAGE', 'TZ']);
 
-export function walledEnvironment(env: NodeJS.ProcessEnv, needs: Pick<WallNeeds, 'inherit' | 'temp'> = {}, temporary = '/tmp'): NodeJS.ProcessEnv {
+export function walledEnvironment(env: NodeJS.ProcessEnv, needs: Pick<WallNeeds, 'inherit' | 'temp' | 'command'> = {}, temporary = '/tmp'): NodeJS.ProcessEnv {
   const inherit = needs.inherit ?? [];
   const out: NodeJS.ProcessEnv = {};
   for (const [name, value] of Object.entries(env)) {
@@ -229,6 +229,10 @@ export function walledEnvironment(env: NodeJS.ProcessEnv, needs: Pick<WallNeeds,
   }
   // The wall has a temporary directory of its own; one named outside does not exist in it.
   for (const name of ['TMPDIR', ...(needs.temp ?? [])]) out[name] = temporary;
+  // The files of a run are a linked worktree of the project. In one, Turborepo keeps its cache in the main worktree, which
+  // is the owner's own checkout and closed here, and ends when it cannot (turborepo.dev, "Git Worktree Cache Sharing").
+  // Nx keeps a shared one in the home directory, and the wall gives a command a home of its own.
+  if (needs.command === true) out.TURBO_CACHE_DIR = join(temporary, 'turbo-cache');
   return out;
 }
 

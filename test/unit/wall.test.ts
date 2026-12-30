@@ -209,6 +209,8 @@ test('the environment behind the wall carries no variable of the service but the
   assert.deepEqual(env, { PATH: '/usr/bin', HOME: '/home/u', LANG: 'C.UTF-8', LC_ALL: 'C', TZ: 'UTC', TMPDIR: '/tmp' });
   // A program that does not go by TMPDIR is told by its own variable: the wall's directory, not the service's.
   assert.deepEqual(walledEnvironment({ MY_TMP: '/var/tmp/x' }, { temp: ['MY_TMP'] }), { TMPDIR: '/tmp', MY_TMP: '/tmp' });
+  // The files of a run are a linked worktree of the project: Turborepo would write into the owner's own checkout.
+  assert.deepEqual(walledEnvironment({ TURBO_CACHE_DIR: '/home/u/cache' }, { command: true }), { TMPDIR: '/tmp', TURBO_CACHE_DIR: '/tmp/turbo-cache' });
 });
 
 test('a directory of the PATH that is a link to one the wall shows is named where it is', () => {
