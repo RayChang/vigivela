@@ -65,7 +65,8 @@ for await (const line of console) {
   if (params.name === 'click') say(id, { isError: true, content: [{ type: 'text', text: 'no such element' }] });
   else if (params.name === 'take_screenshot') say(id, { content: [{ type: 'text', text }, { type: 'image', data: 'AAAA', mimeType: 'image/png' }] });
   else if (params.name === 'list_console_messages') say(id, { content: [{ type: 'text', text: 'msgid=1 [error] boom' }] });
-  else say(id, { content: [{ type: 'text', text: params.name === 'take_snapshot' ? 'x'.repeat(40000) : text }] });
+  else if (params.name === 'fill') say(id, { content: [{ type: 'text', text: 'Successfully filled out the element' }] });
+  else say(id, { content: [{ type: 'text', text: params.name === 'take_snapshot' ? '## Latest page snapshot\\nuid=1_0 RootWebArea "Notes" url="http://localhost:4173/"\\n  uid=1_1 button "Save"\\n  uid=1_2 textbox "Phone " value="1"\\n' + 'x'.repeat(40000) : text }] });
 }`;
 
 async function started(how: 'works' | 'ends'): Promise<{ tool: ReturnType<typeof pageTool>; seen: { wraps: number; pid: number; ended: (CommandRun | null)[]; released: number }; call: AbortController }> {
@@ -98,7 +99,9 @@ test('the page is started at the first step and once; each step is written down,
   assert.match(first.text, /^The page is open at http:\/\/localhost:4173\/\. What you do there is run run_1: cite it[^\n]*\n\npress_key \{"pageId":1,"key":"Enter"\}$/, 'the one tab is meant where none is named');
   assert.deepEqual(second, { text: 'take_screenshot {"pageId":1}', picture: { data: 'AAAA', type: 'image/png' }, failed: false });
   const long = await tool.use('take_snapshot', {});
-  assert.match(long.text, /^x{30000}\n\(The rest is left out: 10000 characters\.\)$/);
+  assert.match(long.text, /x\n\(The rest is left out: \d+ characters\.\)$/);
+  assert.equal(long.text.indexOf('\n(The rest'), 30_000);
+  await tool.use('fill', { uid: '1_2', value: '030 9' });
   assert.deepEqual(await tool.use('click', { uid: '1_1' }), { text: 'no such element', picture: null, failed: true });
   assert.match((await tool.use('evaluate_script', { function: '() => 1' })).text, /^There is no tool evaluate_script here\.$/);
   assert.match((await tool.use('take_screenshot', { filePath: '/etc/x' })).text, /^take_screenshot does not take filePath here\.$/);
@@ -107,7 +110,7 @@ test('the page is started at the first step and once; each step is written down,
   assert.deepEqual([seen.wraps, seen.released, isAlive(seen.pid)], [1, 1, false]);
   const run = seen.ended[0];
   assert.deepEqual([seen.ended.length, run?.runId, run?.exitCode, run?.timedOut], [1, 'run_1', 0, false]);
-  assert.match(run?.outputTail ?? '', /^1\. press_key \{"key":"Enter"\} -> .*\n2\. take_screenshot -> .*\n3\. take_snapshot -> x+…\n4\. click \{"uid":"1_1"\} -> refused: no such element\nErrors of the page: msgid=1 \[error\] boom$/);
+  assert.match(run?.outputTail ?? '', /^1\. press_key \{"key":"Enter"\} -> .*\n2\. take_screenshot -> .*\n3\. take_snapshot -> RootWebArea "Notes" url="http:\/\/localhost:4173\/" button "Save" textbox "Phone " value="1" x+…\n4\. fill textbox "Phone" with "030 9" -> done\n5\. click button "Save" -> refused: no such element\nErrors of the page: msgid=1 \[error\] boom$/);
   await assert.rejects(tool.use('take_snapshot', {}), /The call has ended/);
 });
 
@@ -122,11 +125,16 @@ test('a page that ends before it answers is told with what it wrote, is not trie
 
 test('a call has so many steps; one that is stopped leaves a stopped run, and one that never used the page leaves none', async () => {
   const many = await started('works');
-  for (let i = 0; i < MAX_STEPS; i++) assert.equal((await many.tool.use('press_key', { key: 'a' })).failed, false);
+  for (let i = 0; i < MAX_STEPS; i++) assert.equal((await many.tool.use('take_snapshot', {})).failed, false);
   assert.match((await many.tool.use('press_key', { key: 'a' })).text, /at most 150 steps/);
-  many.call.abort();
   await many.tool.end();
-  assert.deepEqual([many.seen.ended, isAlive(many.seen.pid)], [[null], false]);
+  // A person reads there what a pass rests on: every step is kept, however long each answer was.
+  assert.deepEqual(many.seen.ended[0]?.outputTail.match(/^\d+(?=\. take_snapshot -> RootWebArea "Notes")/gm)?.map(Number), Array.from({ length: MAX_STEPS }, (_, i) => i + 1));
+  const stopped = await started('works');
+  await stopped.tool.use('press_key', { key: 'a' });
+  stopped.call.abort();
+  await stopped.tool.end();
+  assert.deepEqual([stopped.seen.ended, isAlive(stopped.seen.pid)], [[null], false]);
   const none = await started('works');
   await none.tool.end();
   assert.deepEqual([none.seen.wraps, none.seen.ended], [0, []]);

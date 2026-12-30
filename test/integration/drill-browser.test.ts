@@ -87,8 +87,7 @@ test.skipIf(BROWSER === null)('the evaluator goes through the page of the result
   const [first, second] = queryDb<{ outcome: string; argv: string; result: string }>(d.sb, "SELECT outcome, argv, result FROM check_runs WHERE check_name = 'browser' ORDER BY started_at").map((r) => ({ ...r, run: JSON.parse(r.result) as CommandRun }));
   assert.ok(first && second);
   assert.deepEqual([first.outcome, first.run.exitCode, JSON.parse(first.argv)], ['completed', 0, ['sh', '-c', PAGE]]);
-  assert.match(first.run.outputTail, /2\. click .* -> Successfully clicked/);
-  assert.match(first.run.outputTail, /status of 500/);
+  assert.match(first.run.outputTail, /^2\. click button "Delete Bread" -> .*status of 500/m);
   assert.match(second.run.outputTail, /3\. take_snapshot -> (?!.*Delete Bread).*Delete Milk/);
   assert.match(second.run.outputTail, /1\. take_snapshot -> .*Notes, and nothing else/);
   assert.equal(existsSync(join(d.project, 'made-by-the-page')), false);

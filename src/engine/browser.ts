@@ -17,7 +17,6 @@ import { digestOf } from '../core/workspace.ts';
 import { PAGE_TOOLS, type PageAnswer, type UsePage } from '../executor/page-tools.ts';
 import { startChild, stopGroup, type ProcessRecord, type StartedChild } from '../executor/process.ts';
 import { addressIn } from '../project/page.ts';
-import { OUTPUT_TAIL_CHARS } from './command.ts';
 import { RUN_MARK, stopMarked } from './outside.ts';
 import type { WalledCommand } from './wall.ts';
 
@@ -114,9 +113,11 @@ const START_MS = 90_000;
 const CALL_MS = 60_000;
 export const MAX_STEPS = 150;
 const TEXT_CHARS = 30_000;
-const STEP_CHARS = 240;
+// A step in the record: what was done, and what came of it. All steps a call may have are kept, so both are short.
+const DONE_CHARS = 120;
+const CAME_CHARS = 160;
 const PAGE_SAID = 4_000;
-const short = (text: string, most = STEP_CHARS): string => {
+const short = (text: string, most = 240): string => {
   const line = text.replace(/\s+/g, ' ').trim();
   return line.length > most ? `${line.slice(0, most - 1)}…` : line;
 };
@@ -129,6 +130,9 @@ interface Reply {
 
 const TOOLS = new Map(PAGE_TOOLS.map((tool) => [tool.name, tool]));
 
+// What came of a step, without what only the agent needs: the numbers of the elements, the headings, the word that it went well.
+const cameOf = (text: string): string => short(text.replace(/^(?:Successfully |## ).*$/gm, '').replace(/\buid=\S+ /g, ''), CAME_CHARS) || 'done';
+
 export class PageSession {
   // Where the page answers, once it does.
   address: string | null = null;
@@ -137,6 +141,8 @@ export class PageSession {
   private readonly mark: string;
   private readonly waiting = new Map<number, (reply: Reply | null) => void>();
   private readonly steps: string[] = [];
+  // What the page calls an element, by the number the agent has for it.
+  private readonly elements = new Map<string, string>();
   private asked = 0;
   private made = 0;
   private said = '';
@@ -240,6 +246,22 @@ export class PageSession {
     };
   }
 
+  private learn(text: string): void {
+    for (const [, uid = '', role = '', name = ''] of text.matchAll(/^\s*uid=(\S+) (\w+) "((?:[^"\\]|\\.)*)"/gm)) this.elements.set(uid, `${role} "${name.trim()}"`);
+  }
+
+  // A step in words a person can follow: the button that was clicked, and not its number.
+  private inWords(name: string, args: Record<string, unknown>): string {
+    const words = ({ uid, value, elements, pageId: _, includeSnapshot: __, ...rest }: Record<string, unknown>): string =>
+      [
+        uid === undefined ? '' : (this.elements.get(String(uid)) ?? `element ${String(uid)}`),
+        value === undefined ? '' : `with ${JSON.stringify(value)}`,
+        Array.isArray(elements) ? elements.map((one) => words(one as Record<string, unknown>)).join(', ') : '',
+        Object.keys(rest).length === 0 ? '' : JSON.stringify(rest),
+      ].filter(Boolean).join(' ');
+    return short(`${name} ${words(args)}`, DONE_CHARS);
+  }
+
   // One step of the agent's. They are made one after another, in the order they were asked for.
   call(name: string, args: Record<string, unknown>): Promise<PageAnswer> {
     const made = this.tail.then(async (): Promise<PageAnswer> => {
@@ -250,9 +272,10 @@ export class PageSession {
       if (strange.length > 0) return refused(`${name} does not take ${strange.map((key) => short(key, 40)).join(', ')} here.`);
       if (this.made >= MAX_STEPS) return refused(`The page may be used for at most ${MAX_STEPS} steps in one call. Judge from what you have seen.`);
       this.made += 1;
+      const words = this.inWords(name, args);
       const answer = await this.step(name, args);
-      const { pageId: _, ...shown } = args;
-      this.steps.push(`${this.made}. ${name}${Object.keys(shown).length === 0 ? '' : ` ${short(JSON.stringify(shown))}`} -> ${answer.failed ? 'refused: ' : ''}${short(answer.text)}`);
+      this.learn(answer.text);
+      this.steps.push(`${this.made}. ${words} -> ${answer.failed ? 'refused: ' : ''}${cameOf(answer.text)}`);
       return answer;
     });
     this.tail = made.catch(() => undefined);
@@ -369,7 +392,8 @@ export function pageTool(asked: PageAsked): PageTool {
               durationMs: Date.now() - since,
               outputBytes: Buffer.byteLength(output),
               outputDigest: digestOf(output),
-              outputTail: output.slice(-OUTPUT_TAIL_CHARS),
+              // The whole of it, longer than what is kept of a command: a person reads here what a pass rests on.
+              outputTail: output,
             },
       );
     },
