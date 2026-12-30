@@ -365,7 +365,7 @@ async function offerOf(ctx: ServiceContext, root: string, existing: ProjectRow |
       if (!look.ok) continue;
       const { host, path, web } = look.remote;
       const service = look.remote.service ?? (host === null ? 'other' : null);
-      remotes.push({ name, host, path, service });
+      remotes.push({ name, host, path, web, service });
       const former = delivery?.way === 'request' && delivery.remote.name === name && delivery.remote.host === host ? delivery.remote.service : null;
       reached.push({ name, host, path, web, service: service ?? former });
     }
@@ -413,6 +413,7 @@ function registerProject(ctx: ServiceContext, params: InitParams, act: Act | nul
   const page = params.page === 'none' ? '' : params.page;
   const result = transaction(db, () => {
     const current = findProjectByRoot(db, root);
+    if (params.keepSources && !current) throw new VigivelaError('invalid_request', `Nothing was saved: ${root} is no project yet, so it has no documents to keep.`);
     const projectId = current?.projectId ?? newProjectId();
     const replaced = current ? getSources(db, projectId) : null;
     if (current) touchProject(db, staying(db, current).projectId, now);
@@ -420,16 +421,16 @@ function registerProject(ctx: ServiceContext, params: InitParams, act: Act | nul
     // The place for the project's keys, made once the project is registered (in this transaction, which nothing else
     // runs beside): from then on every executor is kept out of it. It holds no key, and it never throws.
     const keyFile = prepareKeyFile(root);
-    // The sources accepted, with their digests, and the set they replaced, and whether this init made the key file and
+    // The sources accepted, with their digests, and the set they replaced (or that they were kept), and whether this init made the key file and
     // the line of .gitignore. The act's entry comes first, in the same transaction: the new set names it.
     const deliveredBefore = deliveryOf(db, projectId);
     const delivery = asked ?? deliveredBefore;
     act?.record(
       db,
-      { mode: 'accept', root, path: params.path, add: params.add, exclude: params.exclude, created: current === undefined, sources: toSave, replaced, keyFile, ...(asked ? { delivery: asked, deliveryReplaced: deliveredBefore } : {}), ...(made ? { repositoryMade: made } : {}), ...(page === null ? {} : { page }) },
+      { mode: 'accept', root, path: params.path, add: params.add, exclude: params.exclude, created: current === undefined, ...(params.keepSources ? { sourcesKept: true } : { sources: toSave, replaced }), keyFile, ...(asked ? { delivery: asked, deliveryReplaced: deliveredBefore } : {}), ...(made ? { repositoryMade: made } : {}), ...(page === null ? {} : { page }) },
       { projectId },
     );
-    replaceSources(db, projectId, toSave, now, act?.entryId ?? null);
+    if (!params.keepSources) replaceSources(db, projectId, toSave, now, act?.entryId ?? null);
     if (page !== null) setPageCommand(db, projectId, page);
     // Orders that are under way stay where they are: each has its own row.
     if (JSON.stringify(delivery) !== JSON.stringify(deliveredBefore)) insertDelivery(db, { deliveryId: newId('dlv'), projectId, actId: act?.entryId ?? null, choice: delivery, chosenAt: now });

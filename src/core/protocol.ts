@@ -104,7 +104,7 @@ export const READ_METHODS: readonly RpcMethod[] = ['health', 'project.show', 'pr
 
 // What only the page asks for, and the socket does not answer (src/service/page-answers.ts, the shapes in core/page-views.ts). A
 // project is named by its ID, so that one whose directory is gone is still found.
-export const PAGE_ONLY_METHODS = ['changes.since', 'projects.page', 'project.page', 'order.page', 'directories.list', 'adding.look'] as const;
+export const PAGE_ONLY_METHODS = ['changes.since', 'projects.page', 'project.page', 'project.settings', 'order.page', 'directories.list', 'adding.look'] as const;
 export type PageOnlyMethod = (typeof PAGE_ONLY_METHODS)[number];
 
 // What the page may ask for (src/service/dashboard.ts), and nothing else: whatever is presented at its port, the rest of
@@ -212,6 +212,8 @@ export interface InitParams {
   mode: 'preview' | 'accept';
   add: string[];
   exclude: string[];
+  // The documents accepted before stay as they are: for a change of something else in a registered project.
+  keepSources: boolean;
   // Where the results of the project's orders are to go from now on; null leaves it as it is.
   deliver: DeliveryChoice['way'] | null;
   // The main line of 'branch' and 'request'; null has it found out.
@@ -483,14 +485,10 @@ export function parseInitParams(raw: unknown): InitParams {
   const mode = obj.mode;
   if (mode !== 'preview' && mode !== 'accept') throw invalid('"mode" must be "preview" or "accept".');
   if (mode === 'preview' && (obj.deliver ?? null) !== null) throw invalid('"deliver" belongs to the mode "accept": a preview saves nothing.');
-  return {
-    cwd: absPath(obj, 'cwd'),
-    path: optionalStr(obj, 'path'),
-    mode,
-    add: strList(obj, 'add'),
-    exclude: strList(obj, 'exclude'),
-    ...parseDeliver(obj),
-  };
+  const [add, exclude, keepSources] = [strList(obj, 'add'), strList(obj, 'exclude'), obj.keepSources ?? false];
+  if (typeof keepSources !== 'boolean') throw invalid('"keepSources" must be true or false.');
+  if (keepSources && (mode === 'preview' || add.length > 0 || exclude.length > 0)) throw invalid('"keepSources" belongs to the mode "accept", without "add" and "exclude".');
+  return { cwd: absPath(obj, 'cwd'), path: optionalStr(obj, 'path'), mode, add, exclude, keepSources, ...parseDeliver(obj) };
 }
 
 const MAX_PAGE_CHARS = 500;
@@ -707,6 +705,12 @@ export function parseAddingLook(raw: unknown): { path: string; mainLine: string 
   const obj = asObject(raw);
   const { mainLine } = parseInitParams({ mode: 'preview', cwd: absPath(obj, 'path'), mainLine: obj.mainLine ?? null });
   return { path: absPath(obj, 'path'), mainLine };
+}
+
+// The settings of a project, looked at with the main line it has or with another one.
+export function parseProjectSettings(raw: unknown): ProjectNamed & { mainLine: string | null } {
+  const { mainLine } = parseInitParams({ mode: 'preview', cwd: '/', mainLine: asObject(raw).mainLine ?? null });
+  return { ...parseProjectNamed(raw), mainLine };
 }
 
 // The page registers the very folder that was chosen there, and what a preview would say it asks for by `adding.look`.

@@ -1,6 +1,6 @@
 ---
 title: Vigivela knowledge base overview
-summary: "What Vigivela is as of 0.8.2: how an order runs from the request to the merge, what keeps it honest without a person, and which page tells each part."
+summary: "What Vigivela is as of 0.8.3: how an order runs from the request to the merge, what keeps it honest without a person, and which page tells each part."
 category: root
 tags: [overview, synthesis]
 status: developing
@@ -11,7 +11,7 @@ updated: 2026-12-30
 
 # Vigivela knowledge base overview
 
-Vigivela turns a request in everyday language into a work order, has a coding agent do the work, checks the result itself and hands over something to merge. A service in the background carries it on after the conversation is closed. The state below is that of version 0.8.2 (2026-12-30); what holds in detail is in `docs/vigivela-implementation-spec.md`.
+Vigivela turns a request in everyday language into a work order, has a coding agent do the work, checks the result itself and hands over something to merge. A service in the background carries it on after the conversation is closed. The state below is that of version 0.8.3 (2026-12-30); what holds in detail is in `docs/vigivela-implementation-spec.md`.
 
 ## The idea
 
@@ -25,7 +25,7 @@ A person sets the goal and the rules before the work and looks at the result aft
 4. **Reviewed** by the service: the checks, then the evaluator, and where nobody is asked a second look at every order ([[decisions/delivering-by-itself]]). A fault goes back to the worker.
 5. **Handed over** as a branch or a request at the remote, which the owner merges; Vigivela never does so by itself ([[decisions/order-delivery]]). A project may also have results written straight into its directory; there the order ends once the result is accepted.
 
-Where an order waits, a program of the owner's can tell them ([[decisions/owner-notices]]), and a page in the browser says what to do next ([[decisions/dashboard]]). Why orders stopped, and what was changed so that fewer do: [[decisions/orders-that-stop]], [[decisions/orders-under-way]].
+Where an order waits, a program of the owner's can tell them ([[decisions/owner-notices]]), and a page in the browser says what to do next and changes a project's settings ([[decisions/dashboard]]). Why orders stopped, and what was changed so that fewer do: [[decisions/orders-that-stop]], [[decisions/orders-under-way]].
 
 ## What keeps it honest
 

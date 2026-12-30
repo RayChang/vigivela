@@ -1,17 +1,20 @@
-// Where one is on the page, by its address: `/`, `/machine`, `/add`, `/p/<project>`, `/p/<project>/o/<order>`.
+// Where one is on the page, by its address: `/`, `/machine`, `/add`, `/p/<project>`, `/p/<project>/settings`,
+// `/p/<project>/o/<order>`.
 import { createContext, useCallback, useContext, useEffect, useState, type MouseEvent, type ReactNode } from 'react';
 
-export type Place = { page: 'projects' } | { page: 'machine' } | { page: 'add' } | { page: 'project'; projectId: string } | { page: 'order'; projectId: string; orderId: string };
+export type Place = { page: 'projects' } | { page: 'machine' } | { page: 'add' } | { page: 'project'; projectId: string } | { page: 'settings'; projectId: string } | { page: 'order'; projectId: string; orderId: string };
 
 export const projectAddress = (projectId: string): string => `/p/${projectId}`;
+export const settingsAddress = (projectId: string): string => `/p/${projectId}/settings`;
 export const orderAddress = (projectId: string, orderId: string): string => `/p/${projectId}/o/${orderId}`;
 
 // An address that says nothing we know shows the projects.
 export function placeAt(path: string): Place {
   if (path === '/machine') return { page: 'machine' };
   if (path === '/add') return { page: 'add' };
-  const [, projectId, orderId] = /^\/p\/([\w:-]+)(?:\/o\/([\w:-]+))?\/?$/.exec(path) ?? [];
+  const [, projectId, orderId, settings] = /^\/p\/([\w:-]+)(?:\/o\/([\w:-]+)|\/(settings))?\/?$/.exec(path) ?? [];
   if (projectId === undefined) return { page: 'projects' };
+  if (settings !== undefined) return { page: 'settings', projectId };
   return orderId === undefined ? { page: 'project', projectId } : { page: 'order', projectId, orderId };
 }
 

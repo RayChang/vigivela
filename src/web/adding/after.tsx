@@ -58,7 +58,7 @@ export function After({ added, parts, checks, own, words, onPart }: { added: Ini
 
 type Finding = { found: ChecksFound } | { has: true } | { unaccepted: string } | { failed: string } | null;
 
-function FindChecks({ projectId, own, words }: { projectId: string; own: AddingWords; words: Words }): ReactNode {
+export function FindChecks({ projectId, own, words, onSaved }: { projectId: string; own: AddingWords; words: Words; onSaved?: () => void }): ReactNode {
   const mayAct = useStanding()?.mayAct !== false;
   const [finding, setFinding] = useState<Finding>(null);
   const [turn, setTurn] = useState(0);
@@ -104,6 +104,7 @@ function FindChecks({ projectId, own, words }: { projectId: string; own: AddingW
         });
         setTried(state);
       }
+      if (state.saved?.length && !over.current) onSaved?.();
     } catch (error) {
       setTried(null);
       setRefused((error as Error).message);

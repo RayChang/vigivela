@@ -1,5 +1,5 @@
-// Adding a project on the page: the folders of this machine, what `init` would propose for one of them, and the checks
-// that passed a trying written down.
+// Adding a project on the page, and its settings later: the folders of this machine, what `init` would propose for one of
+// them, what is in force for a project, and the checks that passed a trying written down.
 import { accessSync, constants, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -7,7 +7,7 @@ import type { ChecksTried, HostingService, InitPreview } from '../core/contracts
 import { VigivelaError } from '../core/errors.ts';
 import { guessedService } from '../core/hosting.ts';
 import type { ProjectId } from '../core/ids.ts';
-import type { AddingLook, FolderList, FolderView } from '../core/page-views.ts';
+import type { AddingLook, FolderList, FolderView, ProjectSettings } from '../core/page-views.ts';
 import { isBranchName } from '../core/protocol.ts';
 import { digestOf } from '../core/workspace.ts';
 import { parseRemoteUrl, serviceOf, sshHost } from '../engine/remote.ts';
@@ -15,10 +15,13 @@ import { branchesHere, git } from '../engine/repository.ts';
 import { CHECKS_FILE } from '../project/checks-file.ts';
 import { withTried } from '../project/found-checks.ts';
 import { basicPoliciesFor, readPolicyFile } from '../project/policy-file.ts';
+import { deliveryOf } from '../store/deliveries.ts';
+import { latestExecutorChoice } from '../store/executors.ts';
 import type { Act } from '../store/journal.ts';
 import { listProjects, type ProjectRow } from '../store/projects.ts';
 import { stillThere } from '../store/removals.ts';
-import { checksView, handleChecksAccept, handleInit, handleMachineShow, type ServiceContext } from './handlers.ts';
+import { choiceView } from './executors.ts';
+import { checksView, handleChecksAccept, handleInit, handleMachineShow, policyView, type ServiceContext } from './handlers.ts';
 
 // --- The folders ------------------------------------------------------------------
 
@@ -170,7 +173,7 @@ export async function foldersIn(ctx: ServiceContext, asked: string | null): Prom
 export async function lookAtFolder(ctx: ServiceContext, asked: { path: string; mainLine: string | null }): Promise<AddingLook> {
   const root = folderAt(asked.path);
   const preview = (await handleInit(ctx, {
-    mode: 'preview', cwd: root, path: '.', add: [], exclude: [], deliver: null, mainLine: asked.mainLine, remote: null, service: null, makeRepository: false, page: null, with: null,
+    mode: 'preview', cwd: root, path: '.', add: [], exclude: [], keepSources: false, deliver: null, mainLine: asked.mainLine, remote: null, service: null, makeRepository: false, page: null, with: null,
   })) as InitPreview;
   const { list } = await ctx.executors.connections(preview.projectId);
   // The rules for results that have a branch of their own. A project with a policy file of its own has that instead.
@@ -180,6 +183,19 @@ export async function lookAtFolder(ctx: ServiceContext, asked: { path: string; m
       ? { byItself: { digest: byItself.digest, rules: byItself.rules }, asking: { digest: asking.digest, rules: asking.rules } }
       : null;
   return { preview, branches: (await branchesHere(root)).filter(isBranchName), connections: list, machineDefault: handleMachineShow(ctx).defaultExecutor, wallInForce: ctx.engine.wallInForce(), rules };
+}
+
+// --- What is in force for a project -----------------------------------------------
+
+export async function settingsOf(ctx: ServiceContext, project: ProjectRow, mainLine: string | null): Promise<ProjectSettings> {
+  const look = await lookAtFolder(ctx, { path: project.root, mainLine });
+  return {
+    look,
+    executor: choiceView(latestExecutorChoice(ctx.db, project.projectId)),
+    delivery: deliveryOf(ctx.db, project.projectId),
+    policy: policyView(ctx, project),
+    checks: checksView(ctx.db, project),
+  };
 }
 
 // --- The checks that passed -------------------------------------------------------

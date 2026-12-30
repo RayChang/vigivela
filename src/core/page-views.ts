@@ -1,6 +1,6 @@
 // What the page the service serves reads by requests only it makes (PAGE_ONLY_METHODS in protocol.ts). The page comes out
 // of the same program as the service, so these shapes have no version and no reader but src/web/.
-import type { ClosureOutcome, ConfigView, DeliveryReport, HostingService, InitPreview, MachineDefaultExecutor, OrderState, OrderStatus, PolicyRules, ProjectSummary, SeriesPlaceView, TextIn, UsageView } from './contracts.ts';
+import type { ChecksView, ClosureOutcome, ConfigView, DeliveryChoice, DeliveryReport, ExecutorChoice, HostingService, InitPreview, MachineDefaultExecutor, OrderState, OrderStatus, PolicyRules, PolicyView, ProjectSummary, SeriesPlaceView, TextIn, UsageView } from './contracts.ts';
 import type { OrderId, ProjectId } from './ids.ts';
 
 // The way of an order, from left to right.
@@ -196,4 +196,14 @@ export interface AddingLook {
   wallInForce: boolean;
   // The rules a project without a policy file of its own can have: Vigivela works by itself, or asks each time.
   rules: { byItself: { digest: string; rules: PolicyRules }; asking: { digest: string; rules: PolicyRules } } | null;
+}
+
+// `project.settings`: what is in force for a project, beside what can be chosen for it.
+export interface ProjectSettings {
+  look: AddingLook;
+  // Null while its orders wait for a choice.
+  executor: ExecutorChoice | null;
+  delivery: DeliveryChoice;
+  policy: PolicyView;
+  checks: ChecksView;
 }

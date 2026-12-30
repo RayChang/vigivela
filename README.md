@@ -4,7 +4,7 @@ Vigivela is a CLI tool for managing work within a project. You submit a request,
 
 A local background service keeps track of each order after you leave. It clarifies the request into criteria you agree to, has a coding agent do the work behind a sandbox wall, checks the result against the order, and keeps a report of what was checked, which criteria passed and what remains open.
 
-This is version 0.8.2: it runs fully with Claude Code or Codex CLI signed in on a subscription, on Linux and on macOS. See the [release notes](https://github.com/RayChang/vigivela/releases/tag/v0.8.2); the first version was [0.1.0](https://github.com/RayChang/vigivela/releases/tag/v0.1.0).
+This is version 0.8.3: it runs fully with Claude Code or Codex CLI signed in on a subscription, on Linux and on macOS. See the [release notes](https://github.com/RayChang/vigivela/releases/tag/v0.8.3); the first version was [0.1.0](https://github.com/RayChang/vigivela/releases/tag/v0.1.0).
 
 ## How it works
 
@@ -185,7 +185,7 @@ When Claude Code reaches a usage limit of the subscription (the five-hour or the
 
 ## In your browser
 
-`vigivela dashboard` opens a page that the service serves on this machine: your projects, the orders of each, and every step of an order with where it is now. Where an order waits for you, the page says what to do next and takes your answer or decision there, as the command would. It counts orders and tokens by model, and shows what the tokens would cost at list prices; that is a conversion to compare by, and no bill. A project can be added there, which asks what `vigivela init` asks, or removed with every order of it. New orders are placed from a conversation or with `vigivela submit`. The page is in English and in Traditional Chinese; choosing Chinese there also has the agents write an order's title and their questions in Chinese beside the English, unless you gave them a third language with `vigivela config language`.
+`vigivela dashboard` opens a page that the service serves on this machine: your projects, the orders of each, and every step of an order with where it is now. Where an order waits for you, the page says what to do next and takes your answer or decision there, as the command would. It counts orders and tokens by model, and shows what the tokens would cost at list prices; that is a conversion to compare by, and no bill. A project can be added there, which asks what `vigivela init` asks, or removed with every order of it. Its settings can be changed there too: the button on the project's page shows what is in force, lists each change before it is saved, and says what it does to the orders that are open. New orders are placed from a conversation or with `vigivela submit`. The page is in English and in Traditional Chinese; choosing Chinese there also has the agents write an order's title and their questions in Chinese beside the English, unless you gave them a third language with `vigivela config language`.
 
 Only a browser that `vigivela dashboard` opened is let in, until the service starts again. The page listens on `127.0.0.1`, port 8485, and nowhere else. Over SSH the command prints what to type on your own machine. `vigivela config dashboard port <number>` gives it another port, and `vigivela config dashboard off` turns it off. Where no sandbox wall is in force the page only shows, and names the command to run in its place.
 

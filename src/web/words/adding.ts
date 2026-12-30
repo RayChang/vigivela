@@ -68,6 +68,7 @@ const en = {
   gitOnly: 'Use git only',
   useProgram: (name: string) => `Use ${name}`,
   gitChosen: (name: string) => `Git alone makes the requests. ${name} is ready here if you want it.`,
+  needed: (name: string) => `${name} makes the requests of this project, and cannot do it now`,
   recommend: { missing: (name: string) => `${name} is worth having`, login: (name: string) => `Log in ${name} to use it here`, trouble: (name: string) => `${name} cannot be used yet` },
   notLoggedIn: (name: string) => `${name} is installed and not logged in there. Log in, in a terminal:`,
   notInstalled: (name: string) => `${name} is not installed on this machine.`,
@@ -128,7 +129,7 @@ const en = {
   checksShort: { yes: 'looked for after adding', no: 'not now' },
   submit: 'Add the project',
   adding: 'Adding…',
-  same: 'The proposals are those of vigivela init. All of it can be changed later.',
+  same: 'The proposals are those of vigivela init. All of it can be changed later, in the settings of the project.',
   onlyShows: 'No wall is in force, so this page only shows. Add the project in a terminal:',
   refused: 'Nothing was saved:',
   // After
@@ -158,7 +159,7 @@ const en = {
   nonePassed: 'None of them passed, so nothing was accepted, and results are judged by reading alone.',
   goesOn: 'You can leave this page: it goes on, and those that pass are accepted when it ends.',
   findAgain: 'Look for checks again',
-  later: 'Later, in a terminal: vigivela checks find',
+  later: 'You can look for them later, in the settings of the project.',
 };
 
 const zh: typeof en = {
@@ -223,6 +224,7 @@ const zh: typeof en = {
   gitOnly: '改成只用 Git',
   useProgram: (name) => `改用 ${name}`,
   gitChosen: (name) => `只用 Git。這台機器上的 ${name} 可以隨時改用。`,
+  needed: (name) => `這個專案用 ${name} 開合併請求，但它現在不能用`,
   recommend: { missing: (name) => `建議裝上 ${name}`, login: (name) => `登入 ${name}，就能在這裡使用`, trouble: (name) => `${name} 現在還不能用` },
   notLoggedIn: (name) => `${name} 裝好了，但還沒有登入那裡。請在終端機登入：`,
   notInstalled: (name) => `這台機器沒有安裝 ${name}。`,
@@ -278,7 +280,7 @@ const zh: typeof en = {
   checksShort: { yes: '加入後尋找', no: '先不用' },
   submit: '加入專案',
   adding: '加入中…',
-  same: '建議值和指令 vigivela init 提議的一樣。加入之後都可以再改。',
+  same: '建議值和指令 vigivela init 提議的一樣。加入之後，都可以在專案的「設定」裡再改。',
   onlyShows: '目前沒有隔離環境，這一頁只能看。請在終端機加入這個專案：',
   refused: '什麼都沒有儲存：',
   addedTitle: (name) => `已加入 ${name}`,
@@ -307,7 +309,7 @@ const zh: typeof en = {
   nonePassed: '沒有任何一個通過，所以沒有採用；成果只靠閱讀來審查。',
   goesOn: '可以離開這一頁：檢查會繼續跑，跑完就採用通過的。',
   findAgain: '再找一次檢查',
-  later: '之後可以在終端機執行：vigivela checks find',
+  later: '之後可以在專案的「設定」裡再找。',
 };
 
 export const ADDING_WORDS: Record<Language, typeof en> = { en, zh };

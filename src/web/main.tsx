@@ -9,6 +9,7 @@ import { findingsToShow, Machine } from './machine.tsx';
 import { Order } from './order/order.tsx';
 import { Command, Icon, type IconName } from './parts.tsx';
 import { Project } from './project.tsx';
+import { Settings } from './settings/settings.tsx';
 import { nameOf, Projects } from './projects.tsx';
 import { colorsOf } from './colors.ts';
 import { act, enter, useAsked, useStanding } from './service.ts';
@@ -83,7 +84,7 @@ function App({ letIn }: { letIn: boolean }): ReactNode {
   // The order's own page says what it is called.
   const [called, setCalled] = useState<{ orderId: string; called: string } | null>(null);
   const order = place.page === 'order' ? (called?.orderId === place.orderId ? called.called : words.order) : null;
-  const name = onMachine ? words.machine : place.page === 'add' ? words.add : projectId === null ? words.allProjects : (order ?? (project ? nameOf(project) : words.project));
+  const name = onMachine ? words.machine : place.page === 'add' ? words.add : projectId === null ? words.allProjects : (order ?? (place.page === 'settings' ? words.settings : project ? nameOf(project) : words.project));
 
   useEffect(() => {
     document.documentElement.lang = language === 'zh' ? 'zh-Hant-TW' : 'en';
@@ -151,7 +152,7 @@ function App({ letIn }: { letIn: boolean }): ReactNode {
           <button type="button" className="square burger" aria-label={words.openMenu} onClick={() => { setNarrow(false); setDrawn(true); }}><Icon name="side" /></button>
           <nav className="where" aria-label={words.whereYouAre}>
             {projectId !== null && <><Link to="/" className="up">{words.allProjects}</Link><Icon name="next" size={14} /></>}
-            {order !== null && projectId !== null && <><Link to={projectAddress(projectId)} className="up">{project ? nameOf(project) : words.project}</Link><Icon name="next" size={14} /></>}
+            {(order !== null || place.page === 'settings') && projectId !== null && <><Link to={projectAddress(projectId)} className="up">{project ? nameOf(project) : words.project}</Link><Icon name="next" size={14} /></>}
             <b className="here" aria-current="page">{name}</b>
           </nav>
           <Sync trouble={projects.trouble} read={projects.data !== null} words={words} />
@@ -163,6 +164,7 @@ function App({ letIn }: { letIn: boolean }): ReactNode {
             {place.page === 'machine' && <Machine doctor={doctor} machine={machine} words={words} language={language} />}
             {place.page === 'projects' && <Projects list={projects.data} machine={machine.data} words={words} language={language} />}
             {place.page === 'project' && <Project key={place.projectId} projectId={place.projectId} color={colors.get(place.projectId)} words={words} language={language} />}
+            {place.page === 'settings' && <Settings key={place.projectId} projectId={place.projectId} words={words} language={language} />}
             {place.page === 'order' && <Order key={place.orderId} projectId={place.projectId} orderId={place.orderId} onCalled={setCalled} words={words} language={language} />}
           </Held>
         </main>

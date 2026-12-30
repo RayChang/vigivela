@@ -4,7 +4,7 @@
 
 ## root
 
-- [[overview|Vigivela knowledge base overview]] — What Vigivela is as of 0.8.2: how an order runs from the request to the merge, what keeps it honest without a person, and which page tells each part.
+- [[overview|Vigivela knowledge base overview]] — What Vigivela is as of 0.8.3: how an order runs from the request to the merge, what keeps it honest without a person, and which page tells each part.
 
 ## product
 
