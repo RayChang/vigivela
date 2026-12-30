@@ -260,6 +260,17 @@ test.skipIf(MAC)('a service that is killed leaves its bridges behind; the next o
   await waitFor('the service that was asked to stop to end', async () => (alive(third.pid) ? undefined : true), 10_000);
   await waitFor('the bridges of the service that was asked to stop to end', async () => (last.some(alive) ? undefined : true), 5_000);
   assert.equal(existsSync(join(d.sb.stateDir, 'wall', 'bridges.json')), false);
+
+  // Nor does it matter which wall the next one has: with none, it still ends what the last one left.
+  d.service = await startService(d.sb);
+  const fourth = (await runCli(d.sb, d.project, ['service', 'status', '--json'])).json<HealthResult>();
+  const orphans = bridgesOf(fourth.pid);
+  assert.equal(orphans.length, left.length);
+  await d.service.kill();
+  d.sb.env.VIGIVELA_WALL = 'off';
+  d.service = await startService(d.sb);
+  await waitFor('the bridges to end under a service without a wall', async () => (orphans.some(alive) ? undefined : true), 5_000);
+  assert.equal(existsSync(join(d.sb.stateDir, 'wall', 'bridges.json')), false);
 });
 
 // Skipped on darwin: the "socat is not installed" paths belong to the bridges, which the Mac engine does not have (decision 8); it needs no socat.

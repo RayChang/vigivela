@@ -67,6 +67,7 @@ import { Engine, FAULTS, type Fault } from '../engine/engine.ts';
 import type { RulesSource } from '../engine/ladder.ts';
 import { toolLogins } from '../engine/tool-dirs.ts';
 import { detectWall, findProgram, realPath, SwitchableWall, whereDirsLead, type Wall } from '../engine/wall.ts';
+import { endLeftoverBridges } from '../engine/wall-bridges.ts';
 import { Turns } from '../engine/turns.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import { accountFingerprintOf, callLimitSeconds, CLAUDE_CODE, CLAUDE_CODE_INHERIT, ClaudeCodeExecutor, probeClaudeCode, type ClaudeCodeHost, RENEWAL_CLOSE_SERVICES, keychainClosedProfile } from '../executor/claude-code.ts';
@@ -769,6 +770,8 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   const NOTHING: WallInputs = { source: 'none', directories: [] };
   let wall: SwitchableWall<WallInputs>;
   try {
+    // Before a wall is chosen: the service that was killed may have had another one.
+    endLeftoverBridges(join(paths.stateDir, 'wall'), log);
     const inputs = wallInputsNow(db, process.env);
     wall = new SwitchableWall(await detect(inputs), inputs);
   } catch (error) {
