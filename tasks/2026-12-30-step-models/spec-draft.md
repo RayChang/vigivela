@@ -16,7 +16,7 @@ They are entered slice by slice with the code that makes them true, so that the 
 
 **Which model the second look follows from.** Where the policy names none, it is counted from the strongest model among those that the order's attempts reported. The draft's is left out where the planning has a model of its own. The usual model is added where a lighter one did work, so that a lighter model at work never makes a look weaker.
 
-**More effort first, another model last.** Work begins at medium effort. When it comes back, by a failed review or from a person, the next attempt is asked to think harder (`high`, and never above). When it comes back again it goes to the model one tier above the usual one, at medium effort, where the owner allows it (`--stronger-work`); else it stays as it was. Nothing else moves it, and it never goes down within an order. Each attempt keeps the model and the effort it was asked with. A level that a model does not have is passed over.
+**More effort first, another model last.** Work begins at medium effort. When it comes back, by a failed review or because a person sent the result back, the next attempt is asked to think harder (`high`, and never above). When it comes back again it goes to the model one tier above the usual one, at medium effort and then at `high`, where the owner allows it (`--stronger-work`); else it stays as it was. Nothing else moves it: not a question, a change of the agreement, a restart, a limit, an error, a secret that was found or another order that changed the same place. Each attempt keeps its step, which is whose turn it was (the lighter, the usual or the stronger model) and the effort it was asked with. Which model that is follows from the owner's choice and switches as they are when the attempt begins. A step is not taken back within an order, unless the switch is turned off or the stronger model is not to be had: then the usual model goes on at the highest effort it had reached. A level that a model does not have is passed over.
 
 **The work's model may follow the order.** The owner turns this on for a project, with one switch for each direction: a lighter model for clear orders (`--lighter-work`), and a stronger one for large orders and for orders that came back twice (`--stronger-work`). Both are on the page too, and both are off until then. Each draft says of what kind the work is, with a reason (`workKind`):
 
@@ -115,4 +115,11 @@ Each `-` line is in the document today; the `+` line takes its place.
 ```diff
 - Where a look could not be made, the result was seen by one evaluator only, and the request says so at its top.
 + Where a look could not be made, the result was seen by one evaluator only, and the request says so at its top; where that one is weaker than the model that did the work, a person decides instead.
+```
+
+12. The request of the model API (Execution and recovery)
+
+```diff
+- with thinking the model paces itself, effort `high`, an output ceiling of 64,000 tokens,
++ with thinking the model paces itself, effort `high` (for the work, the effort of its step: see More effort first), an output ceiling of 64,000 tokens,
 ```

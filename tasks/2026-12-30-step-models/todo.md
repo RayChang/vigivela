@@ -107,3 +107,7 @@ The same verifier read the new text once more: earlier findings settled, no seri
 ## Verifier on large orders (2026-12-30)
 
 FAIL, no serious finding, six of medium weight and three small ones; worked in and not read by it again. The guard on Fable would have made the switch do nothing on a subscription. A refusal that asks for credits would have waited for a person. What "the work" is in the rule on weaker looks, what becomes of a point that only the weaker look passed, and how the usual model takes over from a stronger one were not said. One event serves both directions now (`other_model_ended`).
+
+## Verifier on the effort of the work (2026-12-30)
+
+FAIL, one serious finding, five of medium weight and one small; worked in and not read by it again. The serious one: the next attempt would have copied the model's name from the last, so that a switch turned off in the middle of an order was not obeyed. The record keeps the step now and the model is looked up anew. The others: what follows a stronger model that is not to be had, a fourth step, which looks are at which effort, what `medium` by name changes for whom, that this comes with the update for everybody, a twelfth sentence of the specification, and two more ways back that do not count.
