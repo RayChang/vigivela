@@ -102,3 +102,7 @@ The code (FAIL, nine findings, all seen in the code):
 **Dropped by it:** the model for the first look and the measurement on the plan's quota (part D). Reasons under "Not taken".
 
 The same verifier read the new text once more: earlier findings settled, no serious one left, two of medium weight and three small ones, all seen in the code and worked in, and not read by it again. A look refused as `login` has a second try already. The switch would have let the service retry in projects whose rules do not let it; it gives no such right now. A call that never began leaves the try open; a condition to stop that the agreement does not have ends it; `notOffered` wins over every reason.
+
+## Verifier on large orders (2026-12-30)
+
+FAIL, no serious finding, six of medium weight and three small ones; worked in and not read by it again. The guard on Fable would have made the switch do nothing on a subscription. A refusal that asks for credits would have waited for a person. What "the work" is in the rule on weaker looks, what becomes of a point that only the weaker look passed, and how the usual model takes over from a stronger one were not said. One event serves both directions now (`other_model_ended`).

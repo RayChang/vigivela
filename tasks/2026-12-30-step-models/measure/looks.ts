@@ -45,16 +45,17 @@ for (const [agent, table, list] of agents) {
     console.log(`${agent} | ${o.name} | ${differs ? `today ${today} | then ${then}` : `the same: ${then}`}`);
   }
 }
-// A large order: drafted by the usual model, worked by the one a tier above. The second look must not be weaker than the work.
-for (const [agent, table, usual, stronger] of [
-  ['Claude, subscription', agents[0]![1], 'claude-opus-5-6', 'claude-fable-5-2'],
-  ['Claude, key', agents[1]![1], 'claude-opus-5-6', 'claude-fable-5-2'],
-  ['model API', agents[2]![1], 'claude-opus-5-6', 'claude-fable-5-2'],
-  ['Codex', agents[3]![1], 'gpt-6.2-sol', 'gpt-6.3-astra'],
-] as const) {
-  const first = lookChoices({ work: [usual, stronger], named: null }, table)[0]!;
-  const weaker = weakerThanWork(first.model, [usual, stronger], table);
-  if (weaker) bad += 1;
-  console.log(`${agent} | a large order | ${choices([usual, stronger], table)}${weaker ? ' | WEAKER than the work' : ''}`);
+// A large order: drafted by the usual model, worked by the one a tier above, which is looked up with the owner's word for Fable
+// (the switch). The second look must not be weaker than the work.
+const allowed = [claudeTable({ mayFable: true }), claudeTable({ mayFable: true }), claudeTable({ mayFable: true, ids, effort: 'high' }), codexTable(offered)];
+for (const [n, usual] of ['claude-opus-5-6', 'claude-opus-5-6', 'claude-opus-5-6', 'gpt-6.2-sol'].entries()) {
+  const [agent, table] = agents[n]!;
+  const above = (table.tier(usual) ?? 0) + 1;
+  const stronger = allowed[n]!.at(above);
+  const work = stronger === null ? [usual] : [usual, stronger];
+  const second = lookChoices({ work, named: null }, table)[0]!;
+  const wrong = stronger === null || weakerThanWork(second.model, work, table);
+  if (wrong) bad += 1;
+  console.log(`${agent} | a large order | without the switch ${table.at(above) ?? 'none'}, with it ${stronger ?? 'none'} | looks: ${choices(work, table)}${wrong ? ' | WRONG' : ''}`);
 }
 process.exit(bad === 0 ? 0 : 1);
