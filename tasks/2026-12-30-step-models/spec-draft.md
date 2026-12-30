@@ -1,0 +1,107 @@
+# Sentences for the specification
+
+Draft of 2026-12-30 for `docs/vigivela-implementation-spec.md`, from `design.md` as agreed. **Not entered yet.** The new section goes at the end of the file, with the number of the version in place of `X.Y.0`. The changed sentences go where the old ones stand. `measure/check_draft.py` tells whether each old sentence is still there, once.
+
+They are entered slice by slice with the code that makes them true, so that the document never tells of something that is not there.
+
+## The new section
+
+### What X.Y.0 built
+
+*Agreed with the user on 2026-12-30. The reasons, the measurements and the known limits are in `tasks/2026-12-30-step-models/design.md`.*
+
+**Both looks at once.** The two looks at a result (see Delivering by itself) begin together, and the review goes on when both have ended. Their commands take turns, one at a time, because two runs of a project's tests can disturb each other. Each look has twice the time limit of a call, since it may have to wait for a command of the other. An order whose agreement limits its tokens keeps one look after the other. At the limit of a subscription the two looks of one review count as one try: refused if either was refused, with the later time where both were. The review is then made anew.
+
+**A model for the planning.** A project may name a model for what settles the work: the draft, the evaluator's review of the draft, the resolver and the arbiter (`vigivela config executor <name> --planning-model <model>`, or the project's settings on the page). Without one they are asked of the usual model, which is the one the owner named with `--model`, else the agent's own default. The first look at a result is always the usual model's. A named model is recorded with each call, and the agent may not put another in its place. Where it is not to be had, the usual model is asked instead, the refused call uses no attempt, and the report says so. Before Fable is saved for a project that a subscription pays for, the command and the page say that it can be billed beyond the plan.
+
+**Which model the second look follows from.** Where the policy names none, it is counted from the strongest model among those that the order's attempts reported. The draft's is left out where the planning has a model of its own. The usual model is added where a lighter one did work, so that a lighter model at work never makes a look weaker.
+
+**Clear orders may be worked by a lighter model.** The owner turns this on for a project (`--lighter-work`, or on the page); it is off until then. Each draft says of what kind the work is, with a reason (`workKind`):
+
+| Kind | What it is | Worked by |
+|---|---|---|
+| `clear` | An addition or a repair inside something that exists, with a known cause, an agreed outcome and a named criterion that shows that it holds | The model one tier below the usual one |
+| `usual` | Everything else, whatever is in doubt, and a draft that names no kind | The usual model |
+| `large` | A major refactor, a migration, a new architecture | The usual model; the draft says that a stronger one or a series of smaller orders would suit it, and nothing costlier is taken |
+
+The evaluator that reviews the draft may object to the kind, and whoever approves the draft reads it. The service treats a `clear` order as `usual` where the named criterion is not settled by an accepted check that runs a command, where the order changes something a check rests on, where its tokens are limited, or where the usual model is not known or has no tier below it that may work. The agent's smallest tier (Haiku, Luna) never does the work.
+
+**One try.** The lighter model has one try at an order. The try ends when its review fails, when a person sends its result back, when its call ends in an error that is not tried again (a time limit, an answer that cannot be used), when the service ends the call for refused writes, or when the model is not to be had. From then on the usual model does the work, whatever happens to the order. The end is an event of the order (`lighter_try_ended`, with the attempt and the reason). That attempt is not counted against the agreement, and its review counts for no cap: not as a round, and not when two reviews are compared. Everything else leaves the try open: a question, a proposed change, a condition of the agreement to stop, a restart, the limit of a subscription, an outage that is tried again, a login or a payer in the way, a call that never began, and a person's stop.
+
+The switch gives the service no right that the rules do not give it. After an error it goes on by itself only where the `resume` gate is `auto` and a wall is in force, and after refused writes a person decides, as without the switch.
+
+**What is told.** The order's page, `vigivela status` and the report name the kind, its reason and the model that worked. `vigivela numbers` tells the orders of each model apart.
+
+## Changed sentences
+
+Each `-` line is in the document today; the `+` line takes its place.
+
+1. The page (Runtime and ownership)
+
+```diff
+- changes later what was answered there and the model and limits of `config executor`, and removes one.
++ changes later what was answered there and the models, the switch for lighter work and the limits of `config executor`, and removes one.
+```
+
+2. `vigivela config` (Project setup and CLI)
+
+```diff
+- `--model`, `--max-attempts`, `--max-tokens` and `--call-timeout` set the rest.
++ `--model`, `--planning-model`, `--lighter-work`, `--max-attempts`, `--max-tokens` and `--call-timeout` set the rest. A choice is made whole: what is left out is not carried over from the one before.
+```
+
+3. `vigivela numbers` (Project setup and CLI)
+
+```diff
+- then each order with what it waited for and what was wrong.
++ then the same for the orders of each model that did the work, where there was more than one, and each order with its model, what it waited for and what was wrong.
+```
+
+4. `WorkOrder` (Versioned records)
+
+```diff
+- `openQuestions`, `baseline`, optional `impactStudy`.
++ `openQuestions`, `baseline`, optional `impactStudy`, optional `workKind` (`kind`, `reason` and `shownBy`, the criterion that shows that the work holds; a change proposed during the work keeps it).
+```
+
+5. The executor of a project (Execution and recovery)
+
+```diff
+- A choice records what the owner agreed to: the billing source they saw, the model, for the model API the reference of its key,
++ A choice records what the owner agreed to: the billing source they saw, the model, optionally one for the planning, whether clear orders may be worked by a lighter one, for the model API the reference of its key,
+```
+
+6. Unavailable executors (Execution and recovery)
+
+```diff
+- the other four are a person's whatever the policy says.
++ the other four are a person's whatever the policy says. A model named for the planning, or a lighter one for the work, that is not to be had is none of these: the usual model is asked instead.
+```
+
+7. Attempts that are not counted (Execution and recovery)
+
+```diff
+- A call that ended `unavailable` for its `quota` is not an attempt at the work and uses none of the agreement's.
++ A call that ended `unavailable` for its `quota` is not an attempt at the work and uses none of the agreement's, and neither does the one try of a lighter model once it has ended without a result that passed.
+```
+
+8. Caps (Autonomous delivery)
+
+```diff
+- The counters belong to the order.
++ The review that ended a lighter model's try is left out of both. The counters belong to the order.
+```
+
+9. The retry by the service (Autonomous delivery)
+
+```diff
+- A role's refusals stand in the order's row with those of the attempts, and a refused call uses none of the role's runs.
++ A role's refusals stand in the order's row with those of the attempts, the two looks of one review as one, and a refused call uses none of the role's runs.
+```
+
+10. Delivering by itself (What 0.3.0 built)
+
+```diff
+- The second is not told what the first found. The second look is made by the same agent with the model the policy names (`acceptance.secondLookModel`), else one a tier above the one that did the work,
++ The two are made at the same time, and neither is told what the other found. The second look is made by the same agent with the model the policy names (`acceptance.secondLookModel`), else one a tier above the one that did the work (the usual model, where a lighter one did it),
+```

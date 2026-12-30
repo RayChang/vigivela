@@ -1,6 +1,6 @@
 # Each step its own model, the work's by the order, and both looks at once
 
-Status: **draft of 2026-12-30, for the user's word.** Item 15 of `tasks/open-items.md`. Nothing is built. Branch `docs/design-role-models`, from `develop` at `86e6a61` (0.8.3).
+Status: **agreed by the user on 2026-12-30, all three points at the end.** Item 15 of `tasks/open-items.md`. Nothing is built. Branch `docs/design-role-models`, from `develop` at `86e6a61` (0.8.3).
 
 The user, 2026-12-30: "開始設計各步驟用不同模型". What led to it: judging takes about four tenths of the time the models work on an order. Later that day they named two sources for choosing the model of the work, which part C rests on: Anthropic's "Which Claude model should you build with?" (<https://claude.dev/blog/which-claude-model-should-you-build-with/>, 2026-11-09, "the article" below) and the `dispatch` skill they made from it (<https://github.com/RayChang/agent-skills>, `references/tiers.md`). The same day they had the design verified (`/cove`): against the code by a reader who had not seen it, and against outside sources. What that changed is in `todo.md`.
 

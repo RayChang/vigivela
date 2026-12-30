@@ -11,9 +11,10 @@ Asked for by the user on 2026-12-30 ("開始設計各步驟用不同模型"). Th
 - [x] The same verifier again, after the changes: FAIL with five smaller ones, then PASS on those (parts A, B and D)
 - [x] Part C, from the two sources the user named: the article on choosing a Claude model and their `dispatch` skill
 - [x] The verifier on part C, twice: seven findings, then five, all worked in. The last five were not given to it again; `measure/looks.ts` checks the claim that mattered
-- [ ] The user's word on the three points at the end of the design
+- [x] The user's word on the three points at the end of the design: all agreed, 2026-12-30 ("三點都同意，先擬規格書的文字")
 - [x] The measurement of part D: dropped with the lighter first look, after `/cove`
-- [ ] Sentences for the specification, on the user's word
+- [x] Sentences for the specification drafted in `spec-draft.md`; each sentence they replace is once in the specification of `develop` and of `feature/worker-makes-files` (`measure/check_draft.py`)
+- [ ] The user's word on them; then they are entered slice by slice with the code
 - [ ] Build, after `feature/worker-makes-files` is on `develop`
 
 ## Acceptance of the design
@@ -29,6 +30,8 @@ Asked for by the user on 2026-12-30 ("開始設計各步驟用不同模型"). Th
 - **Jev (TypeSafe) was looked at for this first and set aside by the user on 2026-12-30:** it returns no text, and it would be another provider.
 - **Decided by the user, 2026-12-30 ("好，維持由規劃的模型分類"): the model that drafts an order also says of what kind its work is.** They had asked whether Jev could. The draft's model has read the project and gives a reason that the evaluator can object to; one more field costs next to nothing, and Jev would be another provider with a key of its own.
 - The record was copied before it was read, and the copy deleted. The scripts print numbers only.
+
+- **When `feature/worker-makes-files` has landed:** it specifies ports and a room of its own for a project's commands. Look then whether the commands of two looks still have to take turns, and run `measure/check_draft.py` again.
 
 ## Verifier, first round (2026-12-30)
 
