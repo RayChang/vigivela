@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { userInfo } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { connect, readControlToken, rpc } from '../client/client.ts';
-import type { ChecksFound, ChecksTried, ChecksView, FoundCheck, SubmissionResult, TriedCheck } from '../core/contracts.ts';
+import type { ChecksFound, ChecksTried, ChecksView, FoundCheck, MachineSettingsView, SubmissionResult, TriedCheck } from '../core/contracts.ts';
 import { EXIT, VigivelaError } from '../core/errors.ts';
 import { resolvePaths } from '../core/paths.ts';
 import type { RpcMethod } from '../core/protocol.ts';
@@ -17,6 +17,7 @@ import { CHECKS_FILE } from '../project/checks-file.ts';
 import { withTried } from '../project/found-checks.ts';
 import * as format from './format.ts';
 import { yesNo } from './interactive.ts';
+import { offerTools } from './tools.ts';
 
 const ASK_EVERY_MS = 200;
 // The service asks the remote first, as it does before an order.
@@ -82,6 +83,7 @@ async function tryAndAccept(cwd: string, found: ChecksFound): Promise<boolean> {
     out('Nothing was run. Later: vigivela checks find');
     return false;
   }
+  await offerTools({ call, out, yes: async (question) => (await yesNo(question, true)) === true, requester: requester() }, await call<MachineSettingsView>('machine.show', {}));
   const tried = await tryAll(cwd, found);
   if (tried === null) return false;
   const toRepair = await askRepairs(tried.results);

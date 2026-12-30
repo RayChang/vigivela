@@ -104,7 +104,8 @@ export const packagesNote = (stale: StalePackages, own: boolean): string =>
 // could not be run as approved. Runs that disagree settle nothing: the
 // criterion is unverified and a person decides; the command is not run again
 // until one run passes. `noteOn`: what is to be said beside one that failed.
-export function commandVerdict(check: CommandCheck, runs: readonly CommandRun[], problem: string | null, now: string, noteOn: (run: CommandRun) => string | null = () => null): CommandVerdict {
+// `doubtOn`: why one that passed shows nothing (tests-here.ts); that settles nothing either.
+export function commandVerdict(check: CommandCheck, runs: readonly CommandRun[], problem: string | null, now: string, noteOn: (run: CommandRun) => string | null = () => null, doubtOn: (run: CommandRun) => string | null = () => null): CommandVerdict {
   const evidence = (passed: boolean, observed: string): CheckEvidence => ({
     tool: 'command',
     args: { check: check.name, run: JSON.stringify(check.run) },
@@ -117,11 +118,15 @@ export function commandVerdict(check: CommandCheck, runs: readonly CommandRun[],
   const reason = problem ?? (runs.length === 0 ? `The command of ${check.name} was not run.` : null);
   if (reason) return { evidence: evidence(false, reason), unverifiable: reason };
   const passes = runs.map((run) => run.exitCode === 0 && !run.timedOut);
-  const outcomes = runs.map((run) => describeRun(check, run)).join(', ');
+  const each = runs.map((run) => describeRun(check, run));
+  // The second run of one that failed is on record, and is no news where it ended the same.
+  const outcomes = (check.unstable ? each : [...new Set(each)]).join(', ');
   if (passes.some((passed) => passed !== passes[0])) {
-    const disagree = `The ${runs.length} runs of ${check.name} disagree (${outcomes}).`;
+    const disagree = `The ${runs.length} runs of ${check.name} disagree (${outcomes}). It fails now and then.`;
     return { evidence: evidence(false, disagree), unverifiable: disagree };
   }
+  const doubt = passes[0] === true ? (runs.map(doubtOn).find((why) => why !== null) ?? null) : null;
+  if (doubt !== null) return { evidence: evidence(false, doubt), unverifiable: doubt };
   const note = passes[0] === true || runs[0] === undefined ? null : noteOn(runs[0]);
   return { evidence: evidence(passes[0] === true, `${check.name}: ${outcomes}.${note === null ? '' : ` ${note}`}`), unverifiable: null };
 }

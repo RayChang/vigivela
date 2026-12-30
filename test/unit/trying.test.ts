@@ -27,8 +27,8 @@ async function started(answers: Record<string, (writes: boolean, signal: AbortSi
       dir,
       root: '/p',
       stale: null,
-      run: async (run, { writes }) => {
-        const name = (run[1] as string).replace('.sh', '');
+      run: async (run, { writes, ports }) => {
+        const name = (run[1] as string).replace('.sh', '') + (ports ? '' : ' without ports');
         ran.push(writes ? `${name} in a copy` : name);
         return (answers[name] as NonNullable<(typeof answers)[string]>)(writes, signal);
       },
@@ -57,8 +57,55 @@ test('each is tried read-only and then in a copy; the others of a kind only whil
   assert.deepEqual([state.problem, state.now, t.dropped()], [null, null, 1]);
   // The public shape of the record.
   assert.deepEqual(Object.keys(state).sort(), ['endedAt', 'now', 'problem', 'projectId', 'results', 'schemaVersion', 'startedAt', 'tryId']);
-  assert.deepEqual(Object.keys(state.results[0] ?? {}).sort(), ['failed', 'from', 'kind', 'name', 'passed', 'run', 'seconds', 'turn', 'writes']);
+  assert.deepEqual(Object.keys(state.results[0] ?? {}).sort(), ['failed', 'from', 'kind', 'name', 'passed', 'run', 'seconds', 'tests', 'turn', 'writes']);
   assert.deepEqual(state.results[2]?.failed, { why: 'project', say: 'It ran and did not pass.', tail: ['said'] });
+});
+
+test('where the ports cost time, one that passed shows whether it needs them; a long one is not run again for that', async () => {
+  const said = (tests: number): CommandResult => ended(0, { outputTail: ` ${tests} pass\n 0 fail\n` });
+  const t = await started(
+    { lint: () => ended(0), 'lint without ports': () => ended(0), unit: () => said(3), 'unit without ports': () => said(1), web: () => said(3), 'web without ports': () => ended(1), long: () => ended(0, { durationMs: 90_000 }), bad: () => ended(1) },
+    [command('lint', 'lint'), command('unit', 'test'), command('web', 'test'), command('long', 'build'), command('bad', 'types')],
+    { portsCost: true },
+  );
+  const { results } = await t.over();
+  assert.deepEqual(t.ran, ['lint', 'lint without ports', 'unit', 'unit without ports', 'web', 'web without ports', 'long', 'bad', 'bad in a copy']);
+  assert.deepEqual(results.map((r) => [r.name, r.passed, r.ports]), [['lint', true, false], ['unit', true, undefined], ['web', true, undefined], ['long', true, undefined], ['bad', false, undefined]]);
+});
+
+test('a command that ends without a fault and ran no test is not one of the tests that passed; what is no test may say so', async () => {
+  const help = 'Usage: bun run [flags] <file or script>\n\nFlags:\n  --silent\n';
+  const t = await started(
+    { test: () => ended(0, { outputTail: help }), 'test-unit': () => ended(0, { outputTail: ' 0 pass\n 0 fail\n' }), 'test-db': () => ended(0, { outputTail: ' 3 pass\n 0 fail\n' }), 'test-own': () => ended(0, { outputTail: 'all good\n' }), lint: () => ended(0, { outputTail: help }) },
+    [command('lint', 'lint'), command('test', 'test'), command('test-unit', 'test', 3), command('test-db', 'test', 3), command('test-own', 'test', 3)],
+  );
+  const state = await t.over();
+  assert.deepEqual(state.results.map((r) => [r.name, r.passed, r.failed?.why ?? null, r.tests]), [
+    ['lint', true, null, null],
+    ['test', false, 'no_tests', 0],
+    ['test-unit', false, 'no_tests', 0],
+    ['test-db', true, null, 3],
+    ['test-own', true, null, null],
+  ]);
+  // A copy to write in would not make it run a test.
+  assert.deepEqual(t.ran, ['lint', 'test', 'test-unit', 'test-db', 'test-own']);
+  assert.match(state.results[1]?.failed?.say ?? '', /ran no test/);
+});
+
+test('what came of it is kept when it ends, with the reason of each that did not pass and also where it broke off; not of one that was stopped', async () => {
+  const kept: ChecksTried[] = [];
+  const keep = (state: ChecksTried): void => void kept.push(state);
+  await (await started({ lint: () => ended(0), test: () => ended(1) }, [command('lint', 'lint'), command('test', 'test')], { keep })).over();
+  assert.deepEqual(kept.map((s) => [s.endedAt, s.problem, s.results.map((r) => [r.name, r.failed?.why ?? null])]), [['now', null, [['lint', null], ['test', 'project']]]]);
+
+  await (await started({}, [command('test', 'test')], { keep, place: () => Promise.reject(new Error('no room')) })).over();
+  assert.deepEqual([kept.length, kept[1]?.problem, kept[1]?.results], [2, 'no room', []]);
+
+  const hangs = (_: boolean, signal: AbortSignal): Promise<null> => new Promise((resolve) => signal.addEventListener('abort', () => resolve(null), { once: true }));
+  const t = await started({ test: hangs }, [command('test', 'test')], { keep });
+  await waitFor('it to run', () => Promise.resolve(t.trying.show(project, t.tryId).now === 'test' || undefined));
+  await t.trying.stop(project, t.tryId);
+  assert.equal(kept.length, 2);
 });
 
 test('one that is stopped, or that nobody asks after any more, ends with its place removed; only one runs in a project', async () => {

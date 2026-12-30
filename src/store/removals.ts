@@ -79,7 +79,7 @@ const ROWS: readonly (readonly [table: string, where: string])[] = [
   ).map((table) => [table, `order_id IN ${ITS_ORDERS}`] as const),
   ['journal', `project_id = ?1 OR order_id IN ${ITS_ORDERS}`],
   ...(
-    ['audits', 'canary_cases', 'canary_runs', 'client_requests', 'gate_holds', 'system_decisions', 'project_check_sets', 'project_deliveries', 'project_executor_choices', 'project_policy_sets', 'project_source_sets', 'project_sources', 'series', 'orders', 'projects'] as const
+    ['audits', 'canary_cases', 'canary_runs', 'client_requests', 'gate_holds', 'system_decisions', 'project_check_sets', 'project_check_tries', 'project_deliveries', 'project_executor_choices', 'project_policy_sets', 'project_source_sets', 'project_sources', 'series', 'orders', 'projects'] as const
   ).map((table) => [table, 'project_id = ?1'] as const),
 ];
 

@@ -1719,6 +1719,22 @@ export const MIGRATIONS: readonly Migration[] = [
       END;
     `,
   },
+  {
+    // What came of trying a project's commands (`vigivela checks find`) is kept, with the reason of each that did not
+    // pass: until now it was gone with the terminal, and a project whose tests cannot run here looked ready.
+    version: 40,
+    sql: `
+      CREATE TABLE project_check_tries (
+        try_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects (project_id),
+        started_at TEXT NOT NULL,
+        ended_at TEXT NOT NULL,
+        problem TEXT,
+        results TEXT NOT NULL CHECK (json_valid(results))
+      );
+      CREATE INDEX project_check_tries_by_project ON project_check_tries (project_id);
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

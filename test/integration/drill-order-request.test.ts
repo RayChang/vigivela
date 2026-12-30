@@ -337,7 +337,7 @@ test('with gh, named by the owner, the request is made for them, and Vigivela se
   assert.match((await waits(d, second, 'request_to_open')).waiting?.detail ?? '', /Its pull request is not opened yet \(gh: HTTP 502: Bad Gateway\)\./);
   gh.fail(null);
   const back = await waits(d, second, 'request_open');
-  assert.match(gh.requests()[1]?.body ?? '', /^## Please note\n\nThe last result taken in here had a fault\./);
+  assert.match(gh.requests()[1]?.body ?? '', /^## Please note\n\n- None of the project's own tests and checks was run on this result\.\n- The last result taken in here had a fault\./);
   const early = await runCli(d.sb, d.project, ['fault', second, 'The line is wrong.']);
   assert.match(early.stderr, new RegExp(`order ${second} still waits for you\\. To have it put right: vigivela return ${second} "<what is wrong>" --at ${back.stateVersion}\\n$`));
   gh.change((all) => Object.assign(all[1] ?? {}, { state: 'CLOSED' }));

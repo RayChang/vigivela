@@ -461,6 +461,8 @@ Object.assign(env, {
   VIGIVELA_STATE_DIR: join(base, 'state'),
   VIGIVELA_RUNTIME_DIR: join(base, 'run'),
   VIGIVELA_DASHBOARD: 'off',
+  // Its checks open no port, and the list of the free ones takes a Mac about 5 s at each start.
+  VIGIVELA_WALL_PORTS: 'usual',
   VIGIVELA_NO_AUTOSTART: '1',
   // No Codex: this run does not use it, and a service that finds the program on the PATH copies it at each start.
   VIGIVELA_CODEX: join(base, 'no-codex'),

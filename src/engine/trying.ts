@@ -1,7 +1,7 @@
 // Trying the commands that were found to look like a project's checks (project/find-checks.ts), once the owner said yes to
 // the list: one after another, behind the same wall as a check, in a tree made as an order's is. A command sees the files
-// read-only first and then, if it did not pass, a copy it may write to. What came of it is kept here until the next
-// trying. The owner's own command line writes and accepts what passed; for the page `save` does.
+// read-only first and then, if it did not pass, a copy it may write to. What came of it is here until the next
+// trying, and is kept (`keep`). The owner's own command line writes and accepts what passed; for the page `save` does.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SCHEMA_VERSION, type ChecksTried, type FoundCheck, type StalePackages, type TriedCheck } from '../core/contracts.ts';
@@ -9,7 +9,8 @@ import { VigivelaError } from '../core/errors.ts';
 import { newId, type ProjectId } from '../core/ids.ts';
 import type { ProcessRecord } from '../executor/process.ts';
 import type { CommandResult } from './command.ts';
-import { whyFailed, type Machine } from './why-failed.ts';
+import { testsSeen } from './tests-seen.ts';
+import { lastLines, whyFailed, type Machine } from './why-failed.ts';
 
 export const TRY_LIMIT_SECONDS = 600;
 // The command line asks several times a second. One that is gone (a closed terminal) stops asking.
@@ -23,18 +24,25 @@ export interface TryAsk {
   save?: (tried: ChecksTried) => string[];
 }
 
+// A command that takes longer is not run a second time to save some seconds of each later start.
+const SECONDS_TO_REPEAT = 60;
+
 export interface TryDeps {
   // Make the place the commands run in; `tryId` names it.
   place: (tryId: string, signal: AbortSignal) => Promise<TryPlace>;
   now: () => string;
   log: (message: string) => void;
+  // Keeps what came of it, also where it broke off; not called for one that was stopped.
+  keep?: (tried: ChecksTried) => void;
+  // The wall lists the ports a system picks at random, which takes time at each start.
+  portsCost?: boolean;
   limitMs?: number;
   unaskedMs?: number;
 }
 
 export interface TryPlace {
   // Null when it was stopped before the command began.
-  run: (command: readonly string[], options: { writes: boolean; timeoutMs: number; startedAt: string; onStart: (record: ProcessRecord) => void }) => Promise<CommandResult | null>;
+  run: (command: readonly string[], options: { writes: boolean; ports: boolean; timeoutMs: number; startedAt: string; onStart: (record: ProcessRecord) => void }) => Promise<CommandResult | null>;
   stale: StalePackages | null;
   // Where the process of the command is put on record, for a service that starts after this one was killed.
   dir: string;
@@ -82,6 +90,12 @@ export class CheckTrying {
         if (job.controller.signal.aborted) job.state.problem ??= 'It was stopped.';
         job.state.now = null;
         job.state.endedAt = deps.now();
+        if (job.controller.signal.aborted) return;
+        try {
+          deps.keep?.(structuredClone(job.state));
+        } catch (error) {
+          deps.log(`trying checks ${job.state.tryId}: what came of it could not be kept: ${(error as Error).message}`);
+        }
       });
     return structuredClone(job.state);
   }
@@ -143,24 +157,31 @@ export class CheckTrying {
   private async tryOne(command: FoundCheck, place: TryPlace, { machine }: TryAsk, deps: TryDeps): Promise<TriedCheck | null> {
     const limitMs = deps.limitMs ?? TRY_LIMIT_SECONDS * 1000;
     for (const writes of [false, true]) {
-      const result = await place.run(command.run, {
-        writes,
-        timeoutMs: limitMs,
-        startedAt: deps.now(),
-        onStart: (record) => noteTrying(place, record),
-      });
+      const start = (ports: boolean): Promise<CommandResult | null> => place.run(command.run, { writes, ports, timeoutMs: limitMs, startedAt: deps.now(), onStart: (record) => noteTrying(place, record) });
+      const result = await start(true);
       if (result === null || (result.kind === 'ended' && result.stopped)) return null;
       const ended = result.kind === 'ended' ? result : null;
       if (ended !== null && !ended.groupGone) deps.log(`trying checks: could not stop a process that ${command.name} left running`);
       const seconds = Math.round((ended?.durationMs ?? 0) / 100) / 10;
-      if (ended !== null && ended.exitCode === 0 && !ended.timedOut) return { ...command, passed: true, writes, seconds, failed: null };
+      const tests = ended === null || command.kind !== 'test' ? null : testsSeen(ended.outputTail);
+      if (ended !== null && ended.exitCode === 0 && !ended.timedOut) {
+        if (tests !== 0) {
+          const tried: TriedCheck = { ...command, passed: true, writes, seconds, tests, failed: null };
+          if (deps.portsCost !== true || seconds > SECONDS_TO_REPEAT) return tried;
+          const without = await start(false);
+          if (without === null || (without.kind === 'ended' && without.stopped)) return null;
+          const same = without.kind === 'ended' && without.exitCode === 0 && !without.timedOut && (command.kind !== 'test' || testsSeen(without.outputTail) === tests);
+          return same ? { ...tried, ports: false } : tried;
+        }
+        return { ...command, passed: false, writes: false, seconds, tests, failed: { why: 'no_tests', say: 'It ended without a fault and ran no test, so its passing would show nothing.', tail: lastLines(ended.outputTail) } };
+      }
       // A copy to write in helps neither one that never began nor one that did not end.
       if (ended !== null && !ended.timedOut && !writes) continue;
       const failed = await whyFailed(
         { run: command.run, refused: result.kind === 'not_started' ? result.reason : null, exitCode: ended?.exitCode ?? null, timedOut: ended?.timedOut ?? false, output: ended?.outputTail ?? '', limitSeconds: limitMs / 1000, stale: place.stale },
         machine,
       );
-      return { ...command, passed: false, writes: false, seconds, failed };
+      return { ...command, passed: false, writes: false, seconds, tests, failed };
     }
     return null;
   }

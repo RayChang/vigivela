@@ -185,7 +185,7 @@ test('`init` asks for a program where nothing was chosen for that remote, and sa
   assert.match(programAdvice({ ...found, name: 'glab', state: 'trouble', detail: 'glab: no access' }).join('\n'), /git alone opens them by the push[\s\S]*glab: no access/);
 });
 
-const tried = (name: string, passed: boolean): TriedCheck => ({ name, kind: 'test', run: ['bun', 'run', name], from: ['package.json'], turn: 1, passed, writes: false, seconds: 1, failed: passed ? null : { why: 'project', say: 'it ended with 1', tail: [] } });
+const tried = (name: string, passed: boolean): TriedCheck => ({ name, kind: 'test', run: ['bun', 'run', name], from: ['package.json'], turn: 1, passed, writes: false, seconds: 1, tests: null, failed: passed ? null : { why: 'project', say: 'it ended with 1', tail: [] } });
 
 test('the checks that passed a trying are written to the file and accepted, only while the file is the accepted one', async () => {
   const root = await makeTempDir('vgv-save-');

@@ -21,10 +21,11 @@
 // service does not start such a process at all, and never takes the other
 // engine instead, unless the owner turned the wall off.
 import { spawnSync } from 'node:child_process';
-import { accessSync, constants, existsSync, lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { VigivelaError } from '../core/errors.ts';
+import { toolCopies, toolEnvironment, type ToolCopy } from './tool-dirs.ts';
 
 export type ContainmentMode = 'bwrap' | 'srt' | 'off' | 'unavailable';
 
@@ -112,6 +113,18 @@ export interface WallNeeds {
   // refused, as the last rule of the process's profile, after anything that
   // would allow it. On Linux it has no effect.
   refuseKeychainWrites?: boolean;
+  // The process is a command of the project: a check, or one that an agent
+  // has the service run. It finds behind the wall what it finds in the
+  // owner's own terminal, but for what does harm. Never for an agent's own
+  // program, which holds a login and a way out; so never together with hosts.
+  command?: boolean;
+  // On a Mac, for a command of the project: tools that write into their own
+  // directory as they run. Each is given a copy for this one run, without
+  // the logins in it. On Linux it has no effect.
+  copies?: readonly ToolCopy[];
+  // On a Mac, for a command of the project: false where it needs none of the
+  // ports the system picks at random. On Linux it has no effect.
+  ports?: boolean;
 }
 
 export interface Wall {
@@ -186,11 +199,23 @@ export interface WallConfig {
   // Where the sandbox runtime keeps the one helper program it needs on disk
   // (in the service's state directory). Not used by the bubblewrap wall.
   helperDir?: string;
+  // On a Mac: whether a project's command may reach the ports the system picks at random; yes, where it is left out. Their
+  // list takes about 5 s at each start; VIGIVELA_WALL_PORTS=usual leaves it out, for projects whose tests need none.
+  randomPorts?: boolean;
+  // The variables by which the owner says where their tools are (tool-dirs.ts). A project's command is told of those it is shown.
+  tools?: NodeJS.ProcessEnv;
   log: (message: string) => void;
 }
 
 // What every process may read: the system, as installed.
 export const SYSTEM_DIRS = ['/usr', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/libx32', '/etc'];
+
+// Where a Linux system has more software: a project's command is shown these too. Named, and not "all but": a
+// directory of the owner's own at the top (`/data`, `/backup`) is theirs.
+export const LINUX_PROGRAM_DIRS = ['/opt', '/snap', '/nix', '/gnu'];
+
+// Where a project's command finds programs without its owner naming anything, for whoever asks what is still missing.
+export const SHOWN_TO_COMMANDS = [...SYSTEM_DIRS, ...(process.platform === 'darwin' ? ['/Applications', '/Library', '/System', '/opt'] : LINUX_PROGRAM_DIRS)];
 
 // What a walled process inherits from the service's environment: enough to
 // find programs and to speak the user's language. No key or token passes.
@@ -257,6 +282,26 @@ export function findProgram(name: string, path: string | undefined, accept: (fil
   }
   return null;
 }
+
+// The socket files on which programs of a Linux system listen, below the given
+// directories. A directory is shown read-only, and that keeps nobody from
+// speaking to who listens there: the build service of Nix fetches from the
+// network for whoever asks. So a project's command, which may use sockets,
+// finds an empty file in the place of each. Looked up at each start; one that
+// is made while the command runs is not covered.
+export function socketsBelow(dirs: readonly string[]): string[] {
+  let table: string;
+  try {
+    table = readFileSync('/proc/net/unix', 'utf8');
+  } catch {
+    return [];
+  }
+  const real = dirs.map(realPath);
+  const named = table.split('\n').flatMap((line) => /^\S+: \S+ \S+ \S+ \S+ \S+ +\d+ (\/.*)$/.exec(line)?.[1] ?? []);
+  return [...new Set([...named, NIX_SOCKET].map(realPath))].filter((path) => real.some((dir) => within(path, dir)) && lstatSync(path, { throwIfNoEntry: false })?.isSocket() === true);
+}
+// Bound by another name than the one it is reached by, in some versions.
+const NIX_SOCKET = '/nix/var/nix/daemon-socket/socket';
 
 // Everything one process is not shown: the directories of the service, and
 // what its view names.
@@ -375,7 +420,7 @@ export interface BwrapOptions {
 }
 
 // The bubblewrap command line for one process. Exported for the unit test.
-export function bwrapCommand(options: BwrapOptions, argv: readonly string[], view: WallView, read: readonly string[] = []): { argv: string[]; label: string } {
+export function bwrapCommand(options: BwrapOptions, argv: readonly string[], view: WallView, read: readonly string[] = [], coverSockets = false): { argv: string[]; label: string } {
   const [name, ...rest] = argv;
   if (!name) throw new Error('A process needs a command.');
   // The project is shown at its own path. Where what the process asked for lies there too (the repository an order's
@@ -403,6 +448,11 @@ export function bwrapCommand(options: BwrapOptions, argv: readonly string[], vie
   // from this. A work copy never holds such a directory (createWorkCopy
   // leaves it out), so nothing is found under it.
   const covered = new Set<string>();
+  if (coverSockets) {
+    for (const socket of socketsBelow(shown.map(([, source]) => source))) {
+      for (const [name, source] of shown) if (within(socket, realPath(source))) args.push('--ro-bind', '/dev/null', join(name, relative(realPath(source), socket)));
+    }
+  }
   for (const dir of keptFrom(options, view)) {
     if (!existsSync(dir)) continue;
     const hidden = realPath(dir);
@@ -428,7 +478,8 @@ function bwrapWall(options: BwrapOptions): Wall {
       // The program is named without its directory: the message is kept on the order.
       if (needs && needs.hosts.length > 0) throw noNetwork(basename(argv[0] ?? '') || 'The process', needs.hosts);
       if (needs?.write && needs.write.length > 0) throw noWrite(basename(argv[0] ?? '') || 'The process');
-      const command = bwrapCommand(options, argv, view, needs?.read);
+      const software = needs?.command === true ? LINUX_PROGRAM_DIRS.filter((dir) => existsSync(dir) && !options.read.some((shown) => within(dir, shown))) : [];
+      const command = bwrapCommand({ ...options, read: [...software, ...options.read] }, argv, view, needs?.read, needs?.command === true);
       // HOME names the empty home directory the wall makes, whatever the service's own environment says.
       return { argv: command.argv, cwd: view.source, env: { ...walledEnvironment(env, needs), HOME: options.home }, label: command.label, release: () => {} };
     },
@@ -479,9 +530,14 @@ export function pathBehind(path: string, leads: ReadonlyMap<string, string>, sho
     .join(delimiter);
 }
 
-const withPath = (wall: Wall, named: (path: string) => string): Wall => {
+const withPath = (wall: Wall, named: (path: string) => string, tools: { env: () => NodeJS.ProcessEnv; copies: (project: string) => ToolCopy[] }): Wall => {
   const env = (of: NodeJS.ProcessEnv): NodeJS.ProcessEnv => (of.PATH === undefined ? of : { ...of, PATH: named(of.PATH) });
-  return { ...wall, wrap: (argv, view, given, needs) => wall.wrap(argv, view, env(given), needs), environment: (given, needs) => wall.environment(env(given), needs) };
+  const wrap: Wall['wrap'] = async (argv, view, given, needs) => {
+    if (needs?.command !== true) return wall.wrap(argv, view, env(given), needs);
+    const walled = await wall.wrap(argv, view, env(given), { ...needs, copies: tools.copies(view.source) });
+    return { ...walled, env: { ...tools.env(), ...walled.env } };
+  };
+  return { ...wall, wrap, environment: (given, needs) => wall.environment(env(given), needs) };
 };
 
 // Decide the wall once, when the service starts: find the engine asked for and try it.
@@ -496,10 +552,12 @@ export async function detectWall(config: WallConfig): Promise<Wall> {
   const shown = read.map((dir): readonly [string, string] => [config.mode === 'bwrap' ? dir : realPath(dir), realPath(dir)]);
   const named = (path: string): string => pathBehind(path, leads, shown);
   const path = config.path === undefined ? undefined : named(config.path);
+  const own = config.tools ?? {};
+  const tools = { env: () => toolEnvironment(own, homedir(), read), copies: (project: string) => (process.platform === 'darwin' ? toolCopies(project, own, homedir(), read) : []) };
   if (config.mode !== 'bwrap') {
     // Loaded only here: a service with another wall, or none, and every client do without it.
     const { sandboxRuntimeWall } = await import('./sandbox-runtime.ts');
-    return withPath(await sandboxRuntimeWall({ home: homedir(), read, hidden: config.hidden, path, helperDir: config.helperDir, log: config.log }), named);
+    return withPath(await sandboxRuntimeWall({ home: homedir(), read, hidden: config.hidden, path, helperDir: config.helperDir, randomPorts: config.randomPorts, log: config.log }), named, tools);
   }
   // bubblewrap is a program of Linux: on a Mac the remedy is the wall that system has, not a Linux tool.
   if (process.platform === 'darwin') return unavailableWall('the bubblewrap wall is built for Linux, and this system is darwin', 'Run the service with VIGIVELA_WALL=srt for the wall this system has');
@@ -518,7 +576,7 @@ export async function detectWall(config: WallConfig): Promise<Wall> {
     const why = trial.error?.message ?? (trial.stderr ?? '').trim().split('\n').at(-1) ?? `bwrap exited with ${trial.status}`;
     return unavailableWall(why === '' ? `bwrap exited with ${trial.status}` : why);
   }
-  return withPath(bwrapWall(options), named);
+  return withPath(bwrapWall(options), named, tools);
 }
 
 // --- The wall, looked for again ---------------------------------------------------

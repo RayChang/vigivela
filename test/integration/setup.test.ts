@@ -5,7 +5,7 @@
 // (`openTerminal`), so a key typed at the prompt is typed when the prompt is shown, as a person types it.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer, connect as connectSocket } from 'node:net';
 import { spawnSync } from 'node:child_process';
@@ -194,7 +194,10 @@ test.skipIf(!canTalk || needsPrefix)('(2, 6) a tool the wall does not show: setu
   const offer = await t.waitFor('Let the wall show that directory? [Y/n] ');
   assert.match(offer, new RegExp(`socat lies under ${bridgePrefix()[0]?.replaceAll('/', '\\/')}\\.`));
   t.send('y\n');
-  const ok = await t.waitFor('2 of 3  Which AI does the work?');
+  // The PATH of this owner names one more directory of their own, which is asked about once.
+  const saved = await t.waitFor('Show them? [Y/n] ');
+  t.send('\n');
+  const ok = saved + (await t.waitFor('2 of 3  Which AI does the work?'));
   assert.match(ok, /saved {3}the wall shows /);
   assert.match(ok, /ok {4}in force \(sandbox runtime\)/);
   // Broken off after step 1 (Ctrl+D at the question of step 2).
@@ -204,7 +207,7 @@ test.skipIf(!canTalk || needsPrefix)('(2, 6) a tool the wall does not show: setu
   assert.equal(broken.code, EXIT.failure, broken.stdout);
   assert.match(broken.stdout, /Stopped\. What was saved stays; run "vigivela setup" again to go on\./);
   const view = await show(sb);
-  assert.deepEqual(view.wallDirectories?.directories, bridgePrefix());
+  assert.deepEqual(view.wallDirectories?.directories, [...bridgePrefix(), realpathSync(bin)]);
   assert.equal(view.wall.containment.mode, 'srt');
   assert.equal(view.defaultExecutor, null);
 
@@ -212,7 +215,7 @@ test.skipIf(!canTalk || needsPrefix)('(2, 6) a tool the wall does not show: setu
   const next = openTerminal(sb, sb.base, ['setup']);
   const shown = await next.waitFor('Choose (no default): ');
   assert.match(shown, /ok {4}in force \(sandbox runtime\)\r?\n {8}also shown to it: /);
-  assert.doesNotMatch(shown, /Let the wall show/);
+  assert.doesNotMatch(shown, /Let the wall show|Show them/);
   next.send('\x04');
   await next.end();
 });

@@ -562,6 +562,7 @@ const KNOWN_VARIABLES: Record<string, 'path' | 'mode' | 'address'> = {
   VIGIVELA_TEST_EXECUTOR: 'path',
   VIGIVELA_TEST_TURNS_FILE: 'path',
   VIGIVELA_WALL: 'mode',
+  VIGIVELA_WALL_PORTS: 'mode',
   VIGIVELA_NO_AUTOSTART: 'mode',
   VIGIVELA_TEST_FAULT: 'mode',
   VIGIVELA_TEST_TIMES: 'mode',

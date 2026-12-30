@@ -73,6 +73,7 @@ test('a new database is migrated to the latest version, and reopening changes no
       'order_trees',
       'orders',
       'project_check_sets',
+      'project_check_tries',
       'project_deliveries',
       'project_executor_choices',
       'project_policy_sets',

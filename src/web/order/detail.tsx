@@ -2,6 +2,7 @@
 import { useState, type ReactNode } from 'react';
 import type { Criterion, CriterionReview, DeliveryReport } from '../../core/contracts.ts';
 import type { OrderPage } from '../../core/page-views.ts';
+import { testsWords } from '../../core/words.ts';
 import { Tabs } from '../glass.tsx';
 import { Icon, type IconName } from '../parts.tsx';
 import type { Language } from '../words.ts';
@@ -157,6 +158,7 @@ function Report({ report, own, language }: { report: DeliveryReport; own: OrderW
       <dl className="stage-facts">{times.filter(([name, ms]) => name === 'all' || ms > 999).map(([name, ms]) => <div key={name}><dt>{own.spent[name]}</dt><dd>{durationSaid(ms, language)}</dd></div>)}</dl>
       <h3>{own.yourPart}</h3>
       {mine.length === 0 ? <p>{own.noPart}</p> : <dl className="stage-facts">{mine.map((part) => <div key={part}><dt>{own.parts[part]}</dt><dd>{interventions[part]}</dd></div>)}</dl>}
+      {report.tests && <><h3>{own.untested}</h3><p>{testsWords(report.tests, language)}</p></>}
       {unproven.length > 0 && <><h3>{own.unproven}</h3><ul>{unproven.map((point) => <li key={point.criterionId}><span lang="en">{point.expected}</span></li>)}</ul></>}
       {report.exceptions.length > 0 && <><h3>{own.unusual}</h3><ul>{report.exceptions.map((said) => <li key={said}><span lang="en">{said}</span></li>)}</ul></>}
     </div>

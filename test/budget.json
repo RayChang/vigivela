@@ -417,6 +417,10 @@
           "measured": 0.45,
           "ceiling": 5.5
         },
+        "test/unit/command-room.test.ts": {
+          "measured": 0.96,
+          "ceiling": 6.0
+        },
         "test/unit/command-verdict.test.ts": {
           "measured": 0.14,
           "ceiling": 5.2
@@ -684,6 +688,18 @@
         "test/unit/test-times.test.ts": {
           "measured": 0.1,
           "ceiling": 5.1
+        },
+        "test/unit/tests-here.test.ts": {
+          "measured": 0.2,
+          "ceiling": 5.2
+        },
+        "test/unit/tests-seen.test.ts": {
+          "measured": 0.01,
+          "ceiling": 5.0
+        },
+        "test/unit/tool-dirs.test.ts": {
+          "measured": 0.03,
+          "ceiling": 5.0
         },
         "test/unit/trials.test.ts": {
           "measured": 0.83,
@@ -1171,6 +1187,10 @@
           "measured": 0.24,
           "ceiling": 5.3
         },
+        "test/unit/command-room.test.ts": {
+          "measured": 20.13,
+          "ceiling": 30.2
+        },
         "test/unit/command-verdict.test.ts": {
           "measured": 0.06,
           "ceiling": 5.1
@@ -1439,6 +1459,18 @@
           "measured": 0.05,
           "ceiling": 5.1
         },
+        "test/unit/tests-here.test.ts": {
+          "measured": 0.1,
+          "ceiling": 5.1
+        },
+        "test/unit/tests-seen.test.ts": {
+          "measured": 0.01,
+          "ceiling": 5.0
+        },
+        "test/unit/tool-dirs.test.ts": {
+          "measured": 0.06,
+          "ceiling": 5.1
+        },
         "test/unit/trials.test.ts": {
           "measured": 0.36,
           "ceiling": 5.4
@@ -1528,6 +1560,13 @@
           "measured": 17.17,
           "ceiling": 25.8,
           "reason": "runs every scenario of the live script's dry run with the claude-code stand-in, and the canary run, against the built program"
+        },
+        {
+          "file": "test/unit/command-room.test.ts",
+          "name": "what the tests of a project do in the owner's terminal they do behind the wall",
+          "measured": 10.03,
+          "ceiling": 15.0,
+          "reason": "a Mac takes about 5 s to give one start the list of its free ports, and a server on a port the system picks is part of what this test shows; it takes 6.8 s alone"
         }
       ]
     }

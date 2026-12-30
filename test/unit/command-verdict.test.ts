@@ -52,6 +52,13 @@ test('exit 0 within the time limit passes; anything else fails', () => {
   assert.deepEqual([late.evidence.passed, late.evidence.observed, late.unverifiable], [false, 'unit: timed out after 60 s.', null]);
 });
 
+test('a run that passed is no result where there is a doubt about it, and one that failed is one all the same', () => {
+  const doubt = (): string => 'It ran no test.';
+  const doubted = commandVerdict(check, [run(0)], null, NOW, undefined, doubt);
+  assert.deepEqual([doubted.evidence.passed, doubted.evidence.observed, doubted.unverifiable], [false, 'It ran no test.', 'It ran no test.']);
+  assert.equal(commandVerdict(check, [run(1)], null, NOW, undefined, doubt).unverifiable, null);
+});
+
 test('a write that was refused is told of only where the output speaks of one', () => {
   const refused = process.platform === 'darwin' ? 'mkdir: made: Operation not permitted' : "mkdir: cannot create directory 'made': Read-only file system";
   assert.match(readOnlyNote(`one\n${refused}\n`) ?? '', /"writes": true/);
@@ -62,10 +69,10 @@ test('a write that was refused is told of only where the output speaks of one', 
 
 test('runs that disagree, no run, and a command that could not run settle nothing', () => {
   const disagree = commandVerdict(check, [run(0), run(1)], null, NOW);
-  assert.equal(disagree.unverifiable, 'The 2 runs of unit disagree (exit 0, exit 1).');
+  assert.equal(disagree.unverifiable, 'The 2 runs of unit disagree (exit 0, exit 1). It fails now and then.');
   assert.equal(disagree.evidence.passed, false);
   assert.equal(disagree.evidence.runs?.length, 2);
-  assert.equal(commandVerdict(check, [run(1), run(0)], null, NOW).unverifiable, 'The 2 runs of unit disagree (exit 1, exit 0).');
+  assert.equal(commandVerdict(check, [run(1), run(0)], null, NOW).unverifiable, 'The 2 runs of unit disagree (exit 1, exit 0). It fails now and then.');
   // Two runs that agree are a result, in either direction.
   assert.deepEqual([commandVerdict(check, [run(0), run(0)], null, NOW).evidence.passed, commandVerdict(check, [run(0), run(0)], null, NOW).unverifiable], [true, null]);
   assert.deepEqual([commandVerdict(check, [run(2), run(3)], null, NOW).evidence.passed, commandVerdict(check, [run(2), run(3)], null, NOW).unverifiable], [false, null]);

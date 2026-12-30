@@ -5,9 +5,10 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
+import { delimiter, dirname, isAbsolute } from 'node:path';
 import type { FailedTry, StalePackages } from '../core/contracts.ts';
 import { staleWords } from '../core/words.ts';
+import { installationOf } from './tool-dirs.ts';
 import { findProgram, realPath, SYSTEM_DIRS, within } from './wall.ts';
 
 export interface Machine {
@@ -72,11 +73,9 @@ const appleTools = (): string | null => ['/var/db/xcode_select_link', '/Library/
 // the one it lies in. Null where that would show what no process may see.
 export function dirToShow(file: string, machine: Pick<Machine, 'home' | 'hidden'>): string | null {
   const bin = dirname(realPath(file));
-  const above = dirname(bin);
+  const above = installationOf(bin, machine.home);
   const open = (dir: string): boolean => dir !== '/' && !within(machine.home, dir) && !machine.hidden.some((hidden) => within(realPath(hidden), dir));
-  // `~/.local/bin` and `~/bin` hold programs of every kind, and what lies beside them is not part of one.
-  const own = basename(bin) === 'bin' && existsSync(join(above, 'lib')) && above !== join(machine.home, '.local');
-  return own && open(above) ? above : open(bin) ? bin : null;
+  return above !== null && open(above) ? above : open(bin) ? bin : null;
 }
 
 export async function whyFailed(ended: Ended, machine: Machine): Promise<FailedTry> {

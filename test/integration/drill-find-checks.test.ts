@@ -4,13 +4,13 @@
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ChecksFound, ErrorRecord, OrderStatus } from '../../src/core/contracts.ts';
+import type { ChecksFound, ErrorRecord, OrderStatus, SetupOutcome } from '../../src/core/contracts.ts';
 import { EXIT } from '../../src/core/errors.ts';
-import { canTalk, cleanup, isAlive, openTerminal, queryDb, runCli, startService, waitFor, type TerminalSession } from '../helpers/harness.ts';
+import { canTalk, cleanup, isAlive, makeSandbox, openTerminal, queryDb, runCli, startService, waitFor, type TerminalSession } from '../helpers/harness.ts';
 import { checks, decideOk, inState, noWorkCopies, pendingKind, proposal, setup, submit, until, writeFiles, type Drill } from '../helpers/orders.ts';
-import { DEVELOPER_TOOLS } from '../helpers/wall.ts';
+import { DEVELOPER_TOOLS, MAC } from '../helpers/wall.ts';
 
 afterEach(cleanup);
 
@@ -140,10 +140,10 @@ test.skipIf(!canTalk)('the checks of a project are found, tried at one word of i
   assert.equal((await again.end()).code, 0);
   assert.deepEqual((await checks(d)).accepted?.checks.map((c) => c.appliesTo), [['.'], ['.'], ['.']]);
 
-  // Any order carries them now: the first result breaks one and goes back to its worker.
+  // Any order carries them now: the first result breaks one, twice in a row, and goes back to its worker.
   const orderId = await submit(d, 'Please reword the app');
   assert.equal((await finished(orderId)).outcome, 'succeeded');
-  assert.deepEqual(queryDb(d.sb, "SELECT criterion_id, json_extract(result, '$.exitCode') AS exit_code FROM check_runs WHERE order_id = ? AND check_name = 'tools-lint' ORDER BY rowid", orderId), [{ criterion_id: 'check:tools-lint', exit_code: 1 }, { criterion_id: 'check:tools-lint', exit_code: 0 }]);
+  assert.deepEqual(queryDb(d.sb, "SELECT criterion_id, json_extract(result, '$.exitCode') AS exit_code FROM check_runs WHERE order_id = ? AND check_name = 'tools-lint' ORDER BY rowid", orderId), [{ criterion_id: 'check:tools-lint', exit_code: 1 }, { criterion_id: 'check:tools-lint', exit_code: 1 }, { criterion_id: 'check:tools-lint', exit_code: 0 }]);
   // One that changes what a check may run passes them all, and still waits for its owner: nobody else looked at that.
   const quiet = await submit(d, 'Please change the generator');
   const proposed = await until(d, quiet, 'the proposal', pendingKind('approve_revision'));
@@ -157,4 +157,43 @@ test.skipIf(!canTalk)('the checks of a project are found, tried at one word of i
   await until(d, quiet, 'closure', inState('closed'));
   assert.match((await runCli(d.sb, d.project, ['report', quiet])).stdout, /^ {2}checks changed: package\.json, script generate: was "echo one", is now "true"$/m);
   await waitFor('the directory of the order to go', async () => (treesOf(d).length === 1 ? true : undefined));
+});
+
+test.skipIf(!canTalk)("a tool in the owner's home that the project's tests need is offered once, shown at one word, and the tests pass", async () => {
+  const sb = await makeSandbox();
+  // Nothing is named for the wall, as on a machine that was just set up; bubblewrap needs nothing shown to work.
+  delete sb.env.VIGIVELA_WALL_READ;
+  sb.env.VIGIVELA_WALL = MAC ? 'srt' : 'bwrap';
+  const [bin, project] = [join(sb.env.HOME ?? '', '.any-sdk/v1/bin'), join(sb.base, 'project')];
+  sb.env.PATH = `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`;
+  mkdirSync(join(bin, '../lib'), { recursive: true });
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'any-test'), '#!/bin/sh\ngrep -q good app.txt && cat "$(dirname "$0")/../lib/words"\n', { mode: 0o755 });
+  writeFileSync(join(bin, '../lib/words'), '3 passed\n');
+  mkdirSync(project);
+  await writeFiles(project, { 'app.txt': 'good\n', 'tools/test.sh': 'any-test\n', '.github/workflows/ci.yml': 'on: [push]\njobs:\n  all:\n    runs-on: ubuntu-latest\n    steps:\n      - run: sh tools/test.sh\n' });
+  const d: Drill = { sb, project, service: await startService(sb) };
+  git(project, 'init', '--quiet', '--initial-branch=main');
+  git(project, 'config', 'user.name', 'Owner');
+  git(project, 'config', 'user.email', 'owner@example.com');
+  commit(d, 'first');
+  assert.equal((await runCli(sb, project, ['init', '--accept-discovered', '--deliver', 'branch', '--json'])).code, 0);
+  const sdk = realpathSync(join(bin, '..'));
+
+  // Not shown: the owner is told of it then, and the check does not pass.
+  const no = await ask(d);
+  no.send('\n');
+  assert.ok((await no.waitFor('Show them? [Y/n] ')).includes(`  ${sdk}`));
+  no.send('n\n');
+  await no.waitFor('"any-test" is installed in');
+  await no.end();
+
+  const yes = await ask(d);
+  yes.send('\n');
+  await yes.waitFor('Show them? [Y/n] ');
+  yes.send('\n');
+  await yes.waitFor('Accepted: tools-test. It is run on the result of every order');
+  assert.equal((await yes.end()).code, 0);
+  const machine = (await runCli(sb, project, ['setup', '--wall-dir', sdk, '--json'])).json<SetupOutcome>();
+  assert.deepEqual(machine.wallDirectories?.directories, [sdk]);
 });

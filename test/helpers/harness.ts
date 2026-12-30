@@ -125,6 +125,8 @@ export async function makeSandbox(): Promise<Sandbox> {
       // unless it asks for another. What that wall needs shown on this
       // machine is listed, as its owner would.
       VIGIVELA_WALL_READ: bridgePrefix().join(':'),
+      // The list of all ports takes a Mac about 5 s at each start of a command; test/unit/command-room.test.ts has it.
+      VIGIVELA_WALL_PORTS: 'usual',
       // The service of a test serves no page: its port is the owner's own service's.
       VIGIVELA_DASHBOARD: 'off',
     },

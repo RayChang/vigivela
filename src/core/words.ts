@@ -1,5 +1,5 @@
 // Words a person reads for what the records hold: the service's sentences and the command line use the same ones.
-import type { Brief, ChangedScript, DashboardView, HostingService, OrderView, ProjectRemote, StalePackages } from './contracts.ts';
+import type { Brief, ChangedScript, DashboardView, HostingService, OrderView, ProjectRemote, StalePackages, TestsOfResult } from './contracts.ts';
 
 // An executor by the name a person knows it by. Where a person is to type the name, it stays as it is stored.
 export const executorName = (executor: string): string => (executor === 'claude-code' ? 'Claude Code' : executor === 'model-api' ? 'the model API' : executor === 'codex-cli' ? 'Codex CLI' : executor);
@@ -56,6 +56,33 @@ export function briefRows(brief: Brief | undefined): [string, string][] {
 export const notifyProgram = (name: string): string => `vigivela-notify-${name}`;
 
 // Which installed packages are not as the lock file has them, without what to do about it.
+// Why a test of the project is not among its checks, by what came of trying it.
+const NOT_RUN: Record<'en' | 'zh', Record<TestsOfResult['notRun'][number]['why'], string>> = {
+  en: {
+    program: 'a program it needs was not found',
+    version: 'a program it needs was there in another version',
+    packages: 'the packages installed were not those of the lock file',
+    time: 'it did not end in time',
+    no_tests: 'it ended without a fault and ran no test',
+    project: 'it ran and did not pass',
+  },
+  zh: {
+    program: '找不到它需要的程式',
+    version: '它需要的程式版本不同',
+    packages: '安裝的套件和鎖定檔不一致',
+    time: '沒有在時限內跑完',
+    no_tests: '順利結束，但一個測試都沒有執行',
+    project: '跑了，但沒有通過',
+  },
+};
+
+// Whether the project's own tests looked at a result: the same words in the report, the request and the page. Without a stop.
+export function testsWords({ ran, notRun }: TestsOfResult, language: 'en' | 'zh'): string {
+  const why = notRun.map((t) => (language === 'zh' ? `${t.name}（${NOT_RUN.zh[t.why]}）` : `${t.name} (${NOT_RUN.en[t.why]})`)).join(language === 'zh' ? '；' : '; ');
+  if (language === 'zh') return ran.length > 0 ? `專案自己的測試裡，這些沒有在這份成果上跑過：${why}` : `這份成果沒有跑過專案自己的任何測試或檢查${why === '' ? '' : `。上次試跑時：${why}`}`;
+  return ran.length > 0 ? `Not run on this result, of the project's own tests: ${why}` : `None of the project's own tests and checks was run on this result${why === '' ? '' : `. When they were last tried: ${why}`}`;
+}
+
 export function staleWords({ lock, count, packages }: StalePackages): string {
   const each = packages.map((p) => `${p.name}${p.in === '' ? '' : ` for ${p.in}`} is ${p.installed ?? 'not installed'}${p.installed === null ? '' : ` and not ${p.wanted}`}`);
   const more = count - packages.length;

@@ -167,7 +167,7 @@ import {
   upsertIntent,
   type ClaimRow,
 } from '../store/execution.ts';
-import { endCheckRun, insertCheckRun, latestCheckSet, listCheckRuns, listOpenCheckRuns, type CheckRunOutcome } from '../store/checks.ts';
+import { keepTry, lastTry, endCheckRun, insertCheckRun, latestCheckSet, listCheckRuns, listOpenCheckRuns, type CheckRunOutcome } from '../store/checks.ts';
 import { deliveryOf, insertOrderRequest, insertOrderTree, orderRequestOf, orderTreeOf, recordDelivered, recordMove, recordTakenIn, updateOrderRequest, type OrderTreeRow } from '../store/deliveries.ts';
 import { markInLine, markUpto, placeInSeries } from '../store/series.ts';
 import { getOrderById, listOpenOrderIds, type OrderRow } from '../store/orders.ts';
@@ -218,8 +218,9 @@ import { keepFiles, keepNewestCases, readCaseFile, referredVariant, removeCaseFi
 import { changedLines, dropBefore, keepBefore, keptOrders, readBefore } from './before.ts';
 import { carryExecutable, createWorkCopy, diffWorkCopy, digestOfOpen, dropLink, readManifest, recordCopyEdit, removeWorkCopy, workCopyAt, type Manifest, type WorkCopy, type WorkCopyDiff } from './workcopy.ts';
 import { filesOf, OrderTrees, standingFiles, type OrdersStart } from './ordertree.ts';
-import { closeOrder, JOINED, resultWords, type CloseInput } from './report.ts';
+import { closeOrder, JOINED, resultWords, untestedWords, type CloseInput } from './report.ts';
 import { Requests, requestWait, type RequestNews } from './requests.ts';
+import { doubtfulPass, fairRuns, needsNoPorts, nextRun } from './tests-here.ts';
 import { byPlace, CLASHED, closeWithCarrier, hasJoined, heldBy, membersOf, notBegun, openLine, PUT_ON_TOP, seriesOf, standingOf, type Member } from './series.ts';
 import { foundWords } from './secret-search.ts';
 import { removeOrderTree, type CommitResult, type TakeResult } from './repository.ts';
@@ -4311,6 +4312,7 @@ export class Engine {
           concluded = true;
         }
         if (twice) concludeTwice(current.stateVersion);
+        const untested = untestedWords(this.db, row, review);
         const accepted = this.acceptOrder(
           row,
           {
@@ -4318,7 +4320,7 @@ export class Engine {
             from: ['review'],
             kind: 'accepted',
             actor: REVIEWER,
-            reason: pending.length === 0 ? `All ${review.total} criteria pass on the delivered artifacts.` : `${passed} of ${review.total} criteria pass on the delivered artifacts and none fails. Not confirmed: ${pending.map((c) => c.criterionId).join(', ')}.`,
+            reason: pending.length === 0 ? `All ${review.total} criteria pass on the delivered artifacts${untested}.` : `${passed} of ${review.total} criteria pass on the delivered artifacts and none fails${untested}. Not confirmed: ${pending.map((c) => c.criterionId).join(', ')}.`,
             payload,
           },
           now,
@@ -5287,7 +5289,7 @@ export class Engine {
             record: { roleCallId: input.callId, argv: [...argv] },
             timeoutMs: runSeconds(options?.timeoutSeconds) * 1000,
             // As a check's command: behind the wall, the project read-only, the environment of a check.
-            wrap: async () => this.wall.wrap(argv, this.readOnlyView(projectId, projectRoot, await shown()), checkEnvironment(process.env)),
+            wrap: async () => this.wall.wrap(argv, this.readOnlyView(projectId, projectRoot, await shown()), checkEnvironment(process.env), { hosts: [], command: true }),
           };
         }),
     };
@@ -5411,7 +5413,7 @@ export class Engine {
       label: `order ${row.orderId}`,
       most: `At most ${RUNS_PER_CALL} checks can be run in one call. Finish the work: the service runs its checks after it.`,
     });
-    const once = async (name: string): Promise<RoleRun> => {
+    const once = async (name: string, ports: boolean): Promise<RoleRun> => {
       let lent: string | null = null;
       const writes = latestCheckSet(this.db, row.projectId)?.checks.find((c) => c.name === name)?.writes ?? false;
       try {
@@ -5432,7 +5434,7 @@ export class Engine {
                 try {
                   // Git where a run in the work copy itself would have it.
                   const own = hides || (metadata === null && copy !== null) ? [] : lendGit(files, inCopy.tree);
-                  const walled = await this.wall.wrap(check.run, this.view(root, inCopy.tree, true), checkEnvironment(process.env), { hosts: [], read: metadata === null ? own : [metadata] });
+                  const walled = await this.wall.wrap(check.run, this.view(root, inCopy.tree, true), checkEnvironment(process.env), { hosts: [], read: metadata === null ? own : [metadata], command: true, ports });
                   return { ...walled, release: () => void (walled.release(), inCopy.drop()) };
                 } catch (error) {
                   inCopy.drop();
@@ -5441,7 +5443,7 @@ export class Engine {
               }
               if (copy !== null && metadata !== null) lent = lendMetadata(files, copy);
               const kept = [...this.holdoutAt(row.projectId, [files, place], files), ...(hides && hasGit && copy === null ? [join(files, '.git')] : [])];
-              return this.wall.wrap(check.run, this.view(root, place, false, kept), checkEnvironment(process.env), { hosts: [], read: metadata !== null && (copy === null || lent !== null) ? [metadata] : [] });
+              return this.wall.wrap(check.run, this.view(root, place, false, kept), checkEnvironment(process.env), { hosts: [], read: metadata !== null && (copy === null || lent !== null) ? [metadata] : [], command: true, ports });
             },
           };
         });
@@ -5451,12 +5453,19 @@ export class Engine {
         if (lent !== null) takeBack(lent);
       }
     };
+    // As at the review: one that failed without the ports is run with them, and that is the answer.
+    const asked = async (name: string): Promise<RoleRun> => {
+      const check = offered.find((c) => c.name === name);
+      const without = check !== undefined && needsNoPorts(check, lastTry(this.db, row.projectId));
+      const ran = await once(name, !without);
+      return without && ran.exitCode !== 0 ? once(name, true) : ran;
+    };
     // One after another: a check has the machine to itself, as at the review.
     let last: Promise<unknown> = Promise.resolve();
     return {
       runnable: { checks: offered.map((c) => ({ name: c.name, expected: c.expected, ofOrder: criterionOf(c.name) !== undefined })), ...lacks },
       run: (name) => {
-        const next = last.then(() => once(name));
+        const next = last.then(() => asked(name));
         last = next.catch(() => undefined);
         return next;
       },
@@ -6305,7 +6314,7 @@ export class Engine {
   }
 
   // Run the command criteria of a review. Each check runs once (twice when it
-  // is marked unstable), never again until it passes, and once however many
+  // is marked unstable or failed), never again until it passes, and once however many
   // criteria name it: they share its verdict. Every run is recorded when it
   // starts and when it ends. Returns null when the run was stopped: the order
   // was cancelled or revoked, or the service is stopping.
@@ -6330,7 +6339,7 @@ export class Engine {
     const limitMs = testTimes(process.env).try_limit_ms;
     return this.checkTrying.begin(
       { projectId, commands, machine: { ...wall, path: process.env.PATH ?? '', home: process.env.HOME ?? homedir(), hidden: this.serviceDirs }, save },
-      { place: (tryId, signal) => this.placeToTry(projectId, root, start, tryId, signal), now: this.now, log: this.log, ...(limitMs === undefined ? {} : { limitMs }) },
+      { place: (tryId, signal) => this.placeToTry(projectId, root, start, tryId, signal), now: this.now, log: this.log, keep: (tried) => keepTry(this.db, tried), portsCost: process.platform === 'darwin' && this.wall.containment.mode === 'srt' && process.env.VIGIVELA_WALL_PORTS !== 'usual', ...(limitMs === undefined ? {} : { limitMs }) },
       onStart,
     );
   }
@@ -6372,7 +6381,7 @@ export class Engine {
   // of the candidate for this run alone. Null when the run was stopped before the command began.
   private async runWalled(
     run: readonly string[],
-    { projectId, projectRoot, source, read = [], writes, timeoutMs, signal, startedAt, onStart }: { projectId: ProjectId; projectRoot: string; source: string; read?: readonly string[]; writes: boolean; timeoutMs: number; signal: AbortSignal; startedAt: string; onStart: (record: ProcessRecord) => void },
+    { projectId, projectRoot, source, read = [], writes, ports, timeoutMs, signal, startedAt, onStart }: { projectId: ProjectId; projectRoot: string; source: string; read?: readonly string[]; writes: boolean; ports: boolean; timeoutMs: number; signal: AbortSignal; startedAt: string; onStart: (record: ProcessRecord) => void },
   ): Promise<CommandResult | null> {
     let walled;
     let drop = (): void => {};
@@ -6385,7 +6394,7 @@ export class Engine {
         beside.push(...lendGit(source, inCopy.tree));
         shown = inCopy.tree;
       }
-      walled = await this.wall.wrap(run, this.view(projectRoot, shown, writes), checkEnvironment(process.env), { hosts: [], read: beside });
+      walled = await this.wall.wrap(run, this.view(projectRoot, shown, writes), checkEnvironment(process.env), { hosts: [], read: beside, command: true, ports });
     } catch (error) {
       drop();
       return signal.aborted || this.stopping ? null : { kind: 'not_started', reason: (error as Error).message };
@@ -6433,7 +6442,10 @@ export class Engine {
       const hides = hiddenPathsOf(latestCheckSet(this.db, input.projectId)).length > 0;
       // Refused before any run: the refusal is this criterion's own, and a later one that names the check asks again.
       let refused = false;
-      for (let n = 0; n < (check.unstable ? 2 : 1); n++) {
+      const last = lastTry(this.db, input.projectId);
+      const withoutPorts = needsNoPorts(check, last);
+      for (let next = nextRun(runs, withoutPorts, check.unstable); next !== null; next = nextRun(runs, withoutPorts, check.unstable)) {
+        const { ports } = next;
         if (input.signal.aborted || this.stopping) return null;
         // The owner's accepted checks decide what may run, as they stand when
         // the command would start: a command the owner has since changed or
@@ -6451,6 +6463,7 @@ export class Engine {
         const result = await this.runWalled(check.run, {
           ...input,
           writes,
+          ports,
           timeoutMs: check.timeoutSeconds * 1000,
           startedAt,
           onStart: (record) => {
@@ -6490,7 +6503,7 @@ export class Engine {
         this.log(`${label}: criterion ${criterion.id}: ${check.name} ${run.timedOut ? 'timed out' : `ended with ${run.exitCode ?? run.signal}`}`);
         runs.push(run);
       }
-      const verdict = commandVerdict(check, runs, problem, this.now(), (run) => sentences(writes || hides ? null : readOnlyNote(run.outputTail), input.about?.() ?? null));
+      const verdict = commandVerdict(check, fairRuns(runs, withoutPorts), problem, this.now(), (run) => sentences(writes || hides ? null : readOnlyNote(run.outputTail), input.about?.() ?? null), (run) => doubtfulPass(check, run, last, hides));
       if (!refused) ran.set(check.name, verdict);
       verdicts.set(criterion.id, verdict);
     }

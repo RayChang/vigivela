@@ -150,6 +150,7 @@ const en = {
   yourPart: 'What you did',
   parts: { approvals: 'approved', clarifications: 'questions answered', corrections: 'sent back' },
   noPart: 'You did not have to step in.',
+  untested: "The project's own tests",
   unproven: 'Handed over without proof',
   unusual: 'Out of the ordinary',
 };
@@ -286,6 +287,7 @@ const zh: typeof en = {
   yourPart: '你做過的事',
   parts: { approvals: '同意', clarifications: '回答問題', corrections: '退回修正' },
   noPart: '你一次都沒有出手。',
+  untested: '專案自己的測試',
   unproven: '沒有經過證實就交給你的',
   unusual: '不尋常的事',
 };

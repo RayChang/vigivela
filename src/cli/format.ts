@@ -59,7 +59,7 @@ import type {
 } from '../core/contracts.ts';
 import { goalIn } from '../core/order-form.ts';
 import type { HealthResult } from '../core/protocol.ts';
-import { briefRows, changeWords, executorName, isReady, languageName, placeWord, requestLabel, requestWord, staleWords, statusRow, waitsForOwner } from '../core/words.ts';
+import { briefRows, changeWords, executorName, isReady, languageName, placeWord, requestLabel, requestWord, staleWords, statusRow, testsWords, waitsForOwner } from '../core/words.ts';
 
 // Text without the characters that steer a terminal or turn the order in which a line is read. An agent, a file of the
 // project and a server that answers can write some: whatever is shown to a person goes through here, so that they read what is there.
@@ -551,7 +551,7 @@ export function triedLine(r: TriedCheck): string {
 
 export function failedLines(r: TriedCheck): string[] {
   if (r.failed === null) return [];
-  return [`    ${r.failed.say}`, ...(r.failed.why === 'project' || r.failed.why === 'version' || r.failed.why === 'time' ? r.failed.tail.map((line) => `    | ${line}`) : [])];
+  return [`    ${r.failed.say}`, ...(r.failed.why === 'project' || r.failed.why === 'version' || r.failed.why === 'time' || r.failed.why === 'no_tests' ? r.failed.tail.map((line) => `    | ${line}`) : [])];
 }
 
 // After an acceptance: which orders under way it reaches.
@@ -949,6 +949,7 @@ export function reportView(v: ReportView): string {
     if (r.finalReview?.removed?.length) lines.push(`  removed:        ${r.finalReview.removed.join(', ')}`);
     if (r.finalReview?.leftOut?.length) lines.push(`  left out:       ${leftOutLine(r.finalReview.leftOut)}`);
     for (const c of r.finalReview?.changedScripts ?? []) lines.push(`  checks changed: ${changeWords(c)}`);
+    if (r.tests) lines.push(`  tests:          ${testsWords(r.tests, 'en')}.`, ...r.tests.notRun.map((t) => `                  ${t.name}: ${t.say}`));
     if (r.autonomy) lines.push(...autonomyLines(r.autonomy));
     if (r.unresolvedCriteria.length > 0) lines.push(`  unresolved:     ${r.unresolvedCriteria.join(', ')}`);
     for (const e of r.exceptions) lines.push(`  exception:      ${e}`);

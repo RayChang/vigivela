@@ -22,7 +22,7 @@
     "test/integration/doctor.test.ts": {
       "covers": "`vigivela doctor` reports, before any order, each finding's level and remedy for the service, the wall, the agent's sign-in, the model key and the login hold, read-only, in a project or outside one.",
       "whyNotUnit": "Its findings come from a live service on its socket, the agent's login directory and a wall probed on this machine, through the built executable.",
-      "services": 27,
+      "services": 28,
       "raisedLimits": []
     },
     "test/integration/drill-agent-tools.test.ts": {
@@ -152,9 +152,9 @@
       "raisedLimits": []
     },
     "test/integration/drill-find-checks.test.ts": {
-      "covers": "The checks of a project under git are found, tried behind the wall at one word of its owner and accepted, and an order is held to them; one that fails is put right by an order; a killed service and Ctrl+C leave nothing behind.",
+      "covers": "The checks of a project under git are found, tried behind the wall at one word of its owner and accepted, and an order is held to them; one that fails is put right by an order; a killed service and Ctrl+C leave nothing behind; a tool in the owner's home that they need is offered and shown at one word.",
       "whyNotUnit": "The terminal, the wall, the worktree in the owner's repository and the process of a killed service meet only in the built program.",
-      "services": 2,
+      "services": 4,
       "raisedLimits": []
     },
     "test/integration/drill-holdout-case-names.test.ts": {

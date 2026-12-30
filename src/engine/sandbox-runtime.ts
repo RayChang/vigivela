@@ -32,9 +32,11 @@ import applySeccompX64 from '@anthropic-ai/sandbox-runtime/vendor/seccomp/x64/ap
 import { dlopen, FFIType, ptr } from 'bun:ffi';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { findProgram, installRemedy, isExecutableFile, keptFrom, realPath, samePath, SYSTEM_DIRS, unavailableWall, walledEnvironment, WallRefusal, within, writeApart, type Wall, type WallNeeds, type WallView } from './wall.ts';
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { cloned, MAC_CLOSED_DIRS, MAC_MKTEMP, MAC_OTHERS, MAC_PROGRAM_DIRS, MAC_ROOM_SYSTEM, macRoomProfile, macRoomRules, freePorts, namespaceFilter, WITH_FILTER } from './command-room.ts';
+import { findProgram, installRemedy, isExecutableFile, keptFrom, LINUX_PROGRAM_DIRS, realPath, samePath, socketsBelow, SYSTEM_DIRS, unavailableWall, walledEnvironment, WallRefusal, within, writeApart, type Wall, type WallNeeds, type WallView } from './wall.ts';
 
 export interface SandboxRuntimeConfigForWall {
   home: string;
@@ -43,6 +45,7 @@ export interface SandboxRuntimeConfigForWall {
   hidden: readonly string[];
   path: string | undefined;
   helperDir: string | undefined;
+  randomPorts?: boolean | undefined;
   log: (message: string) => void;
 }
 
@@ -58,6 +61,8 @@ interface Options {
   sockets: readonly string[];
   // What makes a Java program use the way out it was given.
   javaAgent: string;
+  // What a project's command is kept to in place of the runtime's helper (command-room.ts); null where there is none for this processor.
+  filter: string | null;
 }
 
 // The directory on the host that the runtime makes writable for every
@@ -154,7 +159,11 @@ const OFFLINE_FLAG_ARITY: Readonly<Record<string, number>> = {
   '--unsetenv': 1, '--tmpfs': 1, '--dev': 1, '--proc': 1, '--dir': 1, '--cap-drop': 1, '--cap-add': 1,
 };
 
-export function linuxOffline(words: readonly string[], helper: string, sockets: readonly string[], command: string): string[] {
+//
+// `filter`: for a project's command, the file with the filter that takes the
+// helper's place (command-room.ts): it may use socket files, of which those of
+// other programs are covered (socketsBelow), and no new user namespace either.
+export function linuxOffline(words: readonly string[], helper: string, sockets: readonly string[], command: string, filter: string | null = null): string[] {
   const end = words.indexOf('--');
   const refuse = (): never => { throw new WallRefusal('No process was started: the sandbox runtime built its offline command in a form this wall does not know.'); };
   if (end < 1 || words.length !== end + 4 || words[end + 1] !== '/bin/sh' || words[end + 2] !== '-c') refuse();
@@ -174,6 +183,7 @@ export function linuxOffline(words: readonly string[], helper: string, sockets: 
   if (!flags.has('--unshare-net')) refuse();
   // A broad owner-listed read path might otherwise show a host socket.
   for (const socket of sockets) result.push('--ro-bind', '/dev/null', socket);
+  if (filter !== null) return ['/bin/sh', '-c', WITH_FILTER, 'vigivela-wall', filter, ...result, '--seccomp', '9', '--', '/bin/sh', '-c', command];
   result.push('--setenv', 'SRT_ALLOW_NESTED_USERNS', '0', '--', helper, '/bin/sh', '-c', command);
   return result;
 }
@@ -279,13 +289,23 @@ export function additions(options: Pick<Options, 'home' | 'hidden' | 'helper' | 
   return extra;
 }
 
-function wallOf(options: Options): Wall {
-  const environment = (env: NodeJS.ProcessEnv, needs?: WallNeeds): NodeJS.ProcessEnv => ({ ...walledEnvironment(env, needs), HOME: options.home });
+// A project's command has the open room (command-room.ts), and so never a way out.
+function isCommand(needs: WallNeeds | undefined): boolean {
+  if (needs?.command !== true) return false;
+  if (needs.hosts.length > 0) throw new WallRefusal('No process was started: a command of the project is given no network.');
+  return true;
+}
+
+function wallOf(all: Options): Wall {
+  const environment = (env: NodeJS.ProcessEnv, needs?: WallNeeds): NodeJS.ProcessEnv => ({ ...walledEnvironment(env, needs), HOME: all.home });
+  const forCommand: Options = { ...all, shown: [...all.shown, ...LINUX_PROGRAM_DIRS.filter((dir) => existsSync(dir) && !all.shown.some((s) => within(dir, s)))] };
   return {
     containment: { mode: 'srt', detail: null },
     wrap: async (argv, view, env, needs) => {
       const [name, ...rest] = argv;
       if (!name) throw new Error('A process needs a command.');
+      const room = isCommand(needs);
+      const options = room ? forCommand : all;
       const needed = (needs?.read ?? []).filter((file) => existsSync(file)).map(realPath);
       const written = (needs?.write ?? []).filter((dir) => existsSync(dir)).map(realPath);
       const program = programAt(name, options, view, [...needed, ...written]);
@@ -303,16 +323,21 @@ function wallOf(options: Options): Wall {
         filesystem: srtFilesystem(read, [...(view.writable ? [source] : []), ...written]),
       };
       const built = await SandboxManager.wrapWithSandboxArgv(command, '/bin/sh', custom, undefined, source, { commandId });
-      const walled = hardened(shellWords(built.argv[2] ?? ''), options.bwrap, additions(options, read, view, { read: needed, write: written }));
+      const extra = additions(options, read, view, { read: needed, write: written });
+      if (room) {
+        const hidden = keptFrom(options, view).map(realPath);
+        for (const socket of socketsBelow(read)) if (within(socket, source) || !hidden.some((dir) => within(socket, dir))) extra.push('--ro-bind', '/dev/null', socket);
+      }
+      const walled = hardened(shellWords(built.argv[2] ?? ''), options.bwrap, extra);
       if (online) SandboxManager.registerCommandNetworkLists(commandId, { allowedDomains: [...hosts] });
       const childEnv = environment(env, needs);
-      return { argv: online ? walled : linuxOffline(walled, options.helper, options.sockets, command), cwd: source, env: online ? childEnv : withoutProxyEnvironment(childEnv), label: name, release: () => SandboxManager.unregisterCommandNetworkLists(commandId) };
+      return { argv: online ? walled : linuxOffline(walled, options.helper, options.sockets, command, room ? options.filter : null), cwd: source, env: online ? childEnv : withoutProxyEnvironment(childEnv), label: name, release: () => SandboxManager.unregisterCommandNetworkLists(commandId) };
     },
     refuses: () => null,
     environment,
     close: async () => {
       await SandboxManager.reset();
-      forgetBridges(dirname(options.helper));
+      forgetBridges(dirname(all.helper));
     },
   };
 }
@@ -321,8 +346,8 @@ function wallOf(options: Options): Wall {
 // it is embedded, and a process behind a wall cannot read it from there.
 // Given to the runtime by its path, it is also not looked for anywhere else
 // (the runtime would ask `npm` where its package is installed).
-function materialize(embedded: string, dir: string, name: string, mode: number): string {
-  const bytes = readFileSync(embedded);
+function materialize(embedded: string | Uint8Array, dir: string, name: string, mode: number): string {
+  const bytes = typeof embedded === 'string' ? readFileSync(embedded) : Buffer.from(embedded);
   const target = join(dir, name);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   try {
@@ -411,7 +436,10 @@ export async function sandboxRuntimeWall(config: SandboxRuntimeConfigForWall): P
   }
   let helper: string;
   let agent: string;
+  let filter: string | null;
   try {
+    const refused = namespaceFilter(process.arch);
+    filter = refused === null ? null : materialize(refused, config.helperDir, `namespace-filter-${process.arch}`, 0o644);
     helper = materialize(process.arch === 'x64' ? applySeccompX64 : applySeccompArm64, config.helperDir, `apply-seccomp-${process.arch}`, 0o755);
     agent = materialize(javaAgent, config.helperDir, 'srt-proxy-agent.jar', 0o644);
     endLeftoverBridges(config.helperDir, config.log);
@@ -437,7 +465,7 @@ export async function sandboxRuntimeWall(config: SandboxRuntimeConfigForWall): P
     return failed('the sandbox runtime could not be started', missing.length > 0 ? missing.join('; ') : 'it started no bridge');
   }
   rememberBridges(config.helperDir, sockets);
-  const wall = wallOf({ bwrap: tools.bwrap, home: config.home, shown, hidden: config.hidden, path: config.path, helper, sockets, javaAgent: agent });
+  const wall = wallOf({ bwrap: tools.bwrap, home: config.home, shown, hidden: config.hidden, path: config.path, helper, sockets, javaAgent: agent, filter });
   // One trial run, of the bridge program itself: namespaces may be forbidden
   // on this system, and the bridge must be able to start behind the wall.
   try {
@@ -577,7 +605,7 @@ export function macAdditions(shown: readonly string[], hidden: readonly string[]
     `(deny mach-lookup ${MAC_CLOSED_SERVICES.map((name) => `(global-name ${sbpl(name)})`).join(' ')})`,
     ...(extra.closed === undefined || extra.closed.length === 0 ? [] : [`(deny mach-lookup ${[...new Set(extra.closed)].map(closedService).join(' ')})`]),
     '(deny distributed-notification-post)',
-    '(deny sysctl-read (sysctl-name-prefix "net.routetable.") (sysctl-name-prefix "kern.proc.all") (sysctl-name-prefix "kern.proc.pgrp.") (sysctl-name-prefix "kern.proc.pid."))',
+    ...MAC_OTHERS,
     '(deny iokit-get-properties)',
     '(deny ipc-posix-shm* ipc-posix-sem*)',
     // Nothing outside what is shown is there; of the directories leading to
@@ -587,8 +615,18 @@ export function macAdditions(shown: readonly string[], hidden: readonly string[]
     `(deny ${WRITE_OPS} ${notShown([])} ${NOT_THERE})`,
     `(deny ${READ_OPS} ${WRITE_OPS} (subpath ${sbpl(SHARED_SCRATCH)}) (subpath ${sbpl(`/private${SHARED_SCRATCH}`)}) ${NOT_THERE})`,
   ];
+  lines.push(...macCovers(hidden.filter((dir) => shown.some((s) => within(dir, s))), own, needed));
+  if (extra.keychains !== undefined) {
+    const keychains = [...new Set([realPath(extra.keychains), extra.keychains])].map((home) => `(subpath ${sbpl(join(home, 'Library', 'Keychains'))})`);
+    lines.push(`(deny ${WRITE_OPS} ${keychains.join(' ')})`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+// The rules that close hidden directories, but for what of the process's own or of what it asked for lies in one.
+function macCovers(hidden: readonly string[], own: readonly string[], needed: readonly string[]): string[] {
+  const lines: string[] = [];
   for (const dir of [...new Set(hidden)]) {
-    if (!shown.some((s) => within(dir, s))) continue;
     if (needed.some((path) => samePath(path, dir))) continue;
     const kept = [...own, ...needed].filter((path) => within(path, dir) && path !== dir);
     const filter = kept.length === 0 ? `(subpath ${sbpl(dir)})` : `(require-all (subpath ${sbpl(dir)}) ${kept.map((path) => `(require-not (subpath ${sbpl(path)}))`).join(' ')})`;
@@ -597,11 +635,7 @@ export function macAdditions(shown: readonly string[], hidden: readonly string[]
     for (const path of kept) for (let up = dirname(path); within(up, dir); up = dirname(up)) through.add(up);
     if (through.size > 0) lines.push(`(allow file-read-metadata ${[...through].map((path) => `(literal ${sbpl(path)})`).join(' ')})`);
   }
-  if (extra.keychains !== undefined) {
-    const keychains = [...new Set([realPath(extra.keychains), extra.keychains])].map((home) => `(subpath ${sbpl(join(home, 'Library', 'Keychains'))})`);
-    lines.push(`(deny ${WRITE_OPS} ${keychains.join(' ')})`);
-  }
-  return `${lines.join('\n')}\n`;
+  return lines;
 }
 
 // Named-operation rules matching the proxy's localhost ports are needed:
@@ -658,11 +692,12 @@ sweep
 // The supervisor, the process the service starts and records. It runs
 // outside the sandbox, starts the reaper in it and ends as the program
 // ended: with its exit code, or by the signal that ended it. It reads nothing
-// else and runs nothing else. Arguments: the lifeline, the profile, the
-// reaper, then the program.
+// else and runs nothing else. Arguments: the lifeline, the file with the
+// profile (one that names every port is half as long as all arguments of a
+// process may be), the reaper, then the program.
 export const MAC_SUPERVISOR = `life=$1; profile=$2; reaper=$3; shift 3
 exec 4>&1
-status=$(/usr/bin/sandbox-exec -p "$profile" /bin/sh -c "$reaper" reaper "$life" "$$" "$@" 3>&1 1>&4 4>&-)
+status=$(/usr/bin/sandbox-exec -f "$profile" /bin/sh -c "$reaper" reaper "$life" "$$" "$@" 3>&1 1>&4 4>&-)
 exec 4>&-
 case $status in ''|*[!0-9]*) kill -KILL $$ ;; esac
 if [ "$status" -gt 128 ] && [ "$status" -lt 160 ]; then trap - $((status - 128)) 2>/dev/null; kill -$((status - 128)) $$; fi
@@ -679,7 +714,7 @@ export function macCommandParts(argv: readonly string[], command: string): { ass
   if (argv.length !== 3 || argv[0] !== '/bin/sh' || argv[1] !== '-c') unknown();
   const words = shellWords(argv[2] ?? '');
   const at = words.indexOf('/usr/bin/sandbox-exec');
-  if (words[0] !== 'env' || at < 1 || words[at + 1] !== '-p' || words[at + 3] !== '/bin/sh' || words[at + 4] !== '-c' || words[at + 5] !== command || words.length !== at + 6) unknown();
+  if ((words[0] !== 'env' && words[0] !== '/usr/bin/env') || at < 1 || words[at + 1] !== '-p' || words[at + 3] !== '/bin/sh' || words[at + 4] !== '-c' || words[at + 5] !== command || words.length !== at + 6) unknown();
   const assignments: Record<string, string> = {};
   for (const word of words.slice(1, at)) {
     const match = /^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$/.exec(word);
@@ -700,6 +735,7 @@ interface MacOptions {
   // A directory beside them that no process is shown (see `endRun`).
   elsewhere: string;
   javaAgent: string;
+  randomPorts: boolean;
 }
 
 // A file of the user's that a process must find (a coding agent's login) is
@@ -841,22 +877,29 @@ function endLeftRuns(scratch: string, elsewhere: string): void {
   }
   for (const entry of entries) {
     const run = join(scratch, entry);
-    if (!entry.endsWith('.life')) endRun(run, elsewhere);
+    if (!/\.(?:life|sb)$/.test(entry)) endRun(run, elsewhere);
   }
 }
+
+// A value of one of Java's options, in quotes where it holds a space.
+const javaWord = (value: string): string => (/\s/.test(value) ? `"${value}"` : value);
 
 function macWallOf(options: MacOptions): Wall {
   const environment = (env: NodeJS.ProcessEnv, needs?: WallNeeds): NodeJS.ProcessEnv => ({ ...walledEnvironment(env, needs), HOME: options.home });
   const agent = `-javaagent:${options.javaAgent}`;
+  const closed = [...new Set([...MAC_CLOSED_DIRS, options.home, realPath(options.home)])];
+  // The directory of its own that the runtime makes in the shared temporary one and leaves there; no process of this wall is shown it.
+  let runtimeDir: string | undefined;
   return {
     containment: { mode: 'srt', detail: null },
     wrap: async (argv, view, env, needs) => {
       const [name, ...rest] = argv;
       if (!name) throw new Error('A process needs a command.');
+      const room = isCommand(needs);
       const named = (needs?.read ?? []).filter((file) => existsSync(file));
       const needed = named.map(realPath);
       const written = (needs?.write ?? []).filter((dir) => existsSync(dir)).map(realPath);
-      const program = programAt(name, options, view, [...needed, ...written]);
+      const program = programAt(name, room ? { ...options, shown: [...options.shown, ...MAC_PROGRAM_DIRS] } : options, view, [...needed, ...written]);
       const hosts = needs?.hosts ?? [];
       const online = hosts.length > 0;
       const proxyPort = SandboxManager.getProxyPort();
@@ -869,14 +912,34 @@ function macWallOf(options: MacOptions): Wall {
       const id = randomBytes(9).toString('base64url');
       const scratch = join(options.scratch, id);
       const life = join(options.scratch, `${id}.life`);
+      const rules = join(options.scratch, `${id}.sb`);
+      // The tools of this run's own: where each is, and where its copy.
+      const copies: [dir: string, copy: string, variable: string][] = [];
+      const inCopy = (path: string): string => {
+        const copy = copies.find(([dir]) => isAbsolute(path) && within(realPath(path), dir));
+        return copy === undefined ? path : join(copy[1], relative(copy[0], realPath(path)));
+      };
       const cleanUp = (): void => {
-        rmSync(scratch, { recursive: true, force: true });
         rmSync(life, { force: true });
+        rmSync(rules, { force: true });
+        // Tens of thousands of files: the service does not wait for them, and the next one clears what is left.
+        if (copies.length > 0) void rm(scratch, { recursive: true, force: true }).catch(() => {});
+        else rmSync(scratch, { recursive: true, force: true });
       };
       let lifeline: number | null = null;
       try {
         mkdirSync(join(scratch, 'home'), { recursive: true, mode: 0o700 });
         mkdirSync(join(scratch, 'tmp'), { mode: 0o700 });
+        if (room) {
+          mkdirSync(join(scratch, 'bin'), { mode: 0o700 });
+          writeFileSync(join(scratch, 'bin', 'mktemp'), MAC_MKTEMP, { mode: 0o700 });
+          for (const { dir, variable } of needs?.copies ?? []) {
+            mkdirSync(join(scratch, 'tools', variable), { recursive: true, mode: 0o700 });
+            const copy = join(scratch, 'tools', variable, basename(dir));
+            copies.push([dir, copy, variable]);
+            if (!(await cloned(dir, copy, keptFrom(options, view)))) copies.pop();
+          }
+        }
         linkNeeded(options.home, join(scratch, 'home'), named, written);
         const made = spawnSync('/usr/bin/mkfifo', ['-m', '600', life], { stdio: 'ignore' });
         if (made.error || made.status !== 0) throw new Error('The wall could not make the lifeline of a process.');
@@ -889,13 +952,20 @@ function macWallOf(options: MacOptions): Wall {
       }
       const read = [...options.shown, source, options.javaAgent, life, scratch, ...(program.show === null ? [] : [program.show]), ...needed, ...written];
       const commandId = randomBytes(16).toString('base64url');
+      const writes = [scratch, ...(view.writable ? [source] : []), ...written];
       const custom: Partial<SandboxRuntimeConfig> = {
-        filesystem: srtFilesystem(read, [scratch, ...(view.writable ? [source] : []), ...written]),
+        filesystem: room ? { default: 'allow', denyRead: [], allowWrite: [], denyWrite: [] } : srtFilesystem(read, writes),
       };
+      let ports: number[] = [];
       let parts;
       try {
         const built = await SandboxManager.wrapWithSandboxArgv(MAC_REAPER, '/bin/sh', custom, undefined, source, { commandId });
         parts = macCommandParts(built.argv, MAC_REAPER);
+        if (room) {
+          parts = { ...parts, profile: macRoomProfile(parts.profile) };
+          ports = (await freePorts(options.randomPorts && needs?.ports !== false)).filter((port) => port !== proxyPort && port !== socksPort);
+          if (/^\/private\/tmp\/srt-[A-Za-z0-9]{6}$/.test(parts.assignments.TMPDIR ?? '')) runtimeDir = parts.assignments.TMPDIR;
+        }
       } catch (error) {
         closeSync(lifeline);
         cleanUp();
@@ -906,19 +976,34 @@ function macWallOf(options: MacOptions): Wall {
       // The runtime's variables, but its shared scratch directory is not
       // where temporary files go, and its Java options do not carry the
       // service's own.
-      const { TMPDIR: _shared, JAVA_TOOL_OPTIONS: java, ...ways } = parts.assignments;
+      const { TMPDIR: _shared, TMUX: _tmux, TMUX_TMPDIR: _tmuxDir, JAVA_TOOL_OPTIONS: java, ...ways } = parts.assignments;
       const javaOptions = java === undefined ? {} : { JAVA_TOOL_OPTIONS: `${/\s/.test(agent) ? `"${agent}"` : agent} -Djava.net.preferIPv4Stack=true` };
-      const profile = parts.profile + (online ? '' : '\n' + macOffline(proxyPorts)) + macAdditions(read, keptFrom(options, view).filter((dir) => existsSync(dir)).map(realPath), [source, scratch, life, options.javaAgent], {
-        needed: [...needed, ...written],
-        closed: needs?.closeServices,
-        keychains: needs?.refuseKeychainWrites === true ? options.home : undefined,
-      });
-      const childEnv = { ...ways, ...javaOptions, ...macEnvironment(env, needs, options.home, scratch) };
+      const hidden = keptFrom(options, view).filter((dir) => existsSync(dir)).map(realPath);
+      const own = [source, scratch, life, options.javaAgent];
+      const closing = room
+        ? macRoomRules({ closed, shown: [...read, ...MAC_ROOM_SYSTEM], written: writes, services: [...MAC_CLOSED_SERVICES, ...(needs?.closeServices ?? [])], ports }, { read: READ_OPS, write: WRITE_OPS, notThere: NOT_THERE }) +
+          `${macCovers(hidden, own, [...needed, ...written]).join('\n')}\n`
+        : macAdditions(read, hidden, own, {
+            needed: [...needed, ...written],
+            closed: needs?.closeServices,
+            keychains: needs?.refuseKeychainWrites === true ? options.home : undefined,
+          });
+      const profile = parts.profile + (online ? '' : '\n' + macOffline(proxyPorts)) + closing;
+      const childEnv: NodeJS.ProcessEnv = { ...ways, ...javaOptions, ...macEnvironment(env, needs, options.home, scratch) };
+      // A JVM asks the system and not HOME and TMPDIR; and one `localhost` in two spellings is one here only over IPv4.
+      const roomEnv = { ...Object.fromEntries(copies.map(([, copy, variable]) => [variable, copy])), PATH: [join(scratch, 'bin'), ...(childEnv.PATH ?? '').split(delimiter).map(inCopy)].join(delimiter), JAVA_TOOL_OPTIONS: ['home', 'tmp'].map((dir) => `-D${dir === 'home' ? 'user.home' : 'java.io.tmpdir'}=${javaWord(join(scratch, dir))}`).join(' ') + ' -Djava.net.preferIPv4Stack=true' };
+      try {
+        writeFileSync(rules, profile, { mode: 0o600 });
+      } catch (error) {
+        closeSync(lifeline);
+        cleanUp();
+        throw error;
+      }
       let released = false;
       return {
-        argv: ['/bin/sh', '-c', MAC_SUPERVISOR, 'vigivela-wall', life, profile, MAC_REAPER, program.exec, ...rest],
+        argv: ['/bin/sh', '-c', MAC_SUPERVISOR, 'vigivela-wall', life, rules, MAC_REAPER, inCopy(program.exec), ...rest],
         cwd: source,
-        env: online ? childEnv : withoutProxyEnvironment(childEnv),
+        env: online ? childEnv : { ...withoutProxyEnvironment(childEnv), ...(room ? roomEnv : {}) },
         label: name,
         release: () => {
           if (released) return;
@@ -938,6 +1023,10 @@ function macWallOf(options: MacOptions): Wall {
       await SandboxManager.reset();
       endLeftRuns(options.scratch, options.elsewhere);
       rmSync(options.scratch, { recursive: true, force: true });
+      try {
+        // Empty, or it is not taken away.
+        if (runtimeDir !== undefined) rmdirSync(runtimeDir);
+      } catch {}
     },
   };
 }
@@ -976,11 +1065,13 @@ async function macWall(config: SandboxRuntimeConfigForWall): Promise<Wall> {
     rmSync(scratch, { recursive: true, force: true });
     mkdirSync(scratch, { recursive: true, mode: 0o700 });
     await SandboxManager.reset();
-    await SandboxManager.initialize({ network: { allowedDomains: [], deniedDomains: [] }, filesystem: { denyRead: [], allowWrite: [], denyWrite: [] }, javaAgentJarPath: agent });
+    // "Allowed by default" is asked for here and holds for a process only where its own file system says so too
+    // (`wrap`): a project's command. Every other one gets the runtime's full rules.
+    await SandboxManager.initialize({ default: 'allow', network: { default: 'deny', allowedDomains: [], deniedDomains: [] }, filesystem: { denyRead: [], allowWrite: [], denyWrite: [] }, javaAgentJarPath: agent });
   } catch (error) {
     return failed('the sandbox runtime could not be started', (error as Error).message);
   }
-  const wall = macWallOf({ home: config.home, shown, hidden: config.hidden, path: config.path, scratch, elsewhere, javaAgent: agent });
+  const wall = macWallOf({ home: config.home, shown, hidden: config.hidden, path: config.path, scratch, elsewhere, javaAgent: agent, randomPorts: config.randomPorts !== false });
   // One trial run: the profile must be one this system accepts.
   try {
     const trial = await wall.wrap(['/usr/bin/true'], { root: '/usr/bin', source: '/usr/bin', writable: false }, process.env);

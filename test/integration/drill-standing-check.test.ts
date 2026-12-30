@@ -117,7 +117,7 @@ test('a standing check is attached to every order that delivers where it applies
       ['check:unit', 'pass'],
     ],
   );
-  assert.equal(runs(d), 2, 'once per review, although the proposal named the check twice');
+  assert.equal(runs(d), 3, 'once per review, although the proposal named the check twice; the one that failed once more');
 
   // An order that delivers elsewhere does not carry the check.
   const docs = await submit(d, 'The docs order');
@@ -128,7 +128,7 @@ test('a standing check is attached to every order that delivers where it applies
   );
   await decideOk(d, 'approve', docs, docsDraft.stateVersion);
   assert.equal((await until(d, docs, 'closure', inState('closed'))).outcome, 'succeeded');
-  assert.equal(runs(d), 2);
+  assert.equal(runs(d), 3);
 
   // The standing check alone makes the order checkable, and restating the agreement without it changes nothing.
   const directory = await submit(d, 'The directory order');

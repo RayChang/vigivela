@@ -6,7 +6,7 @@ import { parseChecksFile } from '../../src/project/checks-file.ts';
 import { expectedOf, stillToOffer, withTried } from '../../src/project/found-checks.ts';
 
 const found = (name: string, kind: FoundCheck['kind'], run: string[]): FoundCheck => ({ name, kind, run, from: ['package.json'], turn: 1 });
-const tried = (check: FoundCheck, more: Partial<TriedCheck> = {}): TriedCheck => ({ ...check, passed: true, writes: false, seconds: 3, failed: null, ...more });
+const tried = (check: FoundCheck, more: Partial<TriedCheck> = {}): TriedCheck => ({ ...check, passed: true, writes: false, seconds: 3, tests: null, failed: null, ...more });
 const lint = found('lint', 'lint', ['bun', 'run', 'lint']);
 const types = found('types', 'types', ['bun', 'run', 'types']);
 const tests = found('test', 'test', ['bun', 'run', 'test']);

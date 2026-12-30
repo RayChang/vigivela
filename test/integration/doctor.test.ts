@@ -56,6 +56,29 @@ test('a machine with a wall and a signed-in agent is ready outside a project, an
   assert.match(lines[0] ?? '', /^ok {9}The service runs/);
 });
 
+test('a project whose tests could not run when they were tried is not ready, and doctor says why; one whose tests ran and failed is', async () => {
+  const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [GREETING] });
+  const { projectId } = (await view(d.sb, d.project)).view;
+  const keep = (tryId: string, why: string, name = 'test', passed = false): void => {
+    const db = new Database(d.sb.dbPath);
+    const result = { name, kind: 'test', run: ['bun', 'test'], from: ['ci.yml'], turn: 1, passed, writes: false, seconds: 1, tests: null, failed: passed ? null : { why, say: 'The program "tool" is not installed.', tail: ['tool: not found'] } };
+    db.query('INSERT INTO project_check_tries (try_id, project_id, started_at, ended_at, problem, results) VALUES (?, ?, ?, ?, NULL, ?)').run(tryId, projectId, '2026-12-30T10:00:00.000Z', '2026-12-30T10:05:00.000Z', JSON.stringify([result]));
+    db.close();
+  };
+  keep('try_1', 'program');
+  const not = await view(d.sb, d.project);
+  assert.deepEqual([not.code === EXIT.ok, not.view.ready, find(not.view, 'checks')?.level], [false, false, 'problem']);
+  assert.match(find(not.view, 'checks')?.summary ?? '', /tests cannot run here.*test: The program "tool" is not installed\./);
+  assert.match(find(not.view, 'checks')?.remedy ?? '', /vigivela checks find/);
+  // What is wrong lies in the project then, and an order can put it right.
+  keep('try_2', 'project');
+  const fail = await view(d.sb, d.project);
+  assert.deepEqual([fail.view.ready, find(fail.view, 'checks')?.level], [true, 'attention']);
+  assert.match(find(fail.view, 'checks')?.summary ?? '', /tests did not pass here/);
+  keep('try_3', '', 'test', true);
+  assert.equal((await view(d.sb, d.project)).view.ready, true);
+});
+
 test('a directory that is in no registered project is not an error', async () => {
   const d = await setupClaude({ auth: SUBSCRIPTION, scenarios: [GREETING] });
   const other = await makeProject(d.sb, 'elsewhere');

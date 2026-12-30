@@ -3,6 +3,7 @@
 // only name a registered check. The service runs the accepted command once per
 // review, without a shell, in the project root, with an environment that holds
 // none of its own variables, and the exit status is the result.
+import { Database } from 'bun:sqlite';
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -82,6 +83,13 @@ function reportScenario(match: string, names: string[], contents: string[], budg
   };
 }
 
+// What came of trying the commands of a project, as `vigivela checks find` keeps it.
+function keepTryIn(d: Drill, ...results: unknown[]): void {
+  const db = new Database(d.sb.dbPath);
+  db.query("INSERT INTO project_check_tries (try_id, project_id, started_at, ended_at, problem, results) SELECT 'try_1', project_id, '2026-12-30T10:00:00.000Z', '2026-12-30T10:10:00.000Z', NULL, ? FROM projects").run(JSON.stringify(results));
+  db.close();
+}
+
 const NOT_COVERED = 'Says nothing about how the report looks.';
 
 async function approveDraft(d: Drill, orderId: string): Promise<void> {
@@ -133,12 +141,18 @@ test('a registered check decides by its exit status: failing sends the work back
     ['A'],
   );
 
+  // Another test of the project did not pass here when it was tried, so no order runs it.
+  const tried = { name: 'e2e', kind: 'test', run: ['sh', 'e2e.sh'], from: ['ci.yml'], turn: 1, passed: false, writes: false, seconds: 600, tests: null, failed: { why: 'time', say: 'It did not end within 600 seconds.', tail: [] } };
+  keepTryIn(d, tried);
   await decideOk(d, 'approve', orderId, proposed.stateVersion);
   const closed = await until(d, orderId, 'closure', inState('closed'));
   assert.equal(closed.outcome, 'succeeded');
 
   const r = (await report(d, orderId)).report;
   assert.ok(r);
+  // The result is not spoken of as one that passed without saying so.
+  assert.deepEqual(r.tests, { ran: ['total'], notRun: [{ name: 'e2e', why: 'time', say: 'It did not end within 600 seconds.' }] });
+  assert.match(r.reason, /^All 2 criteria pass on the delivered artifacts \(not run on it: e2e\)\.$/);
   assert.deepEqual([r.firstDelivery?.passed, r.firstDelivery?.total], [1, 2]);
   assert.deepEqual([r.finalReview?.passed, r.finalReview?.total], [2, 2]);
   assert.equal(r.interventions.reworks, 1);
@@ -167,7 +181,7 @@ test('a registered check decides by its exit status: failing sends the work back
   assert.equal(failed.passed, false);
   assert.equal(failed.observed, 'total: exit 1.');
   assert.equal(failed.testedDigest, null);
-  assert.equal(failed.runs?.length, 1);
+  assert.equal(failed.runs?.length, 2);
   assert.equal(failed.runs?.[0]?.exitCode, 1);
   assert.equal(failed.runs?.[0]?.timedOut, false);
   // The output is kept as its size, its digest and its end.
@@ -181,11 +195,12 @@ test('a registered check decides by its exit status: failing sends the work back
   assert.equal(passed.runs?.[0]?.exitCode, 0);
   assert.equal(passed.runs?.[0]?.outputTail, 'the total is 3\n');
 
-  // One run per review: the command was not repeated until it passed.
-  assert.deepEqual(lines(join(d.project, '.runs')), ['run', 'run']);
+  // One run at a review, and one more where it failed: the command was not repeated until it passed.
+  assert.deepEqual(lines(join(d.project, '.runs')), ['run', 'run', 'run']);
   assert.deepEqual(
     runsOf(d, orderId).map((x) => [x.criterion_id, x.check_name, x.outcome, x.ended_at !== null]),
     [
+      ['T1', 'total', 'completed', true],
       ['T1', 'total', 'completed', true],
       ['T1', 'total', 'completed', true],
     ],
@@ -198,6 +213,7 @@ test('a registered check decides by its exit status: failing sends the work back
   // The owner's text is on the criterion's verification entry, and the readable report shows it after the criterion.
   assert.equal(r.autonomy?.verification.find((v) => v.criterionId === 'T1')?.doesNotCover, NOT_COVERED);
   assert.equal('doesNotCover' in (r.autonomy?.verification.find((v) => v.criterionId === 'A') ?? {}), false);
+  assert.match(plainReport.stdout, /\n  tests: +Not run on this result, of the project's own tests: e2e \(it did not end in time\)\.\n +e2e: It did not end within 600 seconds\.\n/);
   assert.match(plainReport.stdout, /\n      does not cover: Says nothing about how the report looks\.\n/);
   assert.match(plainReport.stdout, /\n      does not show: Shows that the file exists, not what it holds or whether it works\.\n/);
   assert.match(plainReport.stdout, /T1: pass on report\.txt@sha256:[0-9a-f]{64} \(total: exit 0\.\) \[reviewer:vigivela\]/);
@@ -486,12 +502,14 @@ test('a change proposed during the work can add a registered check, and cannot b
   assert.deepEqual(lines(join(d.project, '.runs')), ['run']);
 });
 
-test('an unstable check runs twice; runs that disagree settle nothing, go to a person and are not repeated', async () => {
+test('an unstable check runs twice, and any that failed once more; runs that disagree settle nothing, go to a person and are not repeated', async () => {
   const flaky = 'echo run >> .flaky-runs\nn=$(wc -l < .flaky-runs)\n[ $((n % 2)) -eq 1 ]\n';
-  const d = await setup(script([reportScenario('count report', ['steady', 'flaky'], ['total: 3\n'])]), {
+  const d = await setup(script([reportScenario('count report', ['steady', 'flaky', 'now-and-then'], ['total: 3\n'])]), {
     [CHECKS]: checksFile([
       { name: 'steady', expected: 'Always true.', run: ['sh', '-c', 'echo run >> .steady-runs'], unstable: true },
       { name: 'flaky', expected: 'Sometimes true.', run: ['sh', 'tools/flaky.sh'], unstable: true },
+      // Nobody said of this one that it is unstable: it fails, and passes at once after.
+      { name: 'now-and-then', expected: 'Mostly true.', run: ['sh', '-c', 'echo run >> .late-runs; [ $(wc -l < .late-runs) -gt 1 ]'] },
     ]),
     'tools/flaky.sh': flaky,
   });
@@ -501,7 +519,7 @@ test('an unstable check runs twice; runs that disagree settle nothing, go to a p
   const blocked = await until(d, orderId, 'the review to be blocked', inState('blocked'));
   assert.equal(blocked.waiting?.cause, 'unverifiable_criteria');
   assert.deepEqual(blocked.pendingDecision?.commands, ['retry', 'fail', 'cancel']);
-  assert.match(blocked.waiting?.detail ?? '', /T2 \(The 2 runs of flaky disagree \(exit 0, exit 1\)\.\)/);
+  assert.match(blocked.waiting?.detail ?? '', /T2 \(The 2 runs of flaky disagree \(exit 0, exit 1\)\. It fails now and then\.\); T3 \(The 2 runs of now-and-then disagree \(exit 1, exit 0\)\. It fails now and then\.\)/);
 
   const review = blocked.latestReview;
   const steady = review?.criteria.find((c) => c.criterionId === 'T1');
@@ -517,6 +535,7 @@ test('an unstable check runs twice; runs that disagree settle nothing, go to a p
   // Two runs each, and no third run to see which one was right.
   assert.equal(lines(join(d.project, '.flaky-runs')).length, 2);
   assert.equal(lines(join(d.project, '.steady-runs')).length, 2);
+  assert.equal(lines(join(d.project, '.late-runs')).length, 2);
   assert.equal(reviewCount(d, orderId), 1);
 
   // The person decides. Here: the order failed.

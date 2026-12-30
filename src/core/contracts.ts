@@ -540,7 +540,7 @@ export interface CommandCheck {
   // The argument vector. It runs without a shell, in the project root.
   run: string[];
   timeoutSeconds: number;
-  // An unstable check runs twice at a review; when the two runs disagree the
+  // An unstable check runs twice at a review, and any other once more where it failed; when the two runs disagree the
   // criterion is unverified and goes to a person.
   unstable: boolean;
   // Project paths the check is about: a file, or a directory with everything
@@ -639,7 +639,8 @@ export interface LeftOut {
 
 // Why a command did not pass when it was tried. Only `project` may be a fault of the project's files.
 export interface FailedTry {
-  why: 'program' | 'version' | 'packages' | 'time' | 'project';
+  // `no_tests`: it is one that runs the tests, ended without a fault, and ran none.
+  why: 'program' | 'version' | 'packages' | 'time' | 'no_tests' | 'project';
   // One or two sentences, with the command that helps where there is one.
   say: string;
   // The last lines it printed.
@@ -652,11 +653,15 @@ export interface TriedCheck extends FoundCheck {
   // It passed only in a copy it may write to.
   writes: boolean;
   seconds: number;
+  // How many tests its output says it ran (engine/tests-seen.ts); null where it does not say, and for what is no test.
+  tests: number | null;
+  // False where it passed as well without the ports a system picks at random; left out where that is not known.
+  ports?: false;
   // Why it did not pass; null where it did.
   failed: FailedTry | null;
 }
 
-// The trying of the commands that were found, while it runs and after it. Nothing of it is saved.
+// The trying of the commands that were found, while it runs and after it. The last of a project is kept (store/checks.ts).
 export interface ChecksTried {
   schemaVersion: typeof SCHEMA_VERSION;
   projectId: ProjectId;
@@ -1935,9 +1940,18 @@ export interface DeliveryReport {
   delivery?: ReportedDelivery | null;
   // What the order was handed over with though nothing confirmed it, where its owner is not asked before that; not there on any other report.
   unconfirmed?: UnconfirmedPoint[];
+  // Not there where the project's tests ran on the result, on one that did not succeed, and on a report stored before this field.
+  tests?: TestsOfResult;
   // Not there on an order by itself.
   series?: SeriesPlaceView;
   closedAt: string;
+}
+
+// What the project's own checks say of a result, where they leave something open. An empty `ran`: none of them looked at it.
+export interface TestsOfResult {
+  ran: string[];
+  // The tests that did not pass when they were last tried and are no check since, so that no order runs them.
+  notRun: { name: string; why: FailedTry['why']; say: string }[];
 }
 
 export interface UnconfirmedPoint {

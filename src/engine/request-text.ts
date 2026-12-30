@@ -5,6 +5,7 @@
 // and the order's ID. A point stands in one of these groups, with what its check does not show.
 // No path of the machine, no usage and no account is in it.
 import type { ChangedScript, Criterion, DeliveryReport, FaultShare, TextIn, VerifiedBy, WorkOrder } from '../core/contracts.ts';
+import { testsWords } from '../core/words.ts';
 import { EARLIER_PREFIX, earlierId, notSeenSince, passedIn } from './earlier.ts';
 import { halfSettled } from './judging.ts';
 
@@ -121,7 +122,8 @@ const undoneLines = (workOrder: WorkOrder, words: (typeof WORDS)['en' | 'zh']): 
 // What an order was checked for again of the earlier ones is said with those, and here only where it could not be confirmed.
 // `recent`: how the last orders of the project went. `undone`: the points of this order that a later one gave up, or says itself.
 export function requestText(report: DeliveryReport, workOrder: WorkOrder, originalRequest: string, recent: FaultShare | null = null, undone: ReadonlySet<string> = new Set()): RequestText {
-  const words = WORDS[languageOf(`${workOrder.goal ?? ''} ${originalRequest}`)];
+  const language = languageOf(`${workOrder.goal ?? ''} ${originalRequest}`);
+  const words = WORDS[language];
   const goal = workOrder.goal ?? originalRequest;
   const again = (c: Criterion): boolean => c.from !== undefined && report.finalReview?.criteria.find((r) => r.criterionId === c.id)?.result === 'pass';
   const criteria = workOrder.criteria.filter((c) => !undone.has(c.id) && !again(c)).map((criterion) => {
@@ -147,7 +149,7 @@ export function requestText(report: DeliveryReport, workOrder: WorkOrder, origin
   return {
     title: quiet(nameOf(workOrder, originalRequest)),
     parts: [
-      { about: 'note' as const, heading: words.note, lines: [...(recent?.tooMany ? [words.faults(recent)] : []), ...(report.finalReview?.looks?.some((l) => l.why !== null) ? [words.oneLook] : []), ...(half.length > 0 ? [words.unsettled(half)] : []), ...(scripts.length > 0 ? [words.scripts(scripts)] : [])] },
+      { about: 'note' as const, heading: words.note, lines: [...(report.tests ? [quiet(testsWords(report.tests, language)) + (report.tests.notRun.length > 0 ? '' : words.stop)] : []), ...(recent?.tooMany ? [words.faults(recent)] : []), ...(report.finalReview?.looks?.some((l) => l.why !== null) ? [words.oneLook] : []), ...(half.length > 0 ? [words.unsettled(half)] : []), ...(scripts.length > 0 ? [words.scripts(scripts)] : [])] },
       { about: 'does' as const, heading: words.does, lines: [quiet(goal), ...workOrder.deliverables.map((d) => `\`${d.path}\`${d.description && d.description !== d.path ? `: ${quiet(d.description)}` : ''}`), ...undoneLines(workOrder, words)] },
       { about: 'unconfirmed' as const, heading: words.unconfirmed, lines: open.length + assumed.length > 0 ? [...open, ...assumed] : [words.all] },
       settled('read'),

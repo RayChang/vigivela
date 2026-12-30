@@ -40,6 +40,22 @@ test('the text says what it does, what was not confirmed before what was, and na
   );
 });
 
+test('a result on which the tests of the project did not run says so first, with the reason, in the language of the order', () => {
+  const with_ = (tests: DeliveryReport['tests']): DeliveryReport => ({ ...report, tests }) as DeliveryReport;
+  const note = (r: DeliveryReport, goal: string): string[] => requestText(r, order(goal), 'x').parts.filter((p) => p.about === 'note').flatMap((p) => p.lines);
+  const failed = [{ name: 'test', why: 'program' as const, say: 'x' }, { name: 'test-db', why: 'no_tests' as const, say: 'x' }];
+  assert.deepEqual(note(report, 'Let it close.'), []);
+  assert.deepEqual(note(with_({ ran: [], notRun: [] }), 'Let it close.'), ["None of the project's own tests and checks was run on this result."]);
+  assert.deepEqual(note(with_({ ran: [], notRun: failed }), 'Let it close.'), [
+    "None of the project's own tests and checks was run on this result. When they were last tried: test (a program it needs was not found); test-db (it ended without a fault and ran no test)",
+  ]);
+  assert.deepEqual(note(with_({ ran: ['lint'], notRun: failed.slice(0, 1) }), 'Let it close.'), ["Not run on this result, of the project's own tests: test (a program it needs was not found)"]);
+  assert.deepEqual(note(with_({ ran: [], notRun: failed.slice(0, 1) }), '讓選單可以關閉。'), ['這份成果沒有跑過專案自己的任何測試或檢查。上次試跑時：test（找不到它需要的程式）']);
+  // Beside the orders of a feature it is said once.
+  const series = seriesText('Menu', 'main', [1, 2].map((place) => ({ report: with_({ ran: [], notRun: [] }), workOrder: order(`Step ${place}.`), originalRequest: 'x', place })));
+  assert.equal(series.parts.filter((p) => p.about === 'note').flatMap((p) => p.lines).length, 1);
+});
+
 test('a request is called by the title of its draft, and says the whole goal in its text', () => {
   const goal = 'In the web app a form that is left open keeps what was typed when a member changes to another page and comes back to it later.';
   const text = requestText(report, order(goal, { title: 'Keep what was typed when a form is left' }), 'x');

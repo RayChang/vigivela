@@ -37,6 +37,7 @@ import { findAtInit } from './checks-find.ts';
 import { codexChoice } from './codex-choice.ts';
 import { signInAndExchange } from './login.ts';
 import { promptSecret } from './secret-prompt.ts';
+import { offerTools } from './tools.ts';
 
 const CLAUDE_CODE = 'claude-code';
 const CODEX_CLI = 'codex-cli';
@@ -322,7 +323,7 @@ async function stepSandbox(view: MachineSettingsView): Promise<MachineSettingsVi
     if (w.containment.mode === 'bwrap' || w.containment.mode === 'srt') {
       out(`  ok    ${wallWords(w)}`);
       if (w.directories.length > 0) out(`        also shown to it: ${w.directories.join(', ')}`);
-      return now;
+      return offerTools({ call, out: (text) => out(`  ${text}`), yes: (question) => agree(`  ${question}`, true), requester: requesterNow }, now);
     }
     if (w.containment.mode === 'off') {
       out('  attention  The wall is turned off by its owner (the service was started so): every gate of every order is a person\'s.');

@@ -12,6 +12,7 @@ import { VigivelaError } from '../core/errors.ts';
 import { USAGE_CREDITS_NOTE, USAGE_CREDITS_REMEDY, type ListParams, type LoginShowResult } from '../core/protocol.ts';
 import { VERSION } from '../core/version.ts';
 import { capitalized, notifyProgram, pageRemedy, staleWords } from '../core/words.ts';
+import { testsHere } from '../engine/tests-here.ts';
 import { findProgram } from '../engine/wall.ts';
 import { CLAUDE_CODE, CLAUDE_CODE_HOSTS } from '../executor/claude-code.ts';
 import { checkClaudeLogin } from '../executor/claude-login.ts';
@@ -25,6 +26,7 @@ import { latestExecutorChoice } from '../store/executors.ts';
 import { lastChangeOf, latestMachineSettings } from '../store/machine.ts';
 import { lastNoticeSince } from '../store/notices.ts';
 import type { ProjectRow } from '../store/projects.ts';
+import { lastTry } from '../store/checks.ts';
 import { somethingToFind } from './checks-found.ts';
 import { checksView, policyView, requireProject, type ServiceContext } from './handlers.ts';
 import { choiceProblems, choiceView, withoutWallOff, type Connections } from './executors.ts';
@@ -99,9 +101,11 @@ function modelApiFinding(connections: Connections, chosen: boolean): DoctorFindi
 }
 
 // `toFind`: commands of the project look like its checks, and none is accepted.
-function projectFindings(ctx: ServiceContext, project: ProjectRow, choice: ExecutorChoice | null, connections: Connections, toFind: boolean): { findings: DoctorFinding[]; executorOk: boolean } {
+function projectFindings(ctx: ServiceContext, project: ProjectRow, choice: ExecutorChoice | null, connections: Connections, toFind: boolean): { findings: DoctorFinding[]; executorOk: boolean; testsRun: boolean } {
   const findings: DoctorFinding[] = [ok('project', project.projectId, `The directory is in the registered project ${project.projectId}.`)];
   let executorOk = false;
+  // Not that they pass: whether they can run on this machine at all.
+  let testsRun = true;
   const fixed = ctx.executors.fixed;
   if (fixed) {
     executorOk = true;
@@ -119,7 +123,23 @@ function projectFindings(ctx: ServiceContext, project: ProjectRow, choice: Execu
     }
   }
   const checks = checksView(ctx.db, project);
-  if (checks.accepted === null) {
+  const last = lastTry(ctx.db, project.projectId);
+  const tests = testsHere(last, (checks.accepted?.checks ?? []).map((check) => check.name));
+  if (tests !== null) {
+    const why = tests.failed.length === 0 ? (tests.problem ?? '') : tests.failed.map((r) => `${r.name}: ${r.failed?.say ?? ''}`).join(' ');
+    const when = `when they were tried on ${(last?.endedAt ?? '').slice(0, 10)}`;
+    testsRun = tests.can !== 'not';
+    findings.push(
+      tests.can === 'not'
+        ? found('checks', CHECKS_FILE, 'problem', `The project's tests cannot run here, so no result is tested (as seen ${when}). ${why}`, 'Put that right, then have them tried again: vigivela checks find.')
+        : tests.can === 'fail'
+          ? found('checks', CHECKS_FILE, 'attention', `The project's tests did not pass here ${when}, so no order runs them. ${why}`, 'Once they pass on the project itself: vigivela checks find.')
+          : found('checks', CHECKS_FILE, 'attention', `Some of the project's tests did not pass ${when}, and no order runs those. ${why}`, 'Once they pass here: vigivela checks find.'),
+    );
+  }
+  if (tests !== null && checks.accepted === null) {
+    // Said above, with the reason.
+  } else if (checks.accepted === null) {
     const remedy = toFind
       ? 'Some commands of the project look like its checks. To have them tried, and to use those that pass: vigivela checks find.'
       : `Nothing in the project looks like one of its checks yet: vigivela checks find looks again. Or describe some in ${CHECKS_FILE} and accept them: vigivela checks accept.`;
@@ -135,7 +155,7 @@ function projectFindings(ctx: ServiceContext, project: ProjectRow, choice: Execu
   } else if (!policy.upToDate) {
     findings.push(found('policy', POLICY_FILE, 'attention', 'The policy changed since it was accepted; the accepted copy is still the one in force.', 'See what changed and how to accept it: vigivela policy.'));
   } else findings.push(ok('policy', POLICY_FILE, 'The policy is the one that was accepted.'));
-  return { findings, executorOk };
+  return { findings, executorOk, testsRun };
 }
 
 // The program that tells the owner of a waiting order. Never a problem: orders run without it, and can stand still for
@@ -251,7 +271,7 @@ export async function handleDoctorShow(ctx: ServiceContext, params: ListParams):
   else {
     const mine = projectFindings(ctx, project, choice, connections, await somethingToFind(ctx, project));
     findings.push(...mine.findings);
-    ready = wallUp && mine.executorOk;
+    ready = wallUp && mine.executorOk && mine.testsRun;
   }
   // Claude Code on a subscription: the usage credits, and the login of Vigivela's own.
   const host = connections.claudeCode;

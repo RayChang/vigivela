@@ -25,6 +25,7 @@ import {
   type WorkOrder,
 } from '../core/contracts.ts';
 import type { OrderId, ProjectId } from '../core/ids.ts';
+import { lastTry, latestCheckSet } from '../store/checks.ts';
 import type { Database } from '../store/database.ts';
 import { blockRecord, listBlocks } from '../store/blocks.ts';
 import { getRevision, listAttempts, listEvents, listOrderAttempts, listResolverAnswers, listRevisions, listUsage, type OrderEvent } from '../store/engine.ts';
@@ -35,6 +36,7 @@ import { endBlocks } from './blocks.ts';
 import { REVIEWER } from './checks.ts';
 import { acceptedWords, bySecondLook } from './judging.ts';
 import { limitWaitOf } from './limit-wait.ts';
+import { testsOfResult } from './tests-here.ts';
 import { transition } from './transitions.ts';
 import { summarizeUsage } from './usage.ts';
 import { listSystemDecisions, type SystemDecisionRow } from '../store/policy.ts';
@@ -252,12 +254,30 @@ function deliveryFrom(db: Database, orderId: string): ReportedDelivery | null {
   };
 }
 
+// A result is not offered as one that passed while tests of the project are known not to run here, without saying so.
+// Said behind the words for its passing; empty where there is nothing to say.
+export function untestedWords(db: Database, order: Pick<OrderRow, 'orderId' | 'projectId' | 'revision'>, review: Review | null = listReviews(db, order.orderId, order.revision).at(-1) ?? null): string {
+  const { tests } = testsFrom(db, order, review);
+  if (tests === undefined || tests.notRun.length === 0) return '';
+  return tests.ran.length === 0 ? " (none of the project's own tests and checks was run on it)" : ` (not run on it: ${tests.notRun.map((t) => t.name).join(', ')})`;
+}
+
 // How the accepted result of an order is spoken of, from its newest review.
-export const resultWords = (db: Database, order: Pick<OrderRow, 'orderId' | 'revision'>): ReturnType<typeof acceptedWords> =>
-  acceptedWords(listReviews(db, order.orderId, order.revision).at(-1), getRevision(db, order.orderId, order.revision)?.workOrder.criteria ?? []);
+export function resultWords(db: Database, order: Pick<OrderRow, 'orderId' | 'projectId' | 'revision'>): ReturnType<typeof acceptedWords> {
+  const { passes, passed } = acceptedWords(listReviews(db, order.orderId, order.revision).at(-1), getRevision(db, order.orderId, order.revision)?.workOrder.criteria ?? []);
+  const untested = untestedWords(db, order);
+  return { passes: passes + untested, passed: passed + untested };
+}
 
 // The report as it would be if the order closed as succeeded now: what the text of its request is drawn from.
 export const reportDraft = (db: Database, row: OrderRow): DeliveryReport => buildReport(db, { ...row, outcome: 'succeeded' }, '', null);
+
+// What the project's own checks leave open of a result that succeeded.
+function testsFrom(db: Database, row: Pick<OrderRow, 'projectId'>, review: Review | null): Pick<DeliveryReport, 'tests'> {
+  const accepted = (latestCheckSet(db, row.projectId)?.checks ?? []).map((check) => check.name);
+  const tests = testsOfResult(review, lastTry(db, row.projectId), accepted);
+  return tests === null ? {} : { tests };
+}
 
 function buildReport(db: Database, row: OrderRow, reason: string, closure: DeliveryReport['closure']): DeliveryReport {
   const closedAt = row.closedAt ?? row.updatedAt;
@@ -305,6 +325,7 @@ function buildReport(db: Database, row: OrderRow, reason: string, closure: Deliv
     closure,
     delivery: deliveryFrom(db, row.orderId),
     ...(outcome === 'succeeded' && finalReview?.looks ? { unconfirmed: unconfirmedOf(finalReview, workOrder) } : {}),
+    ...(outcome === 'succeeded' ? testsFrom(db, row, finalReview) : {}),
     autonomy: autonomyFrom(db, row, workOrder, finalReview, events),
     ...withSeries(db, row.orderId),
     closedAt,

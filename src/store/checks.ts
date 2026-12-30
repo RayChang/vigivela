@@ -1,5 +1,5 @@
 // Storage for registered checks and for the runs of check commands.
-import type { CheckSet, CommandRun, RegisteredCheck } from '../core/contracts.ts';
+import { SCHEMA_VERSION, type CheckSet, type ChecksTried, type CommandRun, type RegisteredCheck } from '../core/contracts.ts';
 import type { ProjectId } from '../core/ids.ts';
 import type { ProcessRecord } from '../executor/process.ts';
 import { VERSION } from '../core/version.ts';
@@ -35,6 +35,31 @@ export function insertCheckSet(db: Database, setId: string, projectId: ProjectId
     set.acceptedBy,
     set.acceptedAt,
   );
+}
+
+// --- Tryings ----------------------------------------------------------------------
+
+// What came of trying the commands that were found, with the reason of each that did not pass: kept, so that it can be
+// said later why no order runs them.
+export function keepTry(db: Database, tried: ChecksTried): void {
+  db.query('INSERT INTO project_check_tries (try_id, project_id, started_at, ended_at, problem, results) VALUES (?, ?, ?, ?, ?, ?)').run(
+    tried.tryId,
+    tried.projectId,
+    tried.startedAt,
+    tried.endedAt,
+    tried.problem,
+    JSON.stringify(tried.results),
+  );
+}
+
+export function lastTry(db: Database, projectId: ProjectId | string): ChecksTried | undefined {
+  const row = db
+    .query<{ try_id: string; project_id: string; started_at: string; ended_at: string; problem: string | null; results: string }, [string]>(
+      'SELECT try_id, project_id, started_at, ended_at, problem, results FROM project_check_tries WHERE project_id = ? ORDER BY rowid DESC LIMIT 1',
+    )
+    .get(projectId);
+  if (!row) return undefined;
+  return { schemaVersion: SCHEMA_VERSION, projectId: row.project_id as ProjectId, tryId: row.try_id, startedAt: row.started_at, endedAt: row.ended_at, now: null, results: JSON.parse(row.results) as ChecksTried['results'], problem: row.problem };
 }
 
 // --- Check runs -------------------------------------------------------------------

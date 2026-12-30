@@ -18,6 +18,7 @@ import { SCRIPTS_POINT } from './changed-scripts.ts';
 import { hiddenPathsOf, hiddenToolProblems } from './holdout.ts';
 import { acceptedTogether, evaluatorCriteria } from './judging.ts';
 import { commandCheckFrom, resolveCriteria, type ResolvedCriteria } from './registered.ts';
+import { untestedWords } from './report.ts';
 import { heldBy, isClosed, membersOf, type Member } from './series.ts';
 
 export const EARLIER_PREFIX = 'earlier:';
@@ -114,10 +115,11 @@ export function passedWords(db: Database, order: OrderRow): string {
   const held = heldBy(db, order);
   const shown = held.flatMap((o) => shownBy(db, o, placeInSeries(db, o.orderId)?.place ?? 0) ?? []);
   const stale = notSeenSince(shown);
-  return acceptedTogether(
+  const { passed } = acceptedTogether(
     held.map((o) => ({ review: listReviews(db, o.orderId, o.revision).at(-1), criteria: getRevision(db, o.orderId, o.revision)?.workOrder.criteria ?? [] })),
     shown.flatMap((s) => ownCriteria(s.workOrder).filter((c) => stale.has(earlierId(s.place, c.id))).map((c) => c.expected)),
-  ).passed;
+  );
+  return passed + untestedWords(db, order);
 }
 
 // The orders of the series that this one's work stands on, or would with the line up to `upto`, and whether it joins last.
