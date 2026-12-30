@@ -32,7 +32,7 @@ And after it:
 
 ## 6. In the table of what was added
 
-> 0.8.3: `TriedCheck.tests` and `ports`, `FailedTry.why` may be `no_tests`, `DeliveryReport.tests` (`TestsOfResult`).
+> 0.8.4: `TriedCheck.tests` and `ports`, `FailedTry.why` may be `no_tests`, `DeliveryReport.tests` (`TestsOfResult`).
 
 ## What changes for somebody who uses it today
 

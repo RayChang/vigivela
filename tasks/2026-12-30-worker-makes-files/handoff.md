@@ -1,10 +1,10 @@
-# Handoff of 0.8.3, 2026-12-30
+# Handoff of 0.8.4, 2026-12-30
 
 The user asked on 2026-12-30 that this work and the discussion around it go to another session, which was already looking into why an evaluator on the Mac could not run a project's tests. The session that wrote the design does nothing more on it.
 
 ## Where it stands
 
-- **A design and trials, no code.** Branch `feature/worker-makes-files` in `.worktrees/feature-worker-makes-files`, from `develop` at `f43cae6`, committed locally and not pushed. `design.md`, `trials/results.md`, `todo.md`; the row 0.8.3 in `tasks/open-items.md`.
+- **A design and trials, no code.** Branch `feature/worker-makes-files` in `.worktrees/feature-worker-makes-files`, from `develop` at `f43cae6`, committed locally and not pushed. `design.md`, `trials/results.md`, `todo.md`; the row 0.8.4 in `tasks/open-items.md`.
 - The design was read against the code twice by one reader: 14 findings, then 8, all taken. The last 8 corrections were not read again.
 - The packages are installed in the worktree. Nothing was built or tested there.
 
@@ -13,7 +13,7 @@ The user asked on 2026-12-30 that this work and the discussion around it go to a
 | Matter | State |
 |---|---|
 | The intent (top of `design.md`) | Agreed: "符合" |
-| Placed before "Easy to install" | Agreed; they said 0.8.1, which was taken, so 0.8.3 |
+| Placed before "Easy to install" | Agreed; they said 0.8.1, which was taken, so first 0.8.3; 0.8.4 since the project settings page took 0.8.3 the same day |
 | The design itself; on by default for every project; the exceptions where a person is still needed | **Asked, not answered.** Do not take the handoff for a yes |
 | The sentences of `docs/vigivela-implementation-spec.md` | To be put to the user in their new wording before a merge |
 | End-to-end tests as the item after it | **Proposed, not answered** |
