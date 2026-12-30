@@ -1,4 +1,4 @@
-# A project's own commands, behind the wall as outside (0.8.3)
+# A project's own commands, behind the wall as outside (0.8.4)
 
 Status: **slices 1 and 2 agreed by the user on 2026-12-30 and being built;** the rest is a draft. Branch `feature/worker-makes-files`, from `develop` at `f43cae6`. The user agreed that day that it starts from an environment like the owner's own ("environment parity"), for every language, with end-to-end tests in it. Part P is that ground and comes first; Parts A to D, the worker's commands, stand on it.
 
@@ -73,9 +73,68 @@ On Linux `localhost`, `/tmp` and the processes are a wall's own already. What wa
 
 **P4. Ports on a Mac.** A Mac has one `localhost` for all programs. Open are the ports the project names and those the system picks at random, but for those in use when the process starts. "All but these" is not to be used: macOS let about half of the refused ports through. The price is about 5 s for each start, and it lies in the number of ports, not in how the rules are cut: 4,000 take 0.3 s, 8,000 1.1 s, 16,000 4.4 s. `VIGIVELA_WALL_PORTS=usual` leaves the random ones out. *As built:* one that passed when it was tried is tried again without them, if it takes under a minute; where it passes alike, with as many tests, it starts without them from then on. Where it then fails, the run is repeated with them and only that one counts. The rules go to `sandbox-exec` in a file: as an argument they were 517 KB, of the 1 MB a process may be started with. Left open: a port in the random stretch that another program opens later.
 
-**P5. End-to-end tests.** `checks find` no longer leaves out scripts with `e2e` in their names. It says what they need (a browser, a server, a database) and tries them last, with a longer limit. An accepted one is marked slow: it runs once at the review where the order touches what it covers, by files where the runner can, and not in every round.
+**P5. End-to-end tests: one flow for every project.** *Agreed in outline by the user on 2026-12-30: the project's own tests are used, and Vigivela runs them by itself, outside the wall, without waiting for a person. Nothing of it is built or tried.*
 
-**P6. A database.** A throwaway one, started behind the wall by the project's command or by Vigivela from a program on the machine, gone with the process. Never the owner's, and never by the Docker socket: who has that has the machine. **Not tried yet**; slice 5 begins with the trial, and until it is done such tests are named as not run.
+*Looking.* `init` and `checks find` look for them in the whole project, sub-projects too: by the settings of the known tools, by what the CI runs, and by scripts with `e2e` in their names, which are left out today. What is found is used as the project has it, with its own command, settings, servers and data; Vigivela puts nothing of its own beside it. Where nothing is found, that is recorded and nobody is asked. Drafting an order looks again, since a project can get such tests later.
+
+*Asking, once for a project.* The owner sees the command and says whether it may run outside the wall. The answer proposed is no. After a yes it is tried once, and what it lacked is named.
+
+| The project has such tests | The order needs one | What happens |
+|---|---|---|
+| yes | yes | The worker writes it in the project's own way, and it runs with the project's command |
+| yes | no | Those there are run once before the result is delivered, where the order touches what they cover |
+| no | no | Nothing, and nothing is said of it |
+| no | yes | P5a |
+
+*Running.*
+
+- After every check behind the wall has passed; one at a time on a machine, since such tests use fixed ports.
+- Only the accepted command, from the environment of the owner's login shell, which the service's own may differ from. It ends with everything it started.
+- A pass goes on to delivery. A failure goes back to the worker with the output, the known secrets taken out, within the attempts of the order. One that did not run (no test, a port taken, a database that does not start) is told to the owner and is no fault of the worker's. The result counts for the version it ran on and no other.
+- Many projects let the tests use a server that listens already. The owner's own would then be tested in place of the order's work, and pass. So the run is told that it is a CI's (`CI=1`), and does not start where a port that the project names is taken.
+
+*What the yes means.* The owner agrees to a command, and behind it runs what an agent wrote and nobody has read, with the owner's rights: files, logins, network. The third point of the intent ("It holds") does not hold for this step. The question says so in these words. A change to the tool's settings, or to the script behind the command, goes to a person first; that is a hint and no lock, since the tests themselves can do as much.
+
+*Proposed, not agreed:* for a new feature the steps and what is to be seen are written into the order's criteria before the work starts. The worker writes the script from them and may not change them. At the review the new test has to fail on the files as they were before the order, and pass on the result.
+
+**P5a. The project has none, and the order asks for one.** *Proposed after an idea of the user's (chrome-devtools-mcp, driven by an agent); not agreed. Tried on Linux on 2026-12-30 with one small page, first by a script and then by a model.* The draft says which of two things is meant, and the owner reads it before the start:
+
+- **To see that this result works.** The evaluator, never the one who wrote it, opens the page in a browser and goes through the agreed steps. The page's start command is asked at `init` already, and the evaluator already judges by an agreed procedure and has to name a run as its evidence; what it lacks is a browser. The evidence is what the service recorded: each step, pictures, errors of the console, requests that failed. Nothing is added to the project. This is the default.
+- **To have tests that stay.** Setting up a test tool changes the project and needs packages from the network, so it is an order of its own that the owner agrees to, and comes first.
+
+The first does not take the place of the second: it is a model's judgment, costs tokens each time, may differ from one time to the next, and leaves nothing that guards the next order.
+
+It needs a page. A command-line program or a service is judged by running it, as today. An app for a phone or the desktop stays with a person and is delivered as not confirmed.
+
+*chrome-devtools-mcp, as read on 2026-12-30 (1.17.0, BSD-3-Clause):* it needs Node (20.19, 22.12, or 23 and later) and Chrome, so it cannot simply be put into Vigivela's one file; a fixed version is fetched at setup, and `doctor` names what is missing. By default it sends usage statistics to Google, asks for updates, may send addresses to the CrUX service and keeps a browser profile: all four are turned off, and the browser starts without a window. Only the tools for using a page are offered, and only the project's page can be opened (`--allowedUrlPattern`, from Chrome 149 on).
+
+*The trial on Linux* (Chrome for Testing 159, a small page with a list of notes, once right and once with a delete that the server refuses and the page hides):
+
+- Page, browser and chrome-devtools-mcp ran together behind the wall, and the service's side spoke to them from outside over standard input and output. So no agent's program has to start the server itself: the service can offer the tools and record each call, as it does with `run_check`.
+- The steps took about 2.5 s. In six runs behind the wall the right page passed three times and the wrong one was found out three times, by the note that was back after a reload, by the error in the console and by the request answered with 500.
+- Chrome's own sandbox does not start behind the wall, which refuses new user namespaces. It ran with `--no-sandbox`; the wall stands in its place, so this is used behind the wall only.
+- With its own limits turned off, the browser behind the wall still reached neither the internet, nor another program of the machine, nor a file outside. Outside the wall it reached all three.
+- Two instances ran side by side on the same port, each behind its own wall. Nothing was left running.
+
+*The skill.* The user wants the official `chrome-devtools` skill used with it. It is taken from the package of the fixed version and not from GitHub's main branch: main already names parameters that 1.17.0 refuses (`includeSnapshot` and `disappear` of `wait_for`). The evaluator loads no skills of a project, so the service gives it the text. A few lines of Vigivela's own go before it, since the skill also speaks of things that are turned off here: running scripts in the page, extensions, a lasting browser profile, installing the newest version.
+
+*The trial with a model* (Claude Sonnet 5.6 on the user's subscription, with the skill of the package and 15 tools; it was not told that there are two versions or that anything might be wrong; every call was recorded outside the wall):
+
+| What it was given | Right page | Wrong page |
+|---|---|---|
+| The four agreed steps, the reload among them | passed 2 of 2 | failed 2 of 2 |
+| One sentence ("a person can add a note and delete a note") | passed 2 of 2 | failed 2 of 2 |
+
+- Each time it named the true cause: the server refuses the delete and the page hides it. With the one sentence only, it thought of the reload by itself.
+- A judgment took 12 to 26 s and 9 to 23 calls of the browser, none of them refused.
+- It took one picture in eight runs. Where the owner is to see something, the service takes the pictures at the steps itself.
+- On the right page it also found that an empty note can be added, and said that this lies outside what was agreed. Such findings are noted and do not fail the order, as with the evaluator today.
+
+This is one easy page and eight runs. It shows that the way works, and not how often a judgment is right.
+
+*Not tried:* a harder page (a login, several pages, a fault that leaves no error in the console), a page that tries to talk the evaluator into a pass, the same without the skill, Codex CLI, a Mac; a page that needs a database or an outside service, which would need the opening of P5.
+
+**P6. A database.** Set aside by the user's choice in P5: outside the wall the project's own command brings its database. A throwaway one behind the wall remains a later way to run such tests without the opening of P5. Never the Docker socket behind the wall: who has that has the machine.
 
 **P7. No false green.** Seen in the trial: nine commands printed their help, ended with 0 and looked like passed tests. And on the owner's Mac ten checks had failed, the result was lost, and `doctor` said "Ready".
 
@@ -153,6 +212,7 @@ Not proposed: running the generator again at the review to see that nothing chan
 The intent holds with these exceptions, and the user accepts them with the design:
 
 - **Once for a machine:** a yes to the list of tool directories (P3).
+- **Once for a project with end-to-end tests:** a yes to running them outside the wall (P5).
 - **A tool that must have an answer** only the person can give (A5). Most have an argument for it.
 - **New packages, a real database, keys, pushing, merging.** Packages are the second step, with a design of its own: they need the network, and a package runs code of strangers when it is installed. The others are not the worker's, now or then.
 
@@ -168,6 +228,7 @@ Also not in this version: the model API (A8); Xcode and its simulators, which no
 | A command fills the memory | Not limited, as for a check today, whose tests the worker writes. On Linux the scratch space lies in memory. Named here and in the specification, not solved |
 | More of the project reaches the model (a command can print a `.env` that lies in the copy) | The agent can read that file today; no new reach. Without a network the command itself cannot use what is in it |
 | A command makes a directory that git takes for a repository without any `.git` in its name (`HEAD`, `config`, `objects`), and the agent's program runs git there | Slice 3 finds out whether Claude Code runs git in its directory while it works. If it does, such a set of files does not come back either |
+| An end-to-end test written by an agent does harm outside the wall (P5) | Nothing prevents it. Off until the owner says yes for the project; the question names it; test data and test keys only |
 | Something harmful was forgotten: now that means a hole, before it meant a failed test | The harmful script is a drill on both systems and grows with each finding; it runs before a newer runtime or a new macOS is taken |
 | Apple changes the rules of `sandbox-exec`, which it does not document | The drills say so at the start of the service, and no order starts behind a wall that failed them |
 | Claude Code no longer takes the tool after an update | As with `run_check`: seen at its first line, the work goes on without, the report and `doctor` say so |
@@ -180,7 +241,7 @@ Each slice ends green on both machines, tests red first.
 2. **No false green (P7).** From here a real project's tests run on both machines, and it is said where they do not.
 3. The fault of B2. Then the tool with Claude Code from end to end: the second copy, carrying over and back between hostile trees with its own tests, what comes back, the answer, the record, the limits (A1 to A8, C1).
 4. "Last written by" for the evaluator, the request and the report (C2, C3); Codex CLI; the switch (A8, A9); the drafter, the skill, `doctor` and the page (D).
-5. End-to-end tests (P5), beginning with the trial of a database (P6).
+5. End-to-end tests: finding them, the question, the run outside the wall and what follows from it (P5). Then, if agreed, the trial of a browser for the evaluator (P5a).
 6. The proof: the drills above; one order that has a tool make a file and one that builds on it, placed at once; then one real run on a real project on each machine, with its unit tests and one end-to-end test. It uses the user's subscription and is asked for then.
 
 Slices 1 and 2 are of use by themselves and could be released before the rest.
@@ -189,3 +250,5 @@ Slices 1 and 2 are of use by themselves and could be released before the rest.
 
 1. This design: the turn of P2, which changes what the wall keeps out by default; **on by default** for the worker's commands (A9); the exceptions above; the openings of P8, each by itself.
 2. The sentences of `docs/vigivela-implementation-spec.md` that say otherwise today: what a worker may run (the paragraphs on Claude Code, Codex and "The checks at work"), what a process finds behind the wall ("Walls"), and that the wall sets no limit on disk. The new wording is put to the user before slice 1 is merged.
+3. The rest of P5: the steps agreed before the work, and the new test that has to fail on the old files. P5a: a browser for the evaluator, and the trial it begins with.
+4. The specification says that the service executes a project's commands behind the wall only. P5 changes that sentence.
