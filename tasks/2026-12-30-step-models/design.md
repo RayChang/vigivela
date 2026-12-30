@@ -130,7 +130,7 @@ Without its switch a clear or a large order is worked as a usual one.
 - **`medium` is asked by name, for every agent.** That is the default of the Opus, Sonnet and Fable of today in Claude Code, so nothing changes in the first attempt there. It lowers the first attempt where the default is higher: for the model API, which asks for `high` in every call (its other calls stay so), and for older Claude models that an owner named. With Codex the account's list says what the default of a model is; in the list looked at on 2026-12-30 it is `low` for Sol, Terra and Astra of 6.1 and later, so there the first attempt thinks more than today. A level that a model does not have is passed over (`xhigh` for Opus 4.6).
 - **The second look keeps up with the work.** Agreed on 2026-12-23: a tier above, else the same model with more effort, never lower. The table counts "more" from the model's own default today, which would leave a look at `high` for work done at `max`, and for Codex a look at `medium` for work done at `medium`. So where the look is the work's own model, it is asked one level above the highest effort that model worked with in this order, never less than today and never above `max`. `lookChoices` is told that effort for it, and `ultra` and `persistent` are cut from the levels of the account's list. After work at `max` the look is at `max` too: as strong, and no longer stronger. The first look stays as it is; more effort alone found a judge nothing more (2 of 44 against 2 of 44). The rule on weaker looks (under "Large orders") goes by the model and not by the effort.
 - **A call at `xhigh` or `max` has twice the time limit of a call,** as each look has in part A. The limit is 30 minutes unless the owner sets another, and the longest of 24 calls for work took 17.9, at the effort of today. Without room a step up would mostly buy a time limit. How long they take is not measured. The two reasons do not add up: no call has more than twice the limit, also a look at `max`. So the double that `longestCallSeconds` is to count for part A is enough.
-- **What it costs.** One more round is 3.83 USD at list prices at the effort of today, most of it for the two looks. An order that goes all the way has four more rounds: at least 15.32 on top of its first, where three attempts end at 7.66. That is without what the higher efforts add. By the article `medium` costs about 70% of `high` (Opus 5.5); for `xhigh` and `max` we have no figure.
+- **What it costs.** One more round is 3.83 USD at list prices at the effort of today, most of it for the two looks. An order that goes all the way has four more rounds: at least 15.32 on top of its first, where three attempts end at 7.66. That is without what the higher efforts add. For Opus 5.5 `medium` costs 61% to 72% of `high`, and `xhigh` 2.5 to 3 times as much as `high` ("Figures of the maker"); for `max` there is no figure.
 - **What the maker says of the top levels** (documentation read on 2026-12-30): for Fable 5.2, most of the gain is there at `high`, `xhigh` is for the hardest work and `max` for the rare task where time and tokens do not matter; for Opus 4.7, `max` adds significant cost for small gains on most work and can lead to overthinking. For Opus 5.6 no such sentence was found. So the last two steps are the user's choice and not the sources' advice. `vigivela numbers` counts how many orders each step got through, and that is what can shorten the way later.
 - **How often it would act:** of 11 orders with a review, 5 passed at the first, 4 after one failed review, and 2 had no review without a failure. No review failed the very points of the one before (`measure/returns.py`). So `high` matters, and at most those 2 of 11 would have gone further.
 
@@ -193,6 +193,30 @@ Without its switch a clear or a large order is worked as a usual one.
 **What the owner sees.** The order's page and `status` name the kind, the reason, the model and, once it was raised, that it thinks harder. `vigivela numbers` tells the orders worked by each model apart: how many passed at the first review, how many at each step above it, attempts, faults told later, tokens. The article keeps two models only where they beat each one alone, and this is where that shows. With few orders it is a hint and no proof, and the page says from how many it comes.
 
 **What is not known:** whether faults of a lighter model's work pass both looks more often, and how many tokens it uses for an order. The numbers above are of rounds and not of that. It is the reason for the switch, and for naming the model on every order.
+
+## Figures of the maker, and two steps they put in doubt
+
+The user, 2026-12-30, pointed to a post on X about running Sonnet, Haiku and Opus together in Claude Code. Its film shows `claude --model sonnet --advisor opus`: Sonnet does the work, Haiku searches in subagents, and Opus is asked at hard places. What it rests on was read at the source: [Optimizing for cost and intelligence](https://platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence) and [Advisor](https://code.claude.com/docs/en/advisor), both on 2026-12-30.
+
+| Repository tasks graded by their tests | Internal benchmark, 370 tasks | USD per attempt | SWE-bench Pro subset | USD |
+|---|---|---|---|---|
+| Sonnet 5.5 `medium` | 62.7% | 0.16 | about 7 points below its `high` | 59% of its `high` |
+| Sonnet 5.5 `high` | 77.8% | 0.33 | 87.6% | 0.11 per solved task |
+| Opus 5.5 `low` | 74.8% | 0.35 | 87.4% | 0.11 |
+| Opus 5.5 `medium` | 86.6% | 0.84 | 92.8% | 0.21 |
+| Opus 5.5 `high` | 88.4% | 1.38 | 95.3% | 0.29 |
+| Opus 5.5 `xhigh` (one run) | 91.1% | 4.11 | 96.7% | 0.74 |
+| Fable 5.2 `medium` (one run) | 88.9% | 1.34 | | |
+| Fable 5.2 `high` (one run) | 93.5% | 5.39 | 96.3% | 1.39 per solved task |
+
+They are of models one version older than those at work here, and of benchmarks and not of our orders, where 5 of 11 passed at the first review. They show a direction.
+
+- **They bear out the first steps.** `medium` first and only the failures again at `high` solved about 97% for 0.24 USD, against 95.3% for 0.29 with everything at `high`. The page adds that most of the gain is the second try itself, and that a check that lets bad work pass lets these failures through.
+- **They bear out more effort before another model,** as far as `xhigh`: Opus at `high` is level with Fable at `medium` for the same money, and on one benchmark Opus at `xhigh` is level with Fable at `high` for about half. `xhigh` is dear: 1.4 to 2.7 points for 2.5 to 3 times the cost of `high`.
+- **Doubt 1: the stronger model begins too low after `max`.** Fable at `medium` (88.9%) is below Opus at `xhigh` (91.1%), so the last step as agreed may be a step down. *Recommended:* where the stronger model takes over from the usual one, it begins at `high`. A large order still begins with it at `medium`. For the user to decide.
+- **Doubt 2: the lighter model has one try, at the level where it is much weaker.** Set against our own costs (3.63 USD for a first attempt, 3.83 for one more round), Sonnet at `high` sends 5 to 9 more of 100 orders back than Opus at `medium`, and at `medium` 12 to 24 more. The saving is about the same: 1.77 to 1.87 USD an order at `high`, 2.02 to 2.18 at `medium`. *Recommended:* its one try is at `high`. For the user to decide.
+- **Not taken: the advisor.** In Claude Code it is deprecated and turns off for subscriptions on 2027-01-05; its page recommends one strong model instead. It scored 1.7 points more for 2.1 times the cost, "at the edge of run-to-run noise". Nor can Vigivela limit or force its calls.
+- **Not taken: Haiku in subagents.** It fits work that falls into independent parts. With Opus at `medium` it cut the cost by 32% and the pass rate by about 4 points, and the worker here has no tool to start agents.
 
 ## Not taken: a lighter model for the first look
 

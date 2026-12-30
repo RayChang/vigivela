@@ -21,6 +21,8 @@ Asked for by the user on 2026-12-30 ("開始設計各步驟用不同模型"). Th
 - [x] The user's word: a sixth attempt, so that the resolver is still asked, 2026-12-30 ("好改六次")
 - [ ] Enter them slice by slice with the code
 - [x] `feature/worker-makes-files` is on `develop` (0.8.4, 2026-12-30): this branch rebased on it, the 13 sentences found again, the design looked at against it (the page on a Mac is new)
+- [x] A post the user pointed to, read with its sources (design, "Figures of the maker"): the advisor is not taken
+- [ ] The user's word on the two doubts there: `high` for the stronger model after `max`, and for the lighter model's one try
 - [ ] The user's word on `dispatch.md`
 - [ ] Build
 
