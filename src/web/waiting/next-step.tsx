@@ -3,6 +3,7 @@
 import { useId, useState, type ReactNode } from 'react';
 import type { Brief, WorkOrder } from '../../core/contracts.ts';
 import type { OrderPage } from '../../core/page-views.ts';
+import { kindWords } from '../../core/words.ts';
 import { Link, orderAddress } from '../address.tsx';
 import { Lasting } from '../order/bits.tsx';
 import { Command, Icon, placeOf, Spin } from '../parts.tsx';
@@ -263,6 +264,7 @@ function Agreement({ order, language }: { order: WorkOrder; language: Language }
       <dl className="known">
         <div><dt>{own.goal}</dt><dd>{title && title.original !== null && <b>{title.shown}</b>}<span lang="en">{order.goal ?? order.title}</span></dd></div>
         {(order.doNotTouch?.length ?? 0) > 0 && <div><dt>{own.untouched}</dt><dd className="code">{order.doNotTouch?.join(', ')}</dd></div>}
+        {order.workKind && <div><dt>{own.kind}</dt><dd>{kindWords(order.workKind, language)}<span>{order.workKind.reason}</span></dd></div>}
         {order.budget && <div><dt>{own.attempts}</dt><dd>{order.budget.maxAttempts}</dd></div>}
       </dl>
       <details open>

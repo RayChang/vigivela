@@ -29,6 +29,7 @@ const en = {
   criteria: 'How it is proved',
   points: (n: number) => `${n} ${n === 1 ? 'point' : 'points'}`,
   untouched: 'Stays as it is',
+  kind: 'Kind of work',
   attempts: 'Attempts at most',
   reasonOf: 'Why the AI wants it',
   fields: {
@@ -100,6 +101,7 @@ const zh: typeof en = {
   criteria: '怎麼算做好',
   points: (n) => `${n} 項`,
   untouched: '不會動到',
+  kind: '訂單的類別',
   attempts: '最多做幾次',
   reasonOf: 'AI 想改的原因',
   fields: {

@@ -109,8 +109,8 @@ export function workToLookAt(calls: readonly { purpose: string; meantFor: string
   const beside = usual !== null && calls.some((c) => c.meantFor === 'lighter') ? [usual] : [];
   return {
     work: [...new Set([...modelsOfWork(calls, planningHasItsOwn), ...beside])],
-    // One with no step on record counts as medium.
-    asked: calls.filter((c) => c.purpose === 'execute' && c.meantFor !== 'lighter').map((c) => ({ models: modelsOfWork([c], false), effort: c.effort ?? 'medium' })),
+    // One with no step on record counts as medium, and so does the try of a lighter model: the usual one would have begun there.
+    asked: calls.filter((c) => c.purpose === 'execute').map((c) => (c.meantFor === 'lighter' ? { models: [], effort: 'medium' } : { models: modelsOfWork([c], false), effort: c.effort ?? 'medium' })),
   };
 }
 

@@ -182,7 +182,7 @@ test("the planning's model is sent as it is kept, cleared with another AI, and F
 test('clear work for a lighter model is turned on and off, kept with other changes, and off again with another AI', () => {
   assert.deepEqual([change(settings(), {}).plan.switches.lighterWork, change(settings(), { lighterWork: false }).plan.changes], [false, []]);
   const on = change(settings(), { lighterWork: true });
-  assert.deepEqual([on.plan.changes, on.parts.map((p) => p.method), on.parts[0]?.params.lighterWork], [['lighterWork'], ['config.executor'], true]);
+  assert.deepEqual([on.plan.changes, on.parts.map((p) => [p.method, p.changes]), on.parts[0]?.params.lighterWork], [['lighterWork'], [['config.executor', ['lighterWork']]], true]);
   const given = settings({ executor: { ...claude, lighterWork: true } });
   assert.deepEqual([change(given, {}).plan.changes, change(given, { attempts: '5' }).parts[0]?.params.lighterWork], [[], true]);
   assert.equal('lighterWork' in (change(given, { lighterWork: false }).parts[0]?.params ?? {}), false);

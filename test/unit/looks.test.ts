@@ -105,10 +105,17 @@ test("the model that only planned did not do the work, where the planning has on
   // After the try of a lighter model the look is chosen as after the usual one's work, whichever of them made the result.
   const call = (model: string, meantFor: 'lighter' | null, effort: WorkEffort | null) => ({ purpose: 'execute', meantFor, effort, response: said(model) });
   const plan = claudeTable({ mayFable: false });
-  const looks = (...[calls, usual]: [Parameters<typeof workToLookAt>[0], string | null]): string[] => shown(workToLookAt(calls, true, usual), plan);
+  const looks = (calls: Parameters<typeof workToLookAt>[0], usual: string, table = plan): string[] => shown(workToLookAt(calls, true, usual), table);
   const tried = call('claude-sonnet-5-6', 'lighter', 'high');
   assert.deepEqual(looks([tried], 'opus'), ['more_effort: opus high', 'same: opus']);
   assert.deepEqual(looks([tried, call('claude-opus-5-6', null, 'medium')], 'opus'), looks([call('claude-opus-5-6', null, null)], 'opus'));
+  // Also where the usual one works with less than medium by itself, or nothing tells with how much.
+  for (const standard of ['low', null]) {
+    const codex = codexTable(['gpt-6.2-sol', 'gpt-6.2-astra'].map((model) => ({ model, efforts: ['low', 'medium', 'high'], standard })));
+    const after = looks([call('gpt-6.2-sol', 'lighter', 'high')], 'gpt-6.2-astra', codex);
+    assert.equal(after[0], 'more_effort: gpt-6.2-astra high', String(standard));
+    assert.deepEqual(after, looks([call('gpt-6.2-astra', null, 'medium')], 'gpt-6.2-astra', codex), String(standard));
+  }
 });
 
 test('Fable named where a subscription pays for Claude Code can bill beyond the plan, and nothing else does', () => {

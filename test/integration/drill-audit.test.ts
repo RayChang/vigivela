@@ -229,7 +229,7 @@ test('a missed defect on an order the evaluator accepted holds accept at person,
   assert.equal(held.holds?.length, 1);
   assert.deepEqual(held.holds?.[0]?.cause, { kind: 'missed_defect', orderId: accepted, observationId: observation.observationId });
   // The view as `vigivela policy --json` returns it with a hold: `holds` among its keys; the hold and its cause with exactly their keys.
-  assert.deepEqual(Object.keys(held).sort(), ['accepted', 'basic', 'file', 'holds', 'path', 'projectId', 'schemaVersion', 'shadow', 'upToDate', 'wallInForce']);
+  assert.deepEqual(Object.keys(held).sort(), ['accepted', 'basic', 'file', 'holds', 'path', 'projectId', 'reach', 'schemaVersion', 'shadow', 'upToDate', 'wallInForce']);
   assert.deepEqual(Object.keys(held.holds?.[0] ?? {}).sort(), ['cause', 'gate', 'heldAt', 'holdId', 'projectId', 'reason', 'schemaVersion']);
   assert.equal(held.holds?.[0]?.schemaVersion, 1);
   assert.deepEqual(Object.keys(held.holds?.[0]?.cause ?? {}).sort(), ['kind', 'observationId', 'orderId']);

@@ -915,7 +915,7 @@ test('contract: a case, a run, a hold and the canaries view carry schemaVersion 
   assert.deepEqual(keys(hold?.cause), ['cases', 'kind', 'runId']);
   assert.deepEqual((await policy(d)).holds, [hold], 'the policy shows the same hold');
   const heldPolicy = await policy(d);
-  assert.deepEqual(Object.keys(heldPolicy).sort(), ['accepted', 'basic', 'file', 'holds', 'path', 'projectId', 'schemaVersion', 'shadow', 'upToDate', 'wallInForce']);
+  assert.deepEqual(Object.keys(heldPolicy).sort(), ['accepted', 'basic', 'file', 'holds', 'path', 'projectId', 'reach', 'schemaVersion', 'shadow', 'upToDate', 'wallInForce']);
   assert.deepEqual(Object.keys(heldPolicy.holds?.[0] ?? {}).sort(), ['cause', 'gate', 'heldAt', 'holdId', 'projectId', 'reason', 'schemaVersion']);
   assert.equal(heldPolicy.holds?.[0]?.schemaVersion, 1);
   assert.deepEqual(Object.keys(heldPolicy.holds?.[0]?.cause ?? {}).sort(), ['cases', 'kind', 'runId']);

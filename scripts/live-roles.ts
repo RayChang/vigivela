@@ -190,6 +190,8 @@ const executorArg = option('--executor') ?? 'model-api';
 const policyArg = option('--policy') ?? 'own';
 const claudeCode = executorArg === 'claude-code';
 const basicPolicy = policyArg === 'basic';
+// The basic policy has work that comes back take every step of effort, which is four attempts: one has to be left for what the resolver finds.
+const ATTEMPTS = basicPolicy ? '6' : '4';
 const maxTokens = Number(option('--max-tokens') ?? (claudeCode ? '400000' : '200000'));
 const pollMs = Number(option('--poll') ?? '2000');
 const orderMinutes = Number(option('--order-minutes') ?? '25');
@@ -1051,7 +1053,7 @@ try {
     record.keyFile = keyFile;
     billing = `api_key:${reference}${url === null ? '' : `@${new URL(url).host}`}`;
     billingSourceAsked = billing;
-    const chosen = cli(['config', 'executor', 'model-api', '--credential', reference, '--billing', billing, '--max-attempts', '4', '--max-tokens', String(maxTokens), '--call-timeout', '600', ...(model ? ['--model', model] : [])]);
+    const chosen = cli(['config', 'executor', 'model-api', '--credential', reference, '--billing', billing, '--max-attempts', ATTEMPTS, '--max-tokens', String(maxTokens), '--call-timeout', '600', ...(model ? ['--model', model] : [])]);
     if (chosen.code !== 0) {
       // The service says why the key cannot be read; its message names the file and never a value.
       const message = String((chosen.json.error as Json | undefined)?.message ?? JSON.stringify(chosen.json));
@@ -1081,7 +1083,7 @@ try {
     billingSourceAsked = String(connection.billingSource ?? '');
     if (!billingSourceAsked.startsWith('subscription:')) stop(`this script runs on a subscription, and the program reports ${billingSourceAsked === '' ? 'no billing source' : billingSourceAsked} as the payer`);
     billing = billingSourceAsked;
-    const chosen = cli(['config', 'executor', 'claude-code', '--billing', billing, '--max-attempts', '4', '--max-tokens', String(maxTokens), '--call-timeout', '900', ...(model ? ['--model', model] : [])]);
+    const chosen = cli(['config', 'executor', 'claude-code', '--billing', billing, '--max-attempts', ATTEMPTS, '--max-tokens', String(maxTokens), '--call-timeout', '900', ...(model ? ['--model', model] : [])]);
     if (chosen.code !== 0) stop(String((chosen.json.error as Json | undefined)?.message ?? JSON.stringify(chosen.json)));
     const executor = (chosen.json.executor ?? {}) as Json;
     record.billingSource = executor.billingSource ?? billing;

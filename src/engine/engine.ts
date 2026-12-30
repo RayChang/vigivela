@@ -5807,7 +5807,7 @@ export class Engine {
     const own = new Set(ownCriteria(current).map((c) => c.id));
     const passes = (r: Review): string[] => r.criteria.filter((c) => c.result === 'pass' && own.has(c.criterionId)).map((c) => c.criterionId);
     // The review before this one, of the same order; for the first, the baseline of the revision.
-    const before = this.countedReviews(row.orderId).at(-2);
+    const before = this.countedReviews(row.orderId).filter((r) => r.reviewId !== review.reviewId).at(-1);
     const already = before ? passes(before) : (current.baseline?.alreadyPassing ?? []);
     const verdict = extensionVerdict({
       ...this.draftFacts(row, current),

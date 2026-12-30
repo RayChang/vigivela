@@ -334,7 +334,7 @@ export function partsOf(settings: ProjectSettings, plan: SettingsPlan, changed: 
   const { rules } = settings.look;
   return [
     ...(init ? [{ method: 'project.init' as const, changes: of('docs', 'results', 'mainLine', 'page'), params: init }] : []),
-    ...(executor ? [{ method: 'config.executor' as const, changes: of('who', 'payer', ...FIELDS, 'tokens'), params: { projectId, ...executor } }] : []),
+    ...(executor ? [{ method: 'config.executor' as const, changes: of('who', 'payer', ...FIELDS, ...SWITCHES, 'tokens'), params: { projectId, ...executor } }] : []),
     ...(rules && plan.changes.includes('alone') ? [{ method: 'policy.accept' as const, changes: of('alone'), params: { projectId, digest: (plan.alone ? rules.byItself : rules.asking).digest, basic: true } }] : []),
   ];
 }

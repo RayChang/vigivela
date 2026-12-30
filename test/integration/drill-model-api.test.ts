@@ -132,12 +132,13 @@ test('scenario A: in a directory without Git, an order is worked through the mod
   // What the model was asked: the chosen model, thinking it paces itself, the answer in a shape, the tools of the step
   // and, at this address, nothing only the provider's own address knows.
   const [intake, , , work] = d.model.requests;
-  for (const seen of d.model.requests) {
+  for (const [i, seen] of d.model.requests.entries()) {
     assert.equal(seen.body.model, 'claude-opus-5-5');
     assert.equal(seen.body.stream, true);
     assert.deepEqual(seen.body.thinking, { type: 'adaptive' });
     assert.deepEqual(seen.body.cache_control, { type: 'ephemeral' });
-    assert.equal((seen.body.output_config as { effort?: unknown; format?: { type?: unknown } }).effort, 'high');
+    // The draft took three requests and the work two. The work begins at medium effort; every other call has the one it always had.
+    assert.equal((seen.body.output_config as { effort?: unknown }).effort, i < 3 ? 'high' : 'medium');
     assert.equal((seen.body.output_config as { format?: { type?: unknown } }).format?.type, 'json_schema');
     assert.equal('fallbacks' in seen.body || 'betas' in seen.body || 'tool_choice' in seen.body, false);
     assert.equal(seen.headers['anthropic-beta'], undefined);
@@ -322,6 +323,9 @@ test('the owner names where the key is kept and agrees to who pays; a reference 
   assert.deepEqual(view.executor && { ...view.executor, chosenAt: '', chosenBy: '' }, {
     executor: 'model-api',
     model: 'claude-opus-5-5',
+    planningModel: null,
+    lighterWork: false,
+    attemptsNamed: true,
     billingSource: d.billing,
     credential: CREDENTIAL,
     budget: { maxTokens: 50000, maxAttempts: 2 },
