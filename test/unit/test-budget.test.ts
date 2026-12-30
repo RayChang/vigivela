@@ -281,15 +281,17 @@ test('the measured times go to Bun in milliseconds, so that it starts the slow f
   });
 });
 
-test.skipIf(process.platform !== 'linux')('a process is left behind once the directory of its test is gone, and not before', () => {
+test.skipIf(process.platform !== 'linux')('a process is left behind once the directory of its test is gone, and not before', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'vgv-left-'));
   dirs.push(dir);
-  const child = spawn('sleep', ['60'], { cwd: dir, stdio: 'ignore' });
+  const child = spawn('sh', ['-c', 'echo ready; read end'], { cwd: dir, stdio: ['pipe', 'pipe', 'ignore'] });
   try {
+    // Until it runs its own program, it has the name of this one.
+    await new Promise((resolve) => child.stdout.once('data', resolve));
     const found = () => leftBehind().filter((one) => one.pid === child.pid).map((one) => one.command);
     expect(found()).toEqual([]);
     rmSync(dir, { recursive: true });
-    expect(found()).toEqual(['sleep 60']);
+    expect(found()).toEqual(['sh -c echo ready; read end']);
   } finally {
     child.kill('SIGKILL');
   }
