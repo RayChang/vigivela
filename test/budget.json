@@ -176,11 +176,6 @@
           "measured": 20.33,
           "ceiling": 30.5
         },
-        "test/integration/drill-other-models.test.ts": {
-          "measured": 6,
-          "ceiling": 11,
-          "reason": "the drill of the lighter model also covers the stronger one now: five more orders in its two projects, with no new service and no fixed wait (about 6 s alone, 3.7 s before)"
-        },
         "test/integration/drill-limit-roles.test.ts": {
           "measured": 5.2,
           "ceiling": 10.2
@@ -229,6 +224,11 @@
         "test/integration/drill-order-request.test.ts": {
           "measured": 13.53,
           "ceiling": 20.3
+        },
+        "test/integration/drill-other-models.test.ts": {
+          "measured": 6,
+          "ceiling": 11,
+          "reason": "the drill of the lighter model also covers the stronger one now: five more orders in its two projects, with no new service and no fixed wait (about 6 s alone, 3.7 s before)"
         },
         "test/integration/drill-outside-check.test.ts": {
           "measured": 8.5,
@@ -1027,6 +1027,10 @@
         "test/integration/drill-order-request.test.ts": {
           "measured": 21.81,
           "ceiling": 32.8
+        },
+        "test/integration/drill-other-models.test.ts": {
+          "measured": 9.79,
+          "ceiling": 14.7
         },
         "test/integration/drill-outside-check.test.ts": {
           "measured": 14.32,

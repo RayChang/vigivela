@@ -495,7 +495,7 @@ test('criterion 5 (scripted executor): the evaluator reviews the draft and the w
   ]);
   // A model is named for the planning, so that each call is seen to go to the one it is meant for. The first answer of an
   // order's intake is left unapplied once, as a service that stopped between record and event would leave it.
-  const d = await setup({ ...executorScript, model: 'usual', planning: 'planner' }, { VIGIVELA_TEST_FAULT: 'intake_apply_error,errors_once' });
+  const d = await setup({ ...executorScript, model: 'usual', planning: 'planner' }, { VIGIVELA_TEST_FAULT: 'intake_apply_error,errors_once', VIGIVELA_TEST_TIMES: 'second_try_ms=200' });
   await acceptBasic(d);
   const orderId = await submit(d, 'Basic flow: write the result');
 

@@ -19,7 +19,7 @@ Asked for by the user on 2026-12-30 ("開始設計各步驟用不同模型"). Th
 - [x] Changed at the user's word the same day: all levels up to `max` before another model ("「中等 → 高 → 超高 -> MAX -> Ultra」 最後才換模型", then "那最高就只到 MAX")
 - [x] The verifier on that change: FAIL, six findings (below); five worked in, one is the user's to decide
 - [x] The user's word: a sixth attempt, so that the resolver is still asked, 2026-12-30 ("好改六次")
-- [ ] Enter them slice by slice with the code
+- [x] Enter them slice by slice with the code
 - [x] `feature/worker-makes-files` is on `develop` (0.8.4, 2026-12-30): this branch rebased on it, the 13 sentences found again, the design looked at against it (the page on a Mac is new)
 - [x] A post the user pointed to, read with its sources (design, "Figures of the maker"): the advisor is not taken
 - [x] The user's word on the two doubts there: `high` for the stronger model after `max`, and for the lighter model's one try ("可以，兩點都改成高，照分工表開始動工")
@@ -28,7 +28,7 @@ Asked for by the user on 2026-12-30 ("開始設計各步驟用不同模型"). Th
 - [x] Slice 2, a model for the planning: built by a `dispatch-implementer`, 2026-12-30
 - [x] Slice 3, more effort first: built by a `dispatch-implementer`, 2026-12-30
 - [x] Slice 4, clear orders by a lighter model: built by the main session, 2026-12-31
-- [ ] Slice 5, the stronger model
+- [x] Slice 5, the stronger model: built by a `dispatch-implementer`, 2026-12-31; the verifier's third look: PASS on `d364707`
 - [ ] Both whole suites, once, after the last slice; the budgets of the test files
 - [ ] The number of the version: the specification says 0.9.0 until the user has named one
 
@@ -189,6 +189,7 @@ The switch `--stronger-work` (`strongerWork`): large orders, and orders that sti
 - **Verifier: FAIL, eight findings; seven worked in, one written down.** Who works a large order was told wrongly where no model is named and the planning has one of its own (the usual model does the first attempt there), after the owner named the strongest model in the middle, and of a closed order after the switch was changed: it is one pure function of the facts now (`whoWorksLarge`), with a reason of its own for a usual model nobody named (`unnamed`). "It does not get to a stronger model" was false for large orders. A stronger call that was refused after it had used tokens counted as work, so that a person was asked about every later result of that order; it counts only where it wrote a file. `init --use-default-executor` keeps the project's switch and says now that Fable can be billed beyond the plan.
 - **Said with a reserve:** whether a Codex account has a model above the usual one is only seen at the first attempt, since the status is read without asking the agent. Until then it says "where your account has one" (`if_offered`).
 - **The verifier again: FAIL with one narrow case,** a wrong reason for a closed order after the project went to no agent at all; put right. What a refused call wrote (`leftTheirWork`) it found sound for both ways of writing.
+- **The first whole run, on both machines: every test passed, the time budget was red.** `drill-basic-policy-roles` took 47.7 s against 30.2: its new part raises one error on purpose per order, and the service waited its five seconds before the second try, five times. `second_try_ms=200` was there for that; 17.6 s now.
 - **A test that failed now and then, also before this branch:** `service.test.ts`, "concurrent clients autostart one service" (2 of 6 times alone, 3 of 6 at the parent commit). The test took the service's lock at once after the stop, while the service that ended could still hold it. It waits for the lock now; 8 of 8 times green. The product tried again already.
 - **One look at the accept gate:** in `auto` it is shown by `drill-judge` (the evaluator passed its trial there), in shadow by the drill of the other models.
 
