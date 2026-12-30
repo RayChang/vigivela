@@ -35,7 +35,7 @@ import { randomBytes } from 'node:crypto';
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { cloned, MAC_CLOSED_DIRS, MAC_MKTEMP, MAC_OTHERS, MAC_PROGRAM_DIRS, MAC_ROOM_SYSTEM, macRoomProfile, macRoomRules, freePorts, namespaceFilter, WITH_FILTER } from './command-room.ts';
+import { cloned, MAC_CLOSED_DIRS, MAC_MKTEMP, MAC_OTHERS, MAC_PROGRAM_DIRS, MAC_ROOM_SYSTEM, macRoomProfile, macRoomRules, freePorts, type FreePorts, namespaceFilter, WITH_FILTER } from './command-room.ts';
 import { findProgram, installRemedy, isExecutableFile, keptFrom, LINUX_PROGRAM_DIRS, realPath, samePath, socketsBelow, SYSTEM_DIRS, unavailableWall, walledEnvironment, WallRefusal, within, writeApart, type Wall, type WallNeeds, type WallView } from './wall.ts';
 
 export interface SandboxRuntimeConfigForWall {
@@ -956,14 +956,16 @@ function macWallOf(options: MacOptions): Wall {
       const custom: Partial<SandboxRuntimeConfig> = {
         filesystem: room ? { default: 'allow', denyRead: [], allowWrite: [], denyWrite: [] } : srtFilesystem(read, writes),
       };
-      let ports: number[] = [];
+      let ports: FreePorts = { all: [], tcp: [] };
       let parts;
       try {
         const built = await SandboxManager.wrapWithSandboxArgv(MAC_REAPER, '/bin/sh', custom, undefined, source, { commandId });
         parts = macCommandParts(built.argv, MAC_REAPER);
         if (room) {
           parts = { ...parts, profile: macRoomProfile(parts.profile) };
-          ports = (await freePorts(options.randomPorts && needs?.ports !== false)).filter((port) => port !== proxyPort && port !== socksPort);
+          const found = await freePorts(options.randomPorts && needs?.ports !== false);
+          const notOurs = (port: number): boolean => port !== proxyPort && port !== socksPort;
+          ports = { all: found.all.filter(notOurs), tcp: found.tcp.filter(notOurs) };
           if (/^\/private\/tmp\/srt-[A-Za-z0-9]{6}$/.test(parts.assignments.TMPDIR ?? '')) runtimeDir = parts.assignments.TMPDIR;
         }
       } catch (error) {

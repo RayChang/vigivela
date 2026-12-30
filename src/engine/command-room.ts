@@ -19,6 +19,7 @@ import { dlopen, FFIType, ptr } from 'bun:ffi';
 import { spawn } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
+import { networkInterfaces } from 'node:os';
 import { join, relative } from 'node:path';
 import { WallRefusal, within } from './wall.ts';
 
@@ -71,7 +72,7 @@ const RENDEZVOUS = ['org.chromium.Chromium', 'com.google.chrome.for.testing', 'c
 
 // The ports a project's servers are usually given. Those in use when a run starts
 // are another program's and are left out, as are those of the system's own choice
-// (49152 to 65535) that are in use. A Mac has one `localhost` for all, and "all but
+// (49152 to 65535) on which one listens. A Mac has one `localhost` for all, and "all but
 // these" does not hold there: it let about half of the refused ports through
 // (tasks/2026-12-30-worker-makes-files/trials/parity-on-a-mac.md).
 const USUAL_PORTS: readonly (readonly [number, number])[] = [
@@ -82,6 +83,14 @@ const USUAL_PORTS: readonly (readonly [number, number])[] = [
 const FREE_FROM = 49_152;
 // One rule with all of them does not compile.
 const PORTS_IN_A_RULE = 1000;
+
+export interface FreePorts {
+  // Nobody has them.
+  all: number[];
+  // Of the system's own choice: others have them, but no server of TCP does. The system gives them to a new server
+  // all the same, about one in 200 on a Mac at work (2026-12-30). For TCP alone: a datagram would reach its owner.
+  tcp: number[];
+}
 
 const asked = (random: boolean): number[] => [...USUAL_PORTS, ...(random ? [[FREE_FROM, 65_535] as const] : [])].flatMap(([from, to]) => Array.from({ length: to - from + 1 }, (_, i) => from + i));
 
@@ -94,32 +103,50 @@ const AT_A_TIME = 500;
 // The ports that no program of any user has, found by taking each for a moment: nothing listens on it then, and nobody
 // is contacted. The lists of the system do not serve: `netstat` started by a compiled program, which this service is,
 // leaves out every TCP and UDP port, and says nothing of it (seen on macOS 27.2.1, 2026-12-30).
-export async function freePorts(random = true): Promise<number[]> {
+export async function freePorts(random = true): Promise<FreePorts> {
   const { symbols: c, close } = dlopen('/usr/lib/libSystem.B.dylib', {
     socket: { args: [FFIType.i32, FFIType.i32, FFIType.i32], returns: FFIType.i32 },
     bind: { args: [FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
+    setsockopt: { args: [FFIType.i32, FFIType.i32, FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
+    inet_pton: { args: [FFIType.i32, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
     close: { args: [FFIType.i32], returns: FFIType.i32 },
   });
-  const isFree = (port: number): boolean =>
-    KINDS.every(([family, type, size]) => {
-      const address = new Uint8Array(size);
-      address.set([size, family, port >> 8, port & 255]);
-      const socket = c.socket(family, type, 0);
-      if (socket < 0) return false;
-      const bound = c.bind(socket, ptr(address), size) === 0;
-      c.close(socket);
-      return bound;
-    });
-  const free: number[] = [];
+  const taken = (port: number, address: Uint8Array, type: number, shared: boolean): boolean => {
+    address.set([address.length, address[1] ?? 0, port >> 8, port & 255]);
+    const socket = c.socket(address[1] ?? 0, type, 0);
+    if (socket < 0) return false;
+    // SO_REUSEADDR of SOL_SOCKET.
+    const bound = (!shared || c.setsockopt(socket, 0xffff, 4, ptr(new Int32Array([1])), 4) === 0) && c.bind(socket, ptr(address), address.length) === 0;
+    c.close(socket);
+    return bound;
+  };
+  const isFree = (port: number): boolean => KINDS.every(([family, type, size]) => taken(port, Uint8Array.of(size, family, ...new Uint8Array(size - 2)), type, false));
+  // Taken to be shared, a port is refused only where a socket without a peer, such as a server's, has the very same
+  // address: so every address of this machine is asked, since "localhost" in a rule means all of them. One that cannot
+  // be read, or taken for another reason, keeps these ports closed.
+  let readable = true;
+  const interfaces = Object.values(networkInterfaces()).flatMap((all) => all ?? []);
+  const addresses = [{ address: '0.0.0.0' }, { address: '::' }, ...interfaces].map((one) => {
+    const text = one.address;
+    const [family, size, at] = text.includes(':') ? ([30, 28, 8] as const) : ([2, 16, 4] as const);
+    const address = Uint8Array.of(size, family, ...new Uint8Array(size - 2));
+    if (c.inet_pton(family, ptr(Buffer.from(`${text.split('%')[0]}\0`)), ptr(address, at)) !== 1) readable = false;
+    // The interface an address of the link belongs to.
+    if ('scopeid' in one && one.scopeid) new DataView(address.buffer).setUint32(24, one.scopeid, true);
+    return address;
+  });
+  const hasNoServer = (port: number): boolean => readable && addresses.every((address) => taken(port, address, 1, true));
+  const free: FreePorts = { all: [], tcp: [] };
   try {
     for (const [i, port] of asked(random).entries()) {
       if (i > 0 && i % AT_A_TIME === 0) await new Promise((resolve) => setImmediate(resolve));
-      if (isFree(port)) free.push(port);
+      if (isFree(port)) free.all.push(port);
+      else if (port >= FREE_FROM && hasNoServer(port)) free.tcp.push(port);
     }
   } finally {
     close();
   }
-  if (free.length === 0) throw new WallRefusal('No process was started: no free port could be found on this machine.');
+  if (free.all.length === 0) throw new WallRefusal('No process was started: no free port could be found on this machine.');
   return free;
 }
 
@@ -147,7 +174,7 @@ export interface MacRoom {
   shown: readonly string[];
   written: readonly string[];
   services: readonly string[];
-  ports: readonly number[];
+  ports: FreePorts;
 }
 
 // What closes the room, after the runtime's rules. In a profile the last rule for an
@@ -161,7 +188,8 @@ export function macRoomRules(room: MacRoom, ops: { read: string; write: string; 
   const subpaths = (paths: readonly string[]): string => paths.map((path) => `(subpath ${quoted(path)})`).join(' ');
   const but = (paths: readonly string[]): string => paths.map((path) => `(require-not (subpath ${quoted(path)}))`).join(' ');
   const literals = [...leading].map((path) => `(literal ${quoted(path)})`);
-  const ports = Array.from({ length: Math.ceil(room.ports.length / PORTS_IN_A_RULE) }, (_, i) => room.ports.slice(i * PORTS_IN_A_RULE, (i + 1) * PORTS_IN_A_RULE));
+  const reached = (ports: readonly number[], by: 'ip' | 'tcp'): string[] =>
+    Array.from({ length: Math.ceil(ports.length / PORTS_IN_A_RULE) }, (_, i) => ports.slice(i * PORTS_IN_A_RULE, (i + 1) * PORTS_IN_A_RULE)).map((some) => `(allow network-outbound ${some.map((port) => `(remote ${by} "localhost:${port}")`).join(' ')})`);
   // A terminal of its own, which the system marks for the sandbox that asked for it.
   const terminals = '(regex #"^/dev/ttys[0-9]+$")';
   const ownTerminal = `(require-all ${terminals} (extension "com.apple.sandbox.pty"))`;
@@ -194,7 +222,8 @@ export function macRoomRules(room: MacRoom, ops: { read: string; write: string; 
     // The network: servers of its own on `localhost`, reached by the ports that are nobody else's, and socket files where it may write.
     '(allow network-bind (local ip "localhost:*"))',
     '(allow network-inbound (local ip "localhost:*"))',
-    ...ports.map((some) => `(allow network-outbound ${some.map((port) => `(remote ip "localhost:${port}")`).join(' ')})`),
+    ...reached(room.ports.all, 'ip'),
+    ...reached(room.ports.tcp, 'tcp'),
     '(allow system-socket (socket-domain AF_UNIX))',
     ...room.written.flatMap((path) => [`(allow network-bind (local unix-socket (subpath ${quoted(path)})))`, `(allow network-outbound (remote unix-socket (subpath ${quoted(path)})))`]),
     '',

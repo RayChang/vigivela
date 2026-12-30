@@ -5,8 +5,10 @@ import { SandboxManager } from '@anthropic-ai/sandbox-runtime';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { createSocket } from 'node:dgram';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { createServer, type Server } from 'node:net';
+import { connect, createServer, type Server, type Socket } from 'node:net';
+import { networkInterfaces } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { sandboxRuntimeWall } from '../../src/engine/sandbox-runtime.ts';
 import { toolLogins } from '../../src/engine/tool-dirs.ts';
@@ -55,6 +57,8 @@ function ended(walled: Pick<WalledCommand, 'argv' | 'cwd' | 'env'>): Promise<{ c
 async function printed(r: Room, script: string, args: string[] = []): Promise<unknown> {
   const walled = await r.wall.wrap([process.execPath, script, ...args], { root: r.project, source: r.project, writable: false }, { PATH: process.env.PATH }, { hosts: [], command: true });
   try {
+    // A Mac's rules name every port that is free. All arguments and variables of a process may be 1 MB there.
+    assert.ok(walled.argv.join(' ').length < 50_000 + args.join(' ').length);
     const ran = await ended(walled);
     assert.equal(ran.code, 0, ran.err || ran.out);
     return JSON.parse(ran.out);
@@ -77,10 +81,6 @@ test('what the tests of a project do in the owner\'s terminal they do behind the
     const outside = spawnSync(process.execPath, ['ordinary.mjs'], { cwd: r.project, env: { PATH: process.env.PATH, HOME: r.home, TMPDIR: r.base }, encoding: 'utf8', timeout: 60_000 });
     const expected = JSON.parse(outside.stdout) as Record<string, unknown>;
     assert.ok(Object.values(expected).every((v) => v === true), outside.stdout);
-    // A Mac's rules name every port that is free. All arguments and variables of a process may be 1 MB there.
-    const start = await r.wall.wrap(['true'], { root: r.project, source: r.project, writable: false }, {}, { hosts: [], command: true });
-    start.release();
-    assert.ok(start.argv.join(' ').length < 50_000);
     assert.deepEqual(await printed(r, 'ordinary.mjs'), expected);
   } finally {
     await r.wall.close();
@@ -114,6 +114,52 @@ test('a harmful command of a project reaches nothing of the owner\'s', async () 
     assert.equal(readFileSync(join(r.tools, 'tool'), 'utf8'), '#!/bin/sh\necho a tool\n');
     assert.equal(outsider.exitCode ?? outsider.signalCode, null, 'the process outside still runs');
   } finally {
+    await r.wall.close();
+  }
+}, 90_000);
+
+// A Mac has one `localhost` for all, and gives a new server ports that a connection or a datagram socket of another
+// program has: about one server in 200 on a Mac at work (2026-12-30).
+test.skipIf(!MAC)('a server of the command may get a port that others use for a connection or for datagrams only; no server of theirs is reached, on whatever address', async () => {
+  const r = await room();
+  const linked: Socket[] = [];
+  const datagrams = createSocket('udp4');
+  try {
+    const at = (host: string | undefined, ipv6Only = false): Promise<number> =>
+      new Promise((resolve, reject) => {
+        const server = createServer((socket) => void socket.on('error', () => {}).write('reached'));
+        servers.push(server);
+        server.once('error', reject);
+        server.listen({ port: 0, ipv6Only, ...(host === undefined ? {} : { host }) }, () => resolve((server.address() as { port: number }).port));
+      });
+    const nets = Object.values(networkInterfaces()).flatMap((all) => all ?? []).filter((n) => !n.internal && !n.address.startsWith('fe80'));
+    const network = [nets.find((n) => n.family === 'IPv4'), nets.find((n) => n.family === 'IPv6')].flatMap((n) => (n ? [n.address] : []));
+    const served: [host: string, port: number][] = [['127.0.0.1', await at(undefined)], ['127.0.0.1', await at('0.0.0.0')], ['::1', await at('::', true)]];
+    for (const host of ['127.0.0.1', '::1', ...network]) served.push([host, await at(host)]);
+    // A connection to each of them: the port on its other side is no server's, that of the server stays one.
+    const free: number[] = [];
+    for (const [host, port] of served) {
+      const socket = connect(port, host);
+      linked.push(socket);
+      await new Promise((resolve, reject) => void socket.once('data', resolve).once('error', reject));
+      free.push(socket.localPort ?? 0);
+    }
+    let received = 0;
+    datagrams.on('message', () => void (received += 1));
+    await new Promise<void>((resolve) => datagrams.bind(0, '127.0.0.1', resolve));
+    free.push(datagrams.address().port);
+    writeFileSync(join(r.project, 'ports.mjs'), `import { createServer, connect } from 'node:net'; import { createSocket } from 'node:dgram';
+      const [free, served, datagrams] = JSON.parse(process.argv[2]);
+      const asked = (port, host) => new Promise((done) => { const s = connect(port, host); s.on('data', () => { s.destroy(); done('reached'); }); s.on('error', () => done('refused')); });
+      const own = []; for (const port of free) own.push(await new Promise((done) => { const s = createServer((c) => c.end('mine')); s.on('error', (e) => done(e.code)); s.listen(port, async () => { const said = await asked(port, '127.0.0.1'); s.close(); done(said); }); }));
+      const others = []; for (const [host, port] of served) others.push(await asked(port, host));
+      await new Promise((done) => { const s = createSocket('udp4'); s.on('error', done); s.send('x', datagrams, '127.0.0.1', done); });
+      console.log(JSON.stringify({ own, others })); process.exit(0);`);
+    assert.deepEqual(await printed(r, 'ports.mjs', [JSON.stringify([free, served, datagrams.address().port])]), { own: free.map(() => 'reached'), others: served.map(() => 'refused') });
+    assert.equal(received, 0);
+  } finally {
+    datagrams.close();
+    for (const socket of linked) socket.destroy();
     await r.wall.close();
   }
 }, 90_000);
