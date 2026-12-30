@@ -62,6 +62,7 @@ import {
   type PageMethod,
   type RpcMethod,
 } from '../core/protocol.ts';
+import { browserHere } from '../engine/browser.ts';
 import { Engine, FAULTS, type Fault } from '../engine/engine.ts';
 import type { RulesSource } from '../engine/ladder.ts';
 import { toolLogins } from '../engine/tool-dirs.ts';
@@ -876,7 +877,7 @@ export async function startService(paths: VigivelaPaths, log: Logger): Promise<R
   let faults = new Set<Fault>();
   try {
     faults = loadFaults(log);
-    engine = new Engine({ db, codexTurns, executors: executors.source, log, now, faults, errors: keeper, readCredential, workBase: join(paths.stateDir, 'work'), canaryBase: join(paths.stateDir, 'canaries'), wall, hidden, rules: rulesFrom(db), claudeLogin: () => (login.ok ? checkClaudeLogin(process.env, paths) : login) });
+    engine = new Engine({ db, codexTurns, executors: executors.source, log, now, faults, errors: keeper, readCredential, workBase: join(paths.stateDir, 'work'), canaryBase: join(paths.stateDir, 'canaries'), wall, browser: () => browserHere(process.env, homedir()), hidden, rules: rulesFrom(db), claudeLogin: () => (login.ok ? checkClaudeLogin(process.env, paths) : login) });
     // Before the socket takes requests, so no decision can start a step while
     // a process a crashed service left running is still being stopped.
     // A test-only view of the turns: each change is written to the named file as one line.

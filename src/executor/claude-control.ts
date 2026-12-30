@@ -1,25 +1,48 @@
-// The one tool Claude Code is given by the service: `run_check`, served over the program's own standard input and output
-// (its control protocol, a server of the type `sdk`), so that no wall gets an opening. The way is documented as a part of
-// the Agent SDK only: whether the program took the tool is read from the first line of its stream, and where it did not,
+// The tools Claude Code is given by the service: `run_check` for a worker, those of the browser for an evaluator. They are
+// served over the program's own standard input and output (its control protocol, a server of the type `sdk`), so that no
+// wall gets an opening. The way is documented as a part of
+// the Agent SDK only: whether the program took the tools is read from the first line of its stream, and where it did not,
 // the work goes on without it.
 import { VERSION } from '../core/version.ts';
 import type { RunnableChecks } from './adapter.ts';
 import { isRecord, RUN_CHECK, RUN_CHECK_DESCRIPTION, runCheckSchema, runResultText } from './brief.ts';
+import { PAGE_TOOLS, type UsePage } from './page-tools.ts';
 import type { RoleRun } from './roles.ts';
 
 const SERVER = 'vigivela';
-// How the program names it to its agent, and in the list of its tools.
-export const RUN_CHECK_TOOL = `mcp__${SERVER}__${RUN_CHECK}`;
+// How the program names a tool to its agent, and in the list of its tools.
+const named = (tool: string): string => `mcp__${SERVER}__${tool}`;
+export const RUN_CHECK_TOOL = named(RUN_CHECK);
 
-// What the program is started with for it.
-export const CONTROL_OPTIONS: readonly string[] = [
+export interface ServedTool {
+  name: string;
+  description: string;
+  inputSchema: object;
+  // What it throws is told to the agent, as it is said.
+  call(args: Record<string, unknown>): Promise<{ text: string; picture?: { data: string; type: string } | null; failed?: boolean }>;
+}
+
+export const checkTool = (checks: RunnableChecks, run: (name: string) => Promise<RoleRun>): ServedTool => ({
+  name: RUN_CHECK,
+  description: RUN_CHECK_DESCRIPTION,
+  inputSchema: runCheckSchema(checks),
+  call: async ({ name }) => {
+    if (typeof name !== 'string') throw new Error(`Give the "name" of one check.`);
+    return { text: runResultText(await run(name)) };
+  },
+});
+
+export const pageTools = (use: UsePage): ServedTool[] => PAGE_TOOLS.map((tool) => ({ ...tool, call: (args) => use(tool.name, args) }));
+
+// What the program is started with for them.
+export const controlOptions = (tools: readonly ServedTool[]): string[] => [
   '--input-format',
   'stream-json',
   '--strict-mcp-config',
   '--mcp-config',
   JSON.stringify({ mcpServers: { [SERVER]: { type: 'sdk', name: SERVER } } }),
   '--allowedTools',
-  RUN_CHECK_TOOL,
+  tools.map((tool) => named(tool.name)).join(','),
 ];
 
 // How long the program waits for a tool, in milliseconds.
@@ -35,26 +58,27 @@ export function openingLines(prompt: string): string {
   );
 }
 
-// Whether the first line of the program's stream names the tool; null for any other line.
-export function toolTaken(message: Record<string, unknown>): boolean | null {
+// Whether the first line of the program's stream names the tools; null for any other line.
+export function toolsTaken(message: Record<string, unknown>, tools: readonly ServedTool[]): boolean | null {
   if (message.type !== 'system' || message.subtype !== 'init') return null;
-  return Array.isArray(message.tools) && message.tools.includes(RUN_CHECK_TOOL);
+  const has = message.tools;
+  return Array.isArray(has) && tools.every((tool) => has.includes(named(tool.name)));
 }
 
 // The answer to a request of the program, as the text to write; null for a line that asks nothing. What the program asks
-// for besides the tool is refused: it was offered nothing else.
-export async function answerTo(message: Record<string, unknown>, checks: RunnableChecks, run: (name: string) => Promise<RoleRun>): Promise<string | null> {
+// for besides the tools is refused: it was offered nothing else.
+export async function answerTo(message: Record<string, unknown>, tools: readonly ServedTool[]): Promise<string | null> {
   if (message.type !== 'control_request' || typeof message.request_id !== 'string') return null;
   const requestId = message.request_id;
   const request = isRecord(message.request) ? message.request : {};
   if (request.subtype !== 'mcp_message' || request.server_name !== SERVER || !isRecord(request.message)) {
-    return line({ type: 'control_response', response: { subtype: 'error', request_id: requestId, error: 'Vigivela serves nothing but its own tool.' } });
+    return line({ type: 'control_response', response: { subtype: 'error', request_id: requestId, error: 'Vigivela serves nothing but its own tools.' } });
   }
-  const reply = await served(request.message, checks, run);
+  const reply = await served(request.message, tools);
   return line({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response: { mcp_response: reply } } });
 }
 
-async function served(message: Record<string, unknown>, checks: RunnableChecks, run: (name: string) => Promise<RoleRun>): Promise<object> {
+async function served(message: Record<string, unknown>, tools: readonly ServedTool[]): Promise<object> {
   // A notification has no id, and wants no answer beyond that it came.
   const reply = (body: object): object => ({ jsonrpc: '2.0', ...(message.id === undefined ? {} : { id: message.id }), ...body });
   const params = isRecord(message.params) ? message.params : {};
@@ -62,13 +86,15 @@ async function served(message: Record<string, unknown>, checks: RunnableChecks, 
     case 'initialize':
       return reply({ result: { protocolVersion: params.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: SERVER, version: VERSION } } });
     case 'tools/list':
-      return reply({ result: { tools: [{ name: RUN_CHECK, description: RUN_CHECK_DESCRIPTION, inputSchema: runCheckSchema(checks) }] } });
+      return reply({ result: { tools: tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) } });
     case 'tools/call': {
-      const told = (text: string, isError: boolean): object => reply({ result: { content: [{ type: 'text', text }], ...(isError ? { isError } : {}) } });
-      const name = isRecord(params.arguments) ? params.arguments.name : undefined;
-      if (params.name !== RUN_CHECK || typeof name !== 'string') return told(`The only tool is ${RUN_CHECK}; give the "name" of one check.`, true);
+      const told = (text: string, isError: boolean, picture?: { data: string; type: string } | null): object =>
+        reply({ result: { content: [{ type: 'text', text }, ...(picture ? [{ type: 'image', data: picture.data, mimeType: picture.type }] : [])], ...(isError ? { isError } : {}) } });
+      const tool = tools.find((t) => t.name === params.name);
+      if (tool === undefined) return told(`There is no such tool. There ${tools.length === 1 ? 'is' : 'are'}: ${tools.map((t) => t.name).join(', ')}.`, true);
       try {
-        return told(runResultText(await run(name)), false);
+        const { text, failed, picture } = await tool.call(isRecord(params.arguments) ? params.arguments : {});
+        return told(text, failed === true, picture);
       } catch (error) {
         return told((error as Error).message, true);
       }

@@ -70,12 +70,15 @@
 //   negotiate: { "respond": "agree", "procedures"?: [{ "criterionId", "procedure" }], "needsPerson"?: [{ "criterionId", "reason" }] }
 //              { "respond": "object", "objections": [{ "field", "mustSay" }] }
 //   judge:     { "respond": "verdicts", "run"?: [[argv...], ...], "read"?: [path, ...],
-//                "verdicts": [{ "criterionId", "verdict", "cite"?: true | [runId, ...], "note"? }] }
+//                "verdicts": [{ "criterionId", "verdict", "cite"?: true | [runId, ...], "how"?, "note"? }] }
 //                             -- "run": commands run through the service first; a verdict with
 //                                "cite": true cites every run made, one with a list cites those
 //                                IDs as written, any other cites none. What the tools returned
 //                                is added to each note.
 //                "findings"?: [{ "criterionId", "path", "what", "before"? }]
+//                "page"?: [[tool, args], ...]
+//                             -- steps on the project's page in the browser; an argument "uid of: <text>" is the uid in the
+//                                line of the last answer that holds the text. The run they are counts as one that was made.
 //   arbitrate: { "respond": "decision", "verdict", "rules"?: [text], "reason"? }
 //   resolve:   { "respond": "approach", "approach", "evidence"?, "read"?: [path, ...] }
 //              { "respond": "change", "proposal": WorkOrderProposal, "reason" }
@@ -471,6 +474,26 @@ export class ScriptedExecutor implements ExecutorAdapter {
         }
       }
     }
+    if (Array.isArray(step.page)) {
+      let last = '';
+      for (const asked of step.page) {
+        if (!Array.isArray(asked)) continue;
+        const name = String(asked[0]);
+        const args = Object.fromEntries(Object.entries(isRecord(asked[1]) ? asked[1] : {}).map(([key, value]) => {
+          const of = typeof value === 'string' && value.startsWith('uid of: ') ? value.slice(8) : null;
+          return [key, of === null ? value : (/uid=(\S+)/.exec(last.split('\n').find((line) => line.includes(of)) ?? '')?.[1] ?? value)];
+        }));
+        try {
+          const answer = await (tools.page?.(name, args) ?? Promise.reject(new Error('this role has no page')));
+          last = answer.text;
+          const run = /\brun (run_\w+)/.exec(answer.text)?.[1];
+          if (run !== undefined && !ran.includes(run)) ran.push(run);
+          seen.push(`page ${name}: ${answer.text.trim()}`);
+        } catch (error) {
+          seen.push(`no page ${name}: ${(error as Error).message}`);
+        }
+      }
+    }
     if (Array.isArray(step.read)) {
       for (const path of step.read) {
         try {
@@ -534,7 +557,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
           verdicts: list(step.verdicts).map((v) => {
             if (!isRecord(v)) return v;
             const cite = v.cite === true ? ran : Array.isArray(v.cite) ? v.cite.map(String) : [];
-            return { criterionId: v.criterionId, verdict: v.verdict, runs: cite, note: [typeof v.note === 'string' ? v.note : 'Judged by the script.', ...seen].join(' | ') };
+            return { criterionId: v.criterionId, verdict: v.verdict, runs: cite, ...(v.how === undefined ? {} : { how: v.how }), note: [typeof v.note === 'string' ? v.note : 'Judged by the script.', ...seen].join(' | ') };
           }),
           ...(step.findings === undefined ? {} : { findings: step.findings }),
           usage,

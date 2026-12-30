@@ -17,6 +17,11 @@ declare module '*.md' {
   const text: string;
   export default text;
 }
+// What drives the browser of the evaluator, as scripts/build.ts packs it.
+declare module '*/dist/browser/chrome-devtools-mcp.tgz' {
+  const path: string;
+  export default path;
+}
 // The page the service serves, as scripts/build.ts makes it before the program.
 declare module '*/dist/web/page.js' {
   const path: string;

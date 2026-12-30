@@ -60,6 +60,7 @@ import {
   type WorkOrderProposal,
 } from './adapter.ts';
 import { readUsageFacts } from './usage-facts.ts';
+import type { UsePage } from './page-tools.ts';
 
 export const ROLE_PURPOSES = ['negotiate', 'judge', 'arbitrate', 'resolve'] as const;
 export type RolePurpose = (typeof ROLE_PURPOSES)[number];
@@ -100,6 +101,8 @@ export interface NegotiateRequest extends RoleRequestBase {
   draft: WorkOrder;
   context: ContextDocument[];
   checks: OfferedCheck[];
+  // At the judgment the project's page can be opened in a browser. Absent where it cannot.
+  page?: true;
   // Which round of the negotiation this is, and how many the rules allow.
   round: number;
   rounds: number;
@@ -163,6 +166,8 @@ export interface JudgeRequest extends RoleRequestBase {
   evidence: CriterionReview[];
   // Whether the owner's rules let the evaluator run commands on the candidate.
   mayRun: boolean;
+  // The project's page can be opened in a browser (`JudgeTools.page`). Absent where it cannot.
+  page?: true;
   context: ContextDocument[];
   // The answers on record to the questions the worker asked during the work,
   // oldest first. A question is the worker's wording and is not in the request.
@@ -358,6 +363,9 @@ export interface JudgeTools extends RoleTools {
   // run; a `pass` counts only when it cites one. Throws where the owner's
   // rules do not let the evaluator run commands.
   run(argv: readonly string[], options?: { criterionId?: string; timeoutSeconds?: number }): Promise<RoleRun>;
+  // One step on the project's page in a browser behind the wall; the first starts both. All steps of the call are one run,
+  // whose ID the first answer tells. Present where the request says `page`.
+  page?: UsePage;
 }
 
 // The arbiter reads nothing and runs nothing: it has its request. A process of

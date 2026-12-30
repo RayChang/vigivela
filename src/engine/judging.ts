@@ -57,6 +57,7 @@ export interface JudgeInput {
   // The results of the review's other criteria.
   evidence: CriterionReview[];
   mayRun: boolean;
+  page?: boolean;
   context: ContextDocument[];
   answers: JudgeAnswer[];
 }
@@ -79,6 +80,7 @@ export function judgeRequest(input: JudgeInput): JudgeRequest {
     ...(input.removed?.length ? { removed: input.removed } : {}),
     evidence: input.evidence,
     mayRun: input.mayRun,
+    ...(input.page ? { page: true as const } : {}),
     context: input.context,
     answers: input.answers.map((a) => ({ questionId: a.questionId, answer: a.answer, ...(a.answeredBy !== undefined ? { answeredBy: a.answeredBy } : {}) })),
   };

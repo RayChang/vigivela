@@ -99,7 +99,7 @@ On Linux `localhost`, `/tmp` and the processes are a wall's own already. What wa
 
 *Proposed, not agreed:* for a new feature the steps and what is to be seen are written into the order's criteria before the work starts. The worker writes the script from them and may not change them. At the review the new test has to fail on the files as they were before the order, and pass on the result.
 
-**P5a. The project has none, and the order asks for one.** *Proposed after an idea of the user's (chrome-devtools-mcp, driven by an agent); not agreed. Tried on Linux on 2026-12-30 with one small page, first by a script and then by a model.* The draft says which of two things is meant, and the owner reads it before the start:
+**P5a. The project has none, and the order asks for one.** *Proposed after an idea of the user's (chrome-devtools-mcp, driven by an agent); agreed on 2026-12-30. Tried on Linux on 2026-12-30 with one small page, first by a script and then by a model.* The draft says which of two things is meant, and the owner reads it before the start:
 
 - **To see that this result works.** The evaluator, never the one who wrote it, opens the page in a browser and goes through the agreed steps. The page's start command is asked at `init` already, and the evaluator already judges by an agreed procedure and has to name a run as its evidence; what it lacks is a browser. The evidence is what the service recorded: each step, pictures, errors of the console, requests that failed. Nothing is added to the project. This is the default.
 - **To have tests that stay.** Setting up a test tool changes the project and needs packages from the network, so it is an order of its own that the owner agrees to, and comes first.
@@ -107,6 +107,16 @@ On Linux `localhost`, `/tmp` and the processes are a wall's own already. What wa
 The first does not take the place of the second: it is a model's judgment, costs tokens each time, may differ from one time to the next, and leaves nothing that guards the next order.
 
 It needs a page. A command-line program or a service is judged by running it, as today. An app for a phone or the desktop stays with a person and is delivered as not confirmed.
+
+*As built (2026-12-30):*
+
+- **Offered when** the rules let the evaluator run commands, the project has a page (its start command is asked at `init`), none of its accepted checks is an end-to-end test, the wall is the sandbox runtime's, and a browser is found. The evaluator is told of it at the negotiation already, so that a procedure may be steps on the page. The replays of a project's known-bad results have it too, since the evaluator must not be able to tell one from an order.
+- **Where it runs.** Page, browser and chrome-devtools-mcp are one process group behind the wall of a project's command, in a copy of the result that is thrown away and without what a hidden check keeps back. They start at the evaluator's first step on the page. The service waits until the page says its address, and opens it. A page that does not start is told with its last lines; it is not tried again in that call, no run is named for it, and so no pass can rest on it.
+- **What counts.** All steps of a call are one run (`browser` in the records), whose ID the first answer tells, and which a pass has to cite as any run. The record keeps the steps with the start of what came of each, and the errors of the page's console, which the service asks for itself at the end. At most 150 steps in a call.
+- **The tools** are 15 of chrome-devtools-mcp's, as its fixed version describes them, without the parameters that write files. Claude Code gets them over its own input and output, as a worker gets `run_check`; Codex CLI through its broker; the model API as tools of the request. A picture reaches the model as a picture. A Claude Code that does not know the options is asked again without the browser.
+- **chrome-devtools-mcp is in Vigivela's own file** (2.4 MB more) and is run by Vigivela's executable, which holds a JavaScript runtime: nothing is fetched, and Node is not needed. This takes the place of what the next paragraph says of it.
+- **The browser is the machine's own**: the newest one without a window that Playwright or Puppeteer has put there; on Linux also an installed Chrome or Chromium; or the one named in `VIGIVELA_BROWSER`. A whole Chrome does not start behind the wall of a Mac. Where there is none, `doctor` says how to install one; Vigivela fetches none by itself.
+- *Not built:* pictures for the owner on the page of an order. *Not tried yet:* the whole way with a real model through Vigivela; until now the evaluator in it was a script, on both machines.
 
 *chrome-devtools-mcp, as read on 2026-12-30 (1.17.0, BSD-3-Clause):* it needs Node (20.19, 22.12, or 23 and later) and Chrome, so it cannot simply be put into Vigivela's one file; a fixed version is fetched at setup, and `doctor` names what is missing. By default it sends usage statistics to Google, asks for updates, may send addresses to the CrUX service and keeps a browser profile: all four are turned off, and the browser starts without a window. Only the tools for using a page are offered, and only the project's page can be opened (`--allowedUrlPattern`, from Chrome 149 on).
 
@@ -134,7 +144,7 @@ It needs a page. A command-line program or a service is judged by running it, as
 
 This is one easy page and eight runs. It shows that the way works, and not how often a judgment is right.
 
-*Not tried:* a harder page (a login, several pages, a fault that leaves no error in the console), a page that tries to talk the evaluator into a pass, the same without the skill, Codex CLI, a Mac; a page that needs a database or an outside service, which would need the opening of P5.
+*Not tried:* a harder page (a login, several pages, a fault that leaves no error in the console), a page that tries to talk the evaluator into a pass, the same without the skill, Codex CLI; a page that needs a database or an outside service, which would need the opening of P5.
 
 **P6. A database.** Set aside by the user's choice in P5: outside the wall the project's own command brings its database. A throwaway one behind the wall remains a later way to run such tests without the opening of P5. Never the Docker socket behind the wall: who has that has the machine.
 

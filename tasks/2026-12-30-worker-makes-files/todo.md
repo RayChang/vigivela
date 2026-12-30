@@ -28,13 +28,17 @@ Design: `design.md`. Trials: `trials/results.md`. Branch `feature/worker-makes-f
   - [x] 5.1 An accepted check with `"outside": true` runs at the review, outside the wall, after every other check has passed; no agent, no replay of a known-bad case and no trial of the evaluator can start it
   - [x] 5.2 `init`, `checks find` and the page find such tests (settings of the known tools, CI, scripts with `e2e` in the name, sub-projects), try them behind the wall first, and ask only about those that do not pass there, with no as the proposed answer; after a yes they are tried once outside. The finder was held against some twenty public projects in several languages by reading them (nothing of them was run): it now leaves out what tests a deployed site and what only gets something ready
   - [x] 5.3 "It did not run" is told apart from "it failed": where it failed twice, it is run once more on the files from before the order. It fails there too: the owner is asked, with what the output names (a port taken, a browser or a database missing). It passes there: the worker is told. A changed script, setting or named file is shown to a person before the command runs (cause `check_changed`), and their retry counts for that very change
-  - [ ] 5.4 The wording for the specification, put to the user
-  - [ ] 5.5 P5a: a browser for the evaluator where the project has no such tests
+  - [ ] 5.4 The wording for the specification, put to the user (`spec-wording-e2e.md`)
+  - [x] 5.5 P5a: a browser for the evaluator where the project has no such tests: page, browser and chrome-devtools-mcp behind one wall; for Claude Code, Codex CLI and the model API; `doctor` says what is missing
+  - [ ] 5.6 The whole way with a real model through Vigivela, on the user's word: a harder page, and one that tries to talk the evaluator into a pass
+  - [ ] 5.7 Pictures of the steps for the owner on the page of an order
 - [ ] Slices 3, 4 and 6 (see the design, "Order of work")
 
 ## Results (2026-12-30, slices 1 and 2; nothing of it is merged)
 
-**The whole suite.** Linux: 1853 pass, 26 skipped, 0 fail, 340 s, within the time budget. Mac: 1829 pass, 50 skipped, 0 fail, 129 s, the whole run within its budget. Four files (`drill-order-branch`, `drill-order-request`, `drill-series`, `repository`) and one test of `drill-find-checks` are over their own ceilings there, so `bun run test` ends red on that Mac. The code before this change (`f43cae6`), run the same way on the same day, is over at the same five, by the same seconds. Their ceilings are left as they are.
+**The whole suite with 5.1 to 5.5 and 0.8.3 merged (2026-12-30).** Linux: 1919 pass, 26 skipped, 0 fail, 355.5 s, 5 s over the ceiling of the whole run (a warning; not measured again). Mac: 1895 pass, 50 skipped, 0 fail, 130 s. It ends red there as before the change: `drill-order-branch`, `drill-series`, `repository` and the one test of `drill-find-checks` are over their own ceilings. The new files were entered in the budget after that run, and the assertion on the briefs in `model-api.test.ts` was run by itself.
+
+**The whole suite after slices 1 and 2.** Linux: 1853 pass, 26 skipped, 0 fail, 340 s, within the time budget. Mac: 1829 pass, 50 skipped, 0 fail, 129 s, the whole run within its budget. Four files (`drill-order-branch`, `drill-order-request`, `drill-series`, `repository`) and one test of `drill-find-checks` are over their own ceilings there, so `bun run test` ends red on that Mac. The code before this change (`f43cae6`), run the same way on the same day, is over at the same five, by the same seconds. Their ceilings are left as they are.
 
 **Languages, on a Mac, by the product's own wall and finder of tools, with the final rules.** Each is a small sample project.
 

@@ -40,5 +40,11 @@ for (const [name, from] of [['sans', 'geist/files/geist-latin-wght-normal'], ['m
   copyFileSync(join(root, 'node_modules/@fontsource-variable', `${from}.woff2`), join(web, `${name}.woff2`));
 }
 
+// What drives the browser of the evaluator (src/engine/browser.ts), as one file. A program compiled by Bun can run it.
+const browser = join(root, 'dist/browser');
+mkdirSync(browser, { recursive: true });
+const pack = Bun.spawnSync(['tar', '-czf', join(browser, 'chrome-devtools-mcp.tgz'), '-C', join(root, 'node_modules/chrome-devtools-mcp'), 'package.json', 'LICENSE', 'out'], { stdio: ['ignore', 'inherit', 'inherit'] });
+if (pack.exitCode !== 0) process.exit(1);
+
 const program = Bun.spawnSync([process.execPath, 'build', join(root, 'src/cli/main.ts'), '--compile', '--bytecode', '--outfile', join(root, 'dist/vigivela')], { stdio: ['ignore', 'inherit', 'inherit'] });
 process.exit(program.exitCode);

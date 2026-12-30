@@ -206,6 +206,7 @@ import { SHIPPED_DIGEST } from './shipped-cases.ts';
 import { evaluatorActor, Trials, type Evaluator, type RunAsked, type Standing } from './trials.ts';
 import { lookTwice, type Looker, type Looks } from './two-looks.ts';
 import { readChecksFile } from '../project/checks-file.ts';
+import { isE2e } from '../project/find-e2e.ts';
 import { checkEnvironment, OUTPUT_TAIL_CHARS, runCommand, type CommandResult } from './command.ts';
 import { listProjectDir, readProjectFile, replaceCopyFile, skillToOpen, ViewRefusal } from './projectview.ts';
 import { openCanonicalDescriptor, readCanonicalLink } from './view-descriptor.ts';
@@ -226,6 +227,7 @@ import { doubtfulPass, fairRuns, needsNoPorts, nextRun } from './tests-here.ts';
 import { byPlace, CLASHED, closeWithCarrier, hasJoined, heldBy, membersOf, notBegun, openLine, PUT_ON_TOP, seriesOf, standingOf, type Member } from './series.ts';
 import { foundWords, variableValues, withoutSecrets } from './secret-search.ts';
 import { knownSecrets } from './known-secrets.ts';
+import { pageTool, type PageTool } from './browser.ts';
 import { loginEnvironment, loginShell, outsideEnvironment, stopMarked } from './outside.ts';
 import { removeOrderTree, type CommitResult, type TakeResult } from './repository.ts';
 import { isMarkedForAudit, shareInTenThousandths } from './audit.ts';
@@ -263,6 +265,12 @@ interface RunRecorder {
   // `askedBy`: the worker asked for the run while it worked; absent for a review's own.
   started(run: { runId: string; criterionId: string; checkName: string; process: ProcessRecord; startedAt: string; roleCallId: string | null; argv: string[] | null; askedBy?: 'worker'; outside?: true }): void;
   ended(runId: string, outcome: CheckRunOutcome, result: CommandRun | null, at: string): void;
+}
+
+// The start command of a project's page, and the browser to open it in.
+interface PageOffered {
+  command: string;
+  browser: string;
 }
 
 // One command that an agent has the service run: what starts it, and what is recorded of it.
@@ -541,6 +549,8 @@ export interface EngineOptions {
   claudeLogin?: () => ClaudeLoginCheck;
   // Reads the token a project's requests are made with, by where the owner said it is kept. Left out, none can be named.
   readCredential?: CredentialReader;
+  // The browser of this machine that the evaluator may be given, asked before each use; null where there is none. Left out, none.
+  browser?: () => string | null;
   // Where the service's own errors are told, beside the lines of the log: the journal's keeper. Left out, nowhere.
   errors?: ServiceSink;
   // How the processes a service that is gone left on record are looked at and stopped. Left out, those of
@@ -564,6 +574,7 @@ export class Engine {
   // The files of open orders as each order found them (before.ts).
   private readonly beforeBase: string;
   private readonly wall: Wall;
+  private readonly browser: () => string | null;
   // The service's own directories, which no executor is given.
   private readonly serviceDirs: readonly string[];
   private readonly rules: RulesSource;
@@ -644,6 +655,7 @@ export class Engine {
     this.canaryBase = options.canaryBase ?? join(dirname(options.workBase), 'canaries');
     this.beforeBase = join(dirname(options.workBase), 'before');
     this.wall = options.wall;
+    this.browser = options.browser ?? (() => null);
     this.serviceDirs = options.hidden ?? [];
     this.rules = options.rules ?? NO_RULES;
     this.trees = new OrderTrees({ db: this.db, base: join(dirname(options.workBase), 'orders'), hidden: () => [...this.serviceDirs, ...this.apartDirs()], now: this.now });
@@ -666,7 +678,7 @@ export class Engine {
       accountOf,
       turnsFor: (executor) => this.turnsFor(executor),
       prepared: (executor) => this.prepared(executor),
-      ask: (run, { tree, request, label }) => this.askInRun(run, { projectId: null, projectRoot: tree, tree, request, label }),
+      ask: (run, { tree, request, label }) => this.askInRun(run, { projectId: null, projectRoot: tree, tree, request, page: null, label }),
       drop: (copy) => void this.dropWorkCopy(copy),
       tokens: (entry) => measuredTokens({ ...entry, phase: PHASE_OF.judge }),
       left: (projectId) => this.leaving.has(projectId),
@@ -1591,6 +1603,7 @@ export class Engine {
         if (!criteria.has(criterion)) throw new ViewRefusal('The evaluator was not asked about this criterion.');
         return judge.run(argv, { criterionId: criterion });
       };
+      if (judge.page) actions.page = judge.page;
     }
     return actions;
   }
@@ -2406,6 +2419,7 @@ export class Engine {
       const { documents } = this.contextFor(row.projectId, filesOf(this.db, row));
       const base = this.baseRequest(row, project.root, documents);
       const kept = this.keptOf(row);
+      const page = this.pageFor(project, this.rulesOf(row)?.acceptance.evaluatorMayRun === true);
       const round = this.answeredNegotiations(row).length + 1;
       const call = await this.callRole({
         row,
@@ -2423,6 +2437,7 @@ export class Engine {
           draft,
           context: base.context,
           checks: base.checks,
+          ...(page === null ? {} : { page: true as const }),
           round,
           rounds,
         }),
@@ -4890,6 +4905,7 @@ export class Engine {
       const askedIds = new Set(asked.map((c) => c.criterionId));
       let roots = (): string[] => [];
       const told = this.withChanges(row.orderId, root, this.delivered(row.orderId, root, input.artifacts));
+      const page = this.pageFor(project, mayRun);
       return this.callRole({
         row,
         executor,
@@ -4908,11 +4924,12 @@ export class Engine {
             removed: this.takenOut(row.orderId, root),
             evidence: checks.criteria.filter((c) => !askedIds.has(c.criterionId)).map((c) => workerCriterion(c, workOrder.criteria.find((x) => x.id === c.criterionId), this.hides(row.projectId))),
             mayRun,
+            page: page !== null,
             context: documents,
             answers: listWorkAnswers(this.db, row.orderId, row.revision),
           }),
         tools: (callId, signal) => {
-          const tools = this.judgeTools(row, attempt, root, project.root, callId, signal, mayRun, executor.agentTools === true);
+          const tools = this.judgeTools(row, attempt, root, project.root, callId, signal, mayRun, page, executor.agentTools === true);
           roots = tools.roots;
           return { ...tools, tokensLeft: remainingLimits(this.db, row.orderId, grant).tokensLeft };
         },
@@ -5112,7 +5129,7 @@ export class Engine {
   }
 
   // The tools of one judge call at a review: the project to read, and `run`.
-  private judgeTools(row: OrderRow, attempt: AttemptRow, root: string, projectRoot: string, callId: string, signal: AbortSignal, mayRun: boolean, brokered: boolean): ReturnType<Engine['judgeToolsOn']> {
+  private judgeTools(row: OrderRow, attempt: AttemptRow, root: string, projectRoot: string, callId: string, signal: AbortSignal, mayRun: boolean, page: PageOffered | null, brokered: boolean): ReturnType<Engine['judgeToolsOn']> {
     return this.judgeToolsOn({
       projectId: row.projectId,
       projectRoot,
@@ -5122,6 +5139,7 @@ export class Engine {
       callId,
       signal,
       mayRun,
+      page,
       recorder: this.orderRecorder(row, attempt),
       reportUsage: (entry) => {
         this.recordUsage(row.orderId, null, { ...entry, phase: PHASE_OF.judge }, this.now(), callId);
@@ -5291,6 +5309,7 @@ export class Engine {
     callId: string;
     signal: AbortSignal;
     mayRun: boolean;
+    page: PageOffered | null;
     recorder: RunRecorder;
     reportUsage: JudgeTools['reportUsage'];
     label: string;
@@ -5306,12 +5325,13 @@ export class Engine {
     const { projectId, projectRoot, tree } = input;
     const dirs = this.dirsAt(tree, tree !== projectRoot);
     const holdout = this.holdoutAt(projectId, [tree], tree);
+    const page = input.page === null ? null : this.pageToolOn(input, input.page, holdout);
     return {
       // Where the project stood for the call, as a process of it may have named it: links resolved too.
       roots: () => [...new Set([holder.made(), tree, projectRoot].flatMap((r) => (r === null || !existsSync(r) ? [] : [r, realpathSync(r)])))],
       // The commands and the processes first: the copy they run in goes only once they are gone.
       dispose: async () => {
-        await runs.end();
+        await Promise.all([runs.end(), page?.end()]);
         await roles.end(holder.drop);
       },
       reportUsage: input.reportUsage,
@@ -5319,6 +5339,7 @@ export class Engine {
       list: async (path) => listProjectDir(tree, path, dirs, holdout),
       spawn: (argv, options) => roles.spawn(argv, options),
       renew: roles.renew,
+      ...(page === null ? {} : { page: page.use }),
       run: (argv, options): Promise<RoleRun> =>
         runs.run(() => {
           if (!input.mayRun) throw new Error(RUN_NOT_ALLOWED);
@@ -5334,6 +5355,62 @@ export class Engine {
           };
         }),
     };
+  }
+
+  // What the evaluator is offered of the project's page: its start command and the browser. Null where the project has no
+  // page, or end-to-end tests of its own among its checks, which are used then; and where nothing runs behind a wall that
+  // gives a page and a browser what they need.
+  private pageFor(project: { projectId: ProjectId; page: string | null }, mayRun: boolean): PageOffered | null {
+    const wanted = this.pageWanted(project, mayRun);
+    const browser = wanted === null ? null : this.browser();
+    return wanted === null || browser === null ? null : { command: wanted, browser };
+  }
+
+  private pageWanted(project: { projectId: ProjectId; page: string | null }, mayRun: boolean): string | null {
+    if (!mayRun || !project.page || this.wall.containment.mode !== 'srt') return null;
+    return latestCheckSet(this.db, project.projectId)?.checks.some(isE2e) ? null : project.page;
+  }
+
+  // Whether the evaluator could open the page of a project whose rules let it; null where that is not asked of it.
+  pageStanding(projectId: ProjectId): 'ready' | 'no_browser' | null {
+    const mayRun = this.rules(projectId)?.acceptance.evaluatorMayRun === true;
+    if (this.pageWanted(this.requireProject(projectId), mayRun) === null) return null;
+    return this.browser() === null ? 'no_browser' : 'ready';
+  }
+
+  // The page of a tree in a browser, for one judge call: in a copy of its own, without what a hidden check keeps back, where
+  // the page may write what it likes. All that is done there is one run of the evaluator's.
+  private pageToolOn(input: Parameters<Engine['judgeToolsOn']>[0], page: PageOffered, holdout: readonly string[]): PageTool {
+    const { projectId, tree, recorder, signal, label, callId } = input;
+    const runId = newId('run');
+    return pageTool({
+      runId,
+      page: page.command,
+      browser: page.browser,
+      dir: join(dirname(this.workBase), 'browser'),
+      signal,
+      now: this.now,
+      wrap: async (argv, read) => {
+        const inCopy = await this.copyForRun(tree, [...this.kept(projectId).dirs, ...holdout], input.brokered, signal);
+        try {
+          const walled = await this.wall.wrap(argv, this.view(input.projectRoot, inCopy.tree, true), checkEnvironment(process.env), { hosts: [], read, command: true });
+          return { ...walled, release: () => void (walled.release(), inCopy.drop()) };
+        } catch (error) {
+          inCopy.drop();
+          throw error;
+        }
+      },
+      started: (process, startedAt) => {
+        recorder.started({ runId, criterionId: '', checkName: 'browser', process, startedAt, roleCallId: callId, argv: ['sh', '-c', page.command] });
+        this.log(`${label}: the evaluator opened the page as process ${process.pid} (${process.executable})`);
+      },
+      ended: (run) => recorder.ended(runId, run === null ? 'stopped' : 'completed', run, this.now()),
+      left: () => {
+        // Left recorded as open, so the next start tries again.
+        this.log(`${label}: could not stop the page the evaluator opened`);
+        this.failed({ kind: 'error.process_not_stopped', place: `command: ${label}: browser`, error: 'could not stop the page the evaluator opened', code: 'not_stopped', projectId, payload: { of: 'evaluator page', label, callId, runId } });
+      },
+    });
   }
 
   // The commands that the agent of one call has the service run: the evaluator's on a delivery, the worker's on its work
@@ -6873,7 +6950,7 @@ export class Engine {
   // One question of a run to the evaluator, about a tree of its own, and the commands it ran for the answer.
   private async askInRun(
     run: RunAsked,
-    input: { projectId: ProjectId | null; projectRoot: string; tree: string; request: JudgeRequest; label: string },
+    input: { projectId: ProjectId | null; projectRoot: string; tree: string; request: JudgeRequest; page: PageOffered | null; label: string },
   ): Promise<{ response: JudgeResponse; calls: CallRun[] }> {
     const { signal } = run;
     const { request } = input;
@@ -6899,6 +6976,7 @@ export class Engine {
       callId: request.roleCallId,
       signal,
       mayRun: request.mayRun,
+      page: input.page,
       recorder,
       reportUsage: run.count,
       label: input.label,
@@ -7004,6 +7082,7 @@ export class Engine {
       const askedIds = new Set(asked.map((x) => x.criterionId));
       // Shaped as an order's first judgment, and given an ID of the kind an order's call has.
       const callId = newId('rcl');
+      const page = this.pageFor(project, run.rules.acceptance.evaluatorMayRun);
       const request = judgeRequest({
         order: { projectId, orderId: c.orderId, revision: c.revision, originalRequest: c.originalRequest },
         call: 1,
@@ -7013,6 +7092,7 @@ export class Engine {
         artifacts,
         evidence: checks.criteria.filter((x) => !askedIds.has(x.criterionId)).map((x) => workerCriterion(x, c.contract.criteria.find((y) => y.id === x.criterionId), this.hides(projectId))),
         mayRun: run.rules.acceptance.evaluatorMayRun,
+        page: page !== null,
         context: this.contextFor(projectId, tree).documents,
         answers: listWorkAnswers(this.db, c.orderId, c.revision),
       });
@@ -7023,7 +7103,7 @@ export class Engine {
         if (tokens === null) ledger.unknown += 1;
         else ledger.known += tokens;
       };
-      const { response, calls } = await this.askInRun({ runId: run.runId, executor: run.executor, signal, count }, { projectId, projectRoot: project.root, tree, request, label });
+      const { response, calls } = await this.askInRun({ runId: run.runId, executor: run.executor, signal, count }, { projectId, projectRoot: project.root, tree, request, page, label });
       if (this.stopping || signal.aborted) throw new Error('The service is stopping.');
       for (const entry of response.usage) count(entry);
       run.save();
@@ -7098,7 +7178,7 @@ export class Engine {
     );
   }
 
-  private requireProject(projectId: ProjectId): { root: string } {
+  private requireProject(projectId: ProjectId): { projectId: ProjectId; root: string; page: string | null } {
     const project = getProjectById(this.db, projectId);
     if (!project) throw new Error(`Project ${projectId} does not exist.`);
     return project;

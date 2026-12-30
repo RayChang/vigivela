@@ -71,6 +71,10 @@
           "measured": 10.69,
           "ceiling": 16.1
         },
+        "test/integration/drill-browser.test.ts": {
+          "measured": 7.12,
+          "ceiling": 12.1
+        },
         "test/integration/drill-canaries.test.ts": {
           "measured": 36.1,
           "ceiling": 54.2
@@ -372,6 +376,10 @@
         "test/unit/before.test.ts": {
           "measured": 0.1,
           "ceiling": 5.1
+        },
+        "test/unit/browser.test.ts": {
+          "measured": 0.87,
+          "ceiling": 5.9
         },
         "test/unit/calls-store.test.ts": {
           "measured": 0.53,
@@ -862,6 +870,10 @@
           "measured": 10.1,
           "ceiling": 15.2
         },
+        "test/integration/drill-browser.test.ts": {
+          "measured": 8.75,
+          "ceiling": 13.8
+        },
         "test/integration/drill-canaries.test.ts": {
           "measured": 33.47,
           "ceiling": 50.3
@@ -1011,6 +1023,10 @@
           "measured": 21.81,
           "ceiling": 32.8
         },
+        "test/integration/drill-outside-check.test.ts": {
+          "measured": 14.32,
+          "ceiling": 21.5
+        },
         "test/integration/drill-place-order.test.ts": {
           "measured": 4.29,
           "ceiling": 9.3
@@ -1159,6 +1175,10 @@
           "measured": 0.1,
           "ceiling": 5.1
         },
+        "test/unit/browser.test.ts": {
+          "measured": 0.77,
+          "ceiling": 5.8
+        },
         "test/unit/calls-store.test.ts": {
           "measured": 0.19,
           "ceiling": 5.2
@@ -1287,6 +1307,10 @@
           "measured": 0.01,
           "ceiling": 5.1
         },
+        "test/unit/lacking.test.ts": {
+          "measured": 0,
+          "ceiling": 5
+        },
         "test/unit/ladder.test.ts": {
           "measured": 0.49,
           "ceiling": 5.5
@@ -1362,6 +1386,14 @@
         "test/unit/openai-responses.test.ts": {
           "measured": 0.15,
           "ceiling": 5.2
+        },
+        "test/unit/outside-turn.test.ts": {
+          "measured": 0.01,
+          "ceiling": 5.0
+        },
+        "test/unit/outside.test.ts": {
+          "measured": 0.71,
+          "ceiling": 5.7
         },
         "test/unit/packages.test.ts": {
           "measured": 0.02,

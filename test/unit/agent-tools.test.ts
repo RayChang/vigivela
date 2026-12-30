@@ -1,6 +1,7 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { AgentBroker, brokeredTools, type AgentChild } from '../../src/executor/agent-tools.ts';
+import { PAGE_TOOLS } from '../../src/executor/page-tools.ts';
 import type { RoleRun } from '../../src/executor/roles.ts';
 
 const fixtureChild = (): AgentChild => ({
@@ -102,5 +103,19 @@ test('each call of the broker is in the way of its call: a tool call with its in
   ]);
   // What the tool returned is not in the way.
   assert.equal(JSON.stringify(steps).includes('text of the file'), false);
+  await broker.close();
+});
+
+test('an evaluator with a page is given each tool of the browser; a picture goes beside the text, and a step that fails says why', async () => {
+  const broker = new AgentBroker({
+    read: async () => 'text',
+    page: async (name, args) => (name === 'click' ? { text: 'no such element', picture: null, failed: true } : { text: `${name} ${JSON.stringify(args)}`, picture: name === 'take_screenshot' ? { data: 'AAAA', type: 'image/png' } : null, failed: false }),
+  }, () => {}, async () => fixtureChild());
+  assert.deepEqual(broker.functions.map((f) => f.name), ['read_file', ...PAGE_TOOLS.map((t) => t.name)]);
+  await broker.start(['/bin/true']);
+  const call = (id: string, name: string, args: unknown): Promise<unknown> => broker.call({ id, name, arguments: args });
+  assert.deepEqual(await call('1', 'press_key', { key: 'Enter' }), { ok: true, value: 'press_key {"key":"Enter"}' });
+  assert.deepEqual(await call('2', 'take_screenshot', {}), { ok: true, value: 'take_screenshot {}', picture: { data: 'AAAA', type: 'image/png' } });
+  assert.deepEqual(await call('3', 'click', { uid: '1_1' }), { ok: false, error: 'no such element' });
   await broker.close();
 });

@@ -238,3 +238,5 @@ Not in this version, and planned:
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE).
+
+The program contains [chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp) (BSD-3-Clause, The Chromium Authors), with its licence and notices in it.

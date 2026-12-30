@@ -5,6 +5,7 @@ import { digestOf } from '../core/workspace.ts';
 import { VIEW_MAX_FILE_BYTES, ViewRefusal, type ViewListing } from '../engine/projectview.ts';
 import type { CallRecorder, ExecutorChild, RunnableChecks, SpawnOptions } from './adapter.ts';
 import { RUN_CHECK, RUN_CHECK_DESCRIPTION, runCheckSchema } from './brief.ts';
+import { PAGE_TOOLS, type UsePage } from './page-tools.ts';
 import { MAX_LINE_BYTES, type DuplexChannel } from './process.ts';
 import type { RoleRun } from './roles.ts';
 
@@ -18,7 +19,8 @@ export interface AgentFunction {
   description: string;
   inputSchema: Record<string, unknown>;
 }
-export type AgentToolResult = { ok: true; value: unknown } | { ok: false; error: string };
+// `picture`: goes to the agent beside the value, as a picture.
+export type AgentToolResult = { ok: true; value: unknown; picture?: { data: string; type: string } } | { ok: false; error: string };
 
 export interface AgentTools {
   functions: readonly AgentFunction[];
@@ -33,6 +35,8 @@ export interface AgentActions {
   run?: (criterion: string, argv: readonly string[]) => Promise<RoleRun>;
   // The worker's: one of the project's checks, by its name. Never beside `run`, which has the same name for the evaluator.
   check?: { runnable: RunnableChecks; run: (name: string) => Promise<RoleRun> };
+  // The evaluator's: the steps on the project's page, each a tool of its own.
+  page?: UsePage;
 }
 
 const pathSchema = { type: 'string' };
@@ -42,6 +46,15 @@ function definition(name: string, description: string, properties: Record<string
 
 const MAX_ACTIONS = 256;
 class ToolRefusal extends Error {}
+// What an action gives where a picture belongs to its value.
+class WithPicture {
+  readonly value: unknown;
+  readonly picture: { data: string; type: string };
+  constructor(value: unknown, picture: { data: string; type: string }) {
+    this.value = value;
+    this.picture = picture;
+  }
+}
 const refused = (error: string): AgentToolResult => ({ ok: false, error });
 const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -59,7 +72,7 @@ function filePath(value: unknown, root = false): string {
 function makeActions(actions: AgentActions): Map<string, { definition: AgentFunction; run(input: unknown, id: string): Promise<unknown> }> {
   const tools = new Map<string, { definition: AgentFunction; run(input: unknown, id: string): Promise<unknown> }>();
   const add = (fn: AgentFunction, run: (input: unknown, id: string) => Promise<unknown>): void => { tools.set(fn.name, { definition: fn, run }); };
-  const { read, list, replace, run, check } = actions;
+  const { read, list, replace, run, check, page } = actions;
   if (read) add(definition('read_file', 'Read a text file in the permitted view and get its text digest.', { path: pathSchema }), async input => {
     const path = filePath(argumentsOf(input, ['path']).path);
     const content = await read(path);
@@ -84,6 +97,11 @@ function makeActions(actions: AgentActions): Map<string, { definition: AgentFunc
     // Why a check was not run is said in words for the agent.
     try { return await check.run(name); }
     catch (error) { throw new ToolRefusal((error as Error).message); }
+  });
+  if (page) for (const tool of PAGE_TOOLS) add({ ...tool, inputSchema: { ...tool.inputSchema } }, async input => {
+    const answer = await page(tool.name, object(input) ? input : {});
+    if (answer.failed) throw new ToolRefusal(answer.text);
+    return answer.picture === null ? answer.text : new WithPicture(answer.text, answer.picture);
   });
   return tools;
 }
@@ -171,7 +189,8 @@ export class AgentBroker implements AgentTools {
         try {
           this.checkLive();
           if (this.transportEnded) throw new ToolRefusal('The agent transport has ended.');
-          return { ok: true, value: await action.run(value, id) };
+          const given = await action.run(value, id);
+          return given instanceof WithPicture ? { ok: true, value: given.value, picture: given.picture } : { ok: true, value: given };
         } catch (error) {
           return refused(error instanceof ToolRefusal || error instanceof ViewRefusal ? error.message : 'The tool action could not be completed.');
         } finally {
@@ -205,6 +224,7 @@ export function brokeredTools<T extends { spawn: (argv: readonly string[], optio
     ...('list' in tools ? { list: denied } : {}),
     ...('publish' in tools ? { publish: denied } : {}),
     ...('run' in tools ? { run: denied } : {}),
+    ...('page' in tools ? { page: denied } : {}),
     ...('runCheck' in tools ? { runCheck: denied } : {}),
   };
 }

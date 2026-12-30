@@ -75,6 +75,7 @@ import {
   type RoleTools,
 } from './roles.ts';
 import { CredentialError, type CredentialReader } from './credentials.ts';
+import { PAGE_TOOLS } from './page-tools.ts';
 
 type Message = Anthropic.Beta.BetaMessage;
 type ContentBlock = Anthropic.Beta.BetaContentBlock;
@@ -104,6 +105,9 @@ export const MODEL_API_ROLE_TOOLS = {
 
 // The most requests one call of a role may make. The arbiter makes one.
 export const MAX_ROLE_REQUESTS = 12;
+// The same where the evaluator goes through a page, one step in a request.
+export const MAX_PAGE_REQUESTS = 100;
+const PICTURES = ['image/png', 'image/jpeg', 'image/webp'] as const;
 
 // What a try-out says to the model, and the most it may write: one fixed word and nothing else, as the coding
 // agent's is (see TRYOUT_PROMPT in claude-code.ts: the same text, kept here so that the adapters do not import each other).
@@ -225,7 +229,7 @@ interface Plan<R> {
 }
 
 // What a tool call came to: something to tell the model, or the end of the call.
-type Acted = { content: string; isError: boolean } | { end: Unavailable };
+type Acted = { content: string; isError: boolean; picture?: { data: string; type: string } | null } | { end: Unavailable };
 
 export class ModelApiExecutor implements ExecutorAdapter {
   readonly name = MODEL_API;
@@ -306,7 +310,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
   }
 
   judge(request: JudgeRequest, tools: JudgeTools, signal: AbortSignal): Promise<JudgeResponse> {
-    return this.play(request, tools, signal, MAX_ROLE_REQUESTS, tools.tokensLeft ?? null) as Promise<JudgeResponse>;
+    return this.play(request, tools, signal, request.page ? MAX_PAGE_REQUESTS : MAX_ROLE_REQUESTS, tools.tokensLeft ?? null) as Promise<JudgeResponse>;
   }
 
   // The arbiter is asked once and reads and runs nothing.
@@ -549,7 +553,9 @@ export class ModelApiExecutor implements ExecutorAdapter {
         if (why !== null) return failed(why);
         if ('end' in acted) return { ...acted.end, usage };
         plan.record?.step({ kind: 'tool_result', id: call.id, bytes: Buffer.byteLength(acted.content), failed: acted.isError });
-        results.push({ type: 'tool_result', tool_use_id: call.id, content: acted.content, ...(acted.isError ? { is_error: true } : {}) });
+        const { picture } = acted;
+        const shown = picture && (PICTURES as readonly string[]).includes(picture.type) ? [{ type: 'text' as const, text: acted.content }, { type: 'image' as const, source: { type: 'base64' as const, media_type: picture.type as (typeof PICTURES)[number], data: picture.data } }] : acted.content;
+        results.push({ type: 'tool_result', tool_use_id: call.id, content: shown, ...(acted.isError ? { is_error: true } : {}) });
       }
       messages.push({ role: 'assistant', content: turn.echo }, { role: 'user', content: results });
     }
@@ -624,6 +630,11 @@ export class ModelApiExecutor implements ExecutorAdapter {
           if (error instanceof Error && !(error instanceof ViewRefusal) && !(error instanceof WallRefusal)) return { content: error.message, isError: true };
           throw error;
         }
+      }
+      const page = (tools as JudgeTools).page;
+      if (page && PAGE_TOOLS.some((t) => t.name === call.name)) {
+        const { text, failed, picture } = await page(call.name, input);
+        return { content: text, isError: failed, picture };
       }
       const path = typeof input.path === 'string' ? input.path : null;
       return (await look(call.name, path, tools as RoleTools)) ?? unreadable(sent);
@@ -752,7 +763,10 @@ export function requestFor(model: string, purpose: 'intake' | 'execute', own: bo
 // is forced and the assistant's turn is not begun for it. A role with no tool
 // is sent none.
 export function roleRequestFor(model: string, request: RoleRequest, own: boolean, effort: Effort = DEFAULT_EFFORT): Omit<Anthropic.Beta.MessageCreateParamsNonStreaming, 'messages'> {
-  const tools = toolsFor(roleToolNames(request), own);
+  const tools: Anthropic.Beta.BetaTool[] = [
+    ...toolsFor(roleToolNames(request), own),
+    ...(request.purpose === 'judge' && request.page ? PAGE_TOOLS.map((t) => ({ name: t.name, description: t.description, ...(own ? { eager_input_streaming: true } : {}), input_schema: { ...t.inputSchema, type: 'object' as const } })) : []),
+  ];
   return {
     model,
     max_tokens: MAX_OUTPUT_TOKENS,
@@ -768,7 +782,8 @@ export function roleRequestFor(model: string, request: RoleRequest, own: boolean
 // The tools a role's call is offered: the judge's `run_command` only where the request says it may run.
 export function roleToolNames(request: RoleRequest): readonly string[] {
   const names: readonly string[] = MODEL_API_ROLE_TOOLS[request.purpose];
-  return request.purpose === 'judge' && !request.mayRun ? names.filter((n) => n !== 'run_command') : names;
+  if (request.purpose !== 'judge') return names;
+  return request.mayRun ? [...names, ...(request.page ? PAGE_TOOLS.map((t) => t.name) : [])] : names.filter((n) => n !== 'run_command');
 }
 
 export { roleBrief };

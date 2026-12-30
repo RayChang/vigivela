@@ -301,14 +301,15 @@ function duplexReader(child: ChildProcess, record: ProcessRecord): DuplexReader 
 // output and standard error goes to it as it arrives and nothing is kept here,
 // so a process with a lot of output does not grow the service's memory. With
 // onLine (not together with onOutput), each line of standard output goes to it
-// without its newline and standard output is not kept; standard error is kept.
+// without its newline and standard output is not kept; standard error is kept,
+// unless onError takes it as it arrives.
 // `label` names the program in the record when argv starts with something
 // that only carries it (the wall). `stdin` is written to the process's
 // standard input, which is then closed, or with `keepInput` left open for `input` of the
 // child to write on and to close; without `stdin` the process has none.
 export function startChild(
   argv: readonly string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv; onOutput?: (chunk: Buffer) => void; onLine?: (line: string) => void; label?: string; stdin?: string; keepInput?: true; duplex?: true },
+  options: { cwd: string; env: NodeJS.ProcessEnv; onOutput?: (chunk: Buffer) => void; onLine?: (line: string) => void; onError?: (chunk: Buffer) => void; label?: string; stdin?: string; keepInput?: true; duplex?: true },
   now: string,
 ): StartedChild {
   const [executable, ...args] = argv;
@@ -337,6 +338,7 @@ export function startChild(
   let stderrBytes = 0;
   child.stderr?.on('data', (chunk: Buffer) => {
     if (onOutput) { onOutput(chunk); return; }
+    if (options.onError) { options.onError(chunk); return; }
     if (duplex) {
       const kept = chunk.subarray(0, Math.max(0, MAX_LINE_BYTES - stderrBytes));
       stderrBytes += kept.length;

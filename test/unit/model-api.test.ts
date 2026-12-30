@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import Anthropic from '@anthropic-ai/sdk';
-import { documentLine, INTAKE_SCHEMA, parserAnswer as parseAnswer, PROPOSAL_RULES, ROLE_EXAMPLES, ROLE_SCHEMAS, roleSystem, runResultText, shared, WORK_SCHEMA } from '../../src/executor/brief.ts';
+import { CLAUDE_TOOL_WORDS, commandsSystem, documentLine, INTAKE_SCHEMA, parserAnswer as parseAnswer, PROPOSAL_RULES, ROLE_EXAMPLES, ROLE_SCHEMAS, roleSystem, runResultText, shared, WORK_SCHEMA } from '../../src/executor/brief.ts';
 import type { ContextDocument, ExecutorAdapter, ExecutorRequest } from '../../src/executor/adapter.ts';
 import { ClaudeCodeExecutor } from '../../src/executor/claude-code.ts';
 import { CredentialError } from '../../src/executor/credentials.ts';
@@ -18,6 +18,7 @@ import type { Criterion, UsageEntry, WorkOrder } from '../../src/core/contracts.
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
 import { arbiterRequest, type ArbiterInput } from '../../src/engine/arbiter.ts';
 import { judgeRequest as judgeRequestOf } from '../../src/engine/judging.ts';
+import { PAGE_TOOLS, type UsePage } from '../../src/executor/page-tools.ts';
 import type { Rules } from '../../src/engine/ladder.ts';
 import { DEFAULT_ACCEPTANCE, DEFAULT_LIMITS, NO_CHANGE } from '../../src/project/policy-file.ts';
 import { credentialReader } from '../../src/executor/credentials.ts';
@@ -503,6 +504,19 @@ test('each role is a call on the route of a work call: its system text, a first 
       assert.equal(parsed.usage.every((u) => u.phase === 'evaluation' && u.callId.startsWith('model-api:judge:rcl_1:')), true);
     },
   );
+  // judge with a page: the tools of the browser beside its own, and a picture as a picture.
+  await withRig(
+    (seen) => (seen.turn === 0 ? ask('take_screenshot', {}) : finish(VERDICT)),
+    async ({ model, executor, tools }) => {
+      const used: unknown[] = [];
+      const page: UsePage = async (name, args) => (used.push([name, args]), { text: 'taken', picture: { data: 'AAAA', type: 'image/png' }, failed: false });
+      await executor.judge({ ...judgeRequest(true), page: true }, { ...tools, page }, noSignal);
+      assert.deepEqual(model.requests[0]?.tools, ['list_files', 'read_file', 'run_command', ...PAGE_TOOLS.map((t) => t.name)]);
+      assert.deepEqual(used, [['take_screenshot', {}]]);
+      const answered = JSON.stringify(model.requests[1]?.body);
+      assert.ok(answered.includes(JSON.stringify([{ type: 'text', text: 'taken' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }])), answered);
+    },
+  );
   // arbitrate: one request, no tool.
   await withRig(
     () => finish(DECISION),
@@ -966,6 +980,18 @@ test('the four system texts are the product text word for word, each ends in the
   // The value held against the schema is the value the adapter converts and the parser reads.
   assert.deepEqual(violations(ROLE_SCHEMAS.resolve, ROLE_EXAMPLES.resolveChange), []);
   assert.equal(parseResolveResponse(parserAnswer(resolveRequest(false), ROLE_EXAMPLES.resolveChange), false).kind, 'change');
+
+  // The browser is spoken of where it can be used, and the rest of the text is the same with and without it.
+  for (const [plain, told] of [
+    [negotiate, roleSystem({ ...negotiateRequest(), page: true })],
+    [judge, roleSystem({ ...judgeRequest(true), page: true })],
+    [commandsSystem(CLAUDE_TOOL_WORDS), commandsSystem(CLAUDE_TOOL_WORDS, true)],
+  ] as const) {
+    assert.doesNotMatch(plain, /in a browser|take_snapshot/);
+    const at = [...plain].findIndex((c, n) => c !== told[n]);
+    assert.equal(told.slice(0, at) + told.slice(at + told.length - plain.length), plain);
+    assert.match(told.slice(at, at + told.length - plain.length), /in a browser/);
+  }
 });
 
 test('a role call on an adapter that never made a work call reads the key with the project\'s root it was made with, and is answered', async () => {

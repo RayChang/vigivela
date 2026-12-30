@@ -3,20 +3,11 @@
 // A program that leaves the group (setsid) is out of reach and goes on. What the page writes is shown as it comes, colours and
 // all: it is a program the owner starts, and could write to their terminal by itself.
 import { spawn } from 'node:child_process';
+import { addressIn } from '../project/page.ts';
 
 // How long a page may take to end by itself once it is told to.
 const GRACE_MS = 5_000;
 const KEPT = 2_000;
-
-const COLORS = /\u001b\[[0-9;?]*[A-Za-z]/g;
-// Said by the server of the page itself. Something must follow it: what comes in pieces may be cut in the middle of its port.
-const ADDRESS = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])(?::\d+)?(?:\/[^\s"'<>)\]]*)?(?=[\s"'<>),.;])/;
-
-// The address of a page in what its server wrote, as a browser on this machine takes it; null where none is in it.
-export function addressIn(text: string): string | null {
-  const found = ADDRESS.exec(text.replace(COLORS, ''))?.[0];
-  return found ? found.replace(/[.,;]+$/, '').replace(/^(https?:\/\/)(?:0\.0\.0\.0|\[::\])/, '$1localhost') : null;
-}
 
 export interface PageEnd {
   // Ended by the owner, and not by itself.

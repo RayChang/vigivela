@@ -4,7 +4,8 @@ import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { addressIn, runPage } from '../../src/cli/open.ts';
+import { runPage } from '../../src/cli/open.ts';
+import { addressIn } from '../../src/project/page.ts';
 import { cleanup, makeTempDir, waitFor } from '../helpers/harness.ts';
 
 afterEach(cleanup);

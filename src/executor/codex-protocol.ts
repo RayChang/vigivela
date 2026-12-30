@@ -138,7 +138,9 @@ export class CodexProtocol {
     if (text === undefined || Buffer.byteLength(text) > MAX_LINE_BYTES / 2) {
       return this.channel.send({ id, result: { success: false, contentItems: [{ type: 'inputText', text: 'The tool result exceeds its limit.' }] } });
     }
-    return this.channel.send({ id, result: { success: result.ok, contentItems: [{ type: 'inputText', text }] } });
+    const picture = result.ok ? result.picture : undefined;
+    const fits = picture !== undefined && picture.data.length <= MAX_LINE_BYTES / 2;
+    return this.channel.send({ id, result: { success: result.ok, contentItems: [{ type: 'inputText', text }, ...(fits ? [{ type: 'inputImage', imageUrl: `data:${picture.type};base64,${picture.data}` }] : [])] } });
   }
 }
 

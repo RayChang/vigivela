@@ -55,6 +55,10 @@ const FILE = new RegExp(`^(?:(?:bash|sh) )?\\.?[\\w./-]*(?:${WORD})[\\w./-]*\\.s
 
 export const e2eLine = (line: string): boolean => !ELSEWHERE.test(line) && (TOOL_LINE.test(line) || TESTS_LINE.test(line) || FILE.test(line));
 
+// Whether an accepted check is an end-to-end test of the project's own.
+export const isE2e = (check: { name: string; run: readonly string[]; outside?: boolean }): boolean =>
+  check.outside === true || e2eLine(check.run.join(' ')) || typeof e2eByName(check.name, undefined) === 'string';
+
 // The settings files of the tools, each with the command that takes it from a directory it does not lie in: what it runs,
 // and how it is told where. `phone`: it needs one. Null where a command of the project has to name the file.
 type Usual = { run: readonly [string, ...string[]]; from: (path: string) => string[] } | 'phone' | null;

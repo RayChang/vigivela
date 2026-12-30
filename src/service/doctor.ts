@@ -12,6 +12,7 @@ import { VigivelaError } from '../core/errors.ts';
 import { USAGE_CREDITS_NOTE, USAGE_CREDITS_REMEDY, type ListParams, type LoginShowResult } from '../core/protocol.ts';
 import { VERSION } from '../core/version.ts';
 import { capitalized, notifyProgram, pageRemedy, staleWords } from '../core/words.ts';
+import { INSTALL_BROWSER } from '../engine/browser.ts';
 import { testsHere } from '../engine/tests-here.ts';
 import { findProgram } from '../engine/wall.ts';
 import { CLAUDE_CODE, CLAUDE_CODE_HOSTS } from '../executor/claude-code.ts';
@@ -147,6 +148,11 @@ function projectFindings(ctx: ServiceContext, project: ProjectRow, choice: Execu
   } else if (!checks.upToDate) {
     findings.push(found('checks', CHECKS_FILE, 'attention', 'The checks file changed since it was accepted; the accepted copy is still the one in force.', 'Look at the file and accept it again: vigivela checks, then vigivela checks accept.'));
   } else findings.push(ok('checks', CHECKS_FILE, 'The checks file is the one that was accepted.'));
+  const page = ctx.engine.pageStanding(project.projectId);
+  if (page === 'ready') findings.push(ok('checks', null, 'The project has no end-to-end tests of its own, so the evaluator can open its page in a browser.'));
+  else if (page !== null) {
+    findings.push(found('checks', null, 'attention', 'The project has no end-to-end tests of its own, and there is no browser here in which the evaluator could open its page: what shows there is left to you.', INSTALL_BROWSER));
+  }
   const stale = staleIn(locksIn(project.root), project.root);
   if (stale !== null) findings.push(found('checks', stale.lock, 'attention', `${capitalized(staleWords(stale))}. A check of an order can fail for that alone.`, `Install them: ${stale.install}. An order under way has them from its next try on.`));
   const policy = policyView(ctx, project);

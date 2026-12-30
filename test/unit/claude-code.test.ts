@@ -14,6 +14,7 @@ import { evaluatorActor } from '../../src/engine/trials.ts';
 import { WallRefusal } from '../../src/engine/wall.ts';
 import { documentLine, objectionsSection, returnedSection } from '../../src/executor/brief.ts';
 import { parseExecutorResponse, type ExecutorChild, type ExecutorRequest, type ExecutorResponse, type ExecutorTools, type RenewalAnswer, type RenewRequest, type RenewResult, type SpawnOptions } from '../../src/executor/adapter.ts';
+import { PAGE_TOOLS, type UsePage } from '../../src/executor/page-tools.ts';
 import { parseNegotiateResponse, type RoleRequest } from '../../src/executor/roles.ts';
 import {
   billingSourceOf,
@@ -589,7 +590,7 @@ test('one call starts the program once, with the request on its input, its own c
 const CHECKS = { checks: [{ name: 'unit', expected: 'The tests pass', ofOrder: true }, { name: 'lint', expected: 'It is tidy', ofOrder: false }], withoutGit: false, withoutHidden: false };
 
 // A program that speaks the control protocol: `play` is told each message written on its input and may write lines of its own.
-function speaking(first: Record<string, unknown> | null, asks: Record<string, unknown>[] | null): { tools: ExecutorTools; answers: Record<string, unknown>[]; started: { argv: readonly string[]; options: SpawnOptions | undefined }[]; closed: () => boolean } {
+function speaking(first: Record<string, unknown> | null, asks: Record<string, unknown>[] | null, answer: object = { outcome: 'done', summary: 'Done.' }): { tools: ExecutorTools; answers: Record<string, unknown>[]; started: { argv: readonly string[]; options: SpawnOptions | undefined }[]; closed: () => boolean } {
   const answers: Record<string, unknown>[] = [];
   const started: { argv: readonly string[]; options: SpawnOptions | undefined }[] = [];
   let closed = false;
@@ -603,7 +604,7 @@ function speaking(first: Record<string, unknown> | null, asks: Record<string, un
     const left = [...asks];
     const next = (): void => {
       const ask = left.shift();
-      options?.onLine?.(ask === undefined ? result({ structured_output: { outcome: 'done', summary: 'Done.' } }).stdout : JSON.stringify(ask));
+      options?.onLine?.(ask === undefined ? result({ structured_output: answer }).stdout : JSON.stringify(ask));
       if (ask === undefined && plain) end();
     };
     // The real program writes its first line as soon as it has its input.
@@ -689,6 +690,55 @@ test('a program that does not take the tool works as before there was one, and t
   const plain = speaking(init([]), []);
   const third = await run(plain, {});
   assert.deepEqual([third.response.kind, third.refusals, plain.started[0]?.argv.includes('--mcp-config')], ['result', [], false]);
+});
+
+// The second step of a judgment, the first having named no command.
+function judgingWith(program: ReturnType<typeof speaking>): ExecutorTools['spawn'] {
+  let begun = false;
+  return async (argv, options) => {
+    if (begun) return program.tools.spawn(argv, options);
+    begun = true;
+    program.started.push({ argv, options });
+    return { pid: 1, exited: Promise.resolve(result({ structured_output: { kind: 'commands', commands: [] } })), stop: async () => {} };
+  };
+}
+const PASS = { kind: 'verdicts', verdicts: [{ criterionId: 'A', verdict: 'pass', runs: ['run_9'], how: 'ran', note: 'The note is gone.' }], findings: [] };
+const PAGE_NAMES = PAGE_TOOLS.map((tool) => `mcp__vigivela__${tool.name}`);
+
+test('an evaluator with a page is given the tools of the browser in the step in which it judges, and is shown a picture as a picture', async () => {
+  const used: unknown[] = [];
+  const program = speaking(init(['Read', ...PAGE_NAMES]), [
+    ask('1', { id: 1, method: 'tools/list' }),
+    ask('2', { id: 2, method: 'tools/call', params: { name: 'click', arguments: { uid: '1_6' } } }),
+    ask('3', { id: 3, method: 'tools/call', params: { name: 'take_screenshot' } }),
+    ask('4', { id: 4, method: 'tools/call', params: { name: 'run_check', arguments: { name: 'unit' } } }),
+  ], PASS);
+  const page: UsePage = async (name, args) => {
+    used.push([name, args]);
+    return name === 'click' ? { text: 'no such element', picture: null, failed: true } : { text: 'taken', picture: { data: 'AAAA', type: 'image/png' }, failed: false };
+  };
+  const tools = { ...program.tools, spawn: judgingWith(program), run: async () => assert.fail('no command was named'), page };
+  const response = await new ClaudeCodeExecutor(SETTINGS, async () => READY).judge({ ...JUDGE, page: true }, tools as never, new AbortController().signal);
+  assert.equal(response.kind === 'verdicts' && response.verdicts[0]?.verdict, 'pass', JSON.stringify(response));
+  const [first, second] = program.started;
+  assert.equal(first?.argv.includes('--mcp-config'), false);
+  assert.match(String(first?.options?.stdin), /In the second step you can also open the project's page/);
+  assert.deepEqual([flag(second!.argv, '--allowedTools'), flag(second!.argv, '--max-turns')], [PAGE_NAMES.join(','), '100']);
+  assert.match(String(second?.options?.stdin), /You can open the project's page/);
+  assert.deepEqual(used, [['click', { uid: '1_6' }], ['take_screenshot', {}]]);
+  const said = program.answers.map((a) => (a.response as { response: { mcp_response: { result: Record<string, any> } } }).response.mcp_response.result);
+  assert.deepEqual(said[0]?.tools.map((t: { name: string }) => t.name), PAGE_TOOLS.map((t) => t.name));
+  assert.deepEqual(said.slice(1, 3), [{ content: [{ type: 'text', text: 'no such element' }], isError: true }, { content: [{ type: 'text', text: 'taken' }, { type: 'image', data: 'AAAA', mimeType: 'image/png' }] }]);
+  assert.equal(said[3]?.isError, true, 'the worker\'s tool is not the evaluator\'s');
+});
+
+test('a program that does not know the options for the browser is asked to judge without it, and is not told of a page it cannot open', async () => {
+  const program = speaking(null, [], PASS);
+  const tools = { ...program.tools, spawn: judgingWith(program), run: async () => assert.fail('no command was named'), page: async () => assert.fail('no page was asked for') };
+  const response = await new ClaudeCodeExecutor(SETTINGS, async () => READY).judge({ ...JUDGE, page: true }, tools as never, new AbortController().signal);
+  assert.equal(response.kind, 'verdicts');
+  assert.deepEqual(program.started.map((s) => s.argv.includes('--mcp-config')), [false, true, false]);
+  assert.doesNotMatch(String(program.started[2]?.options?.stdin), /open the project's page/);
 });
 
 // --- What a call sent and what the agent did on the way (the audit trail, slice 3) ---

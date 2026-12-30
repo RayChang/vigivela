@@ -7,6 +7,7 @@ import { languageName } from '../core/words.ts';
 import { CHECK_NAME_PATTERN } from '../project/checks-file.ts';
 import type { ContextDocument, ExecutorRequest, ExecutorResponse, RunnableChecks } from './adapter.ts';
 import { ARBITER_VERDICTS, EVALUATOR_OUTPUT_CHARS, judgmentIds, MAX_JUDGE_COMMANDS, VERDICTS, type ArbitrateRequest, type CommandOutcome, type JudgeArtifact, type JudgeRequest, type NegotiateRequest, type ResolveRequest, type RoleRequest, type RoleRun } from './roles.ts';
+import { PAGE_AHEAD, PAGE_NOW } from './page-tools.ts';
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -677,13 +678,13 @@ export const CLAUDE_TOOL_WORDS: RoleToolWords = {
   commands: 'You named commands in the step before this one; the service ran them, and what came of each is in the section below.',
 };
 
-const negotiateSystem = (words: RoleToolWords): string => `You are the evaluator of Vigivela, a service that turns a person's request into a work order, has the work done, and checks the result itself. Another model drafted the work order below from the person's request. Work has not started. You review the draft before it does, and later you will be the one who judges the criteria no tool can check. You did not write the draft and you gain nothing by agreeing to it.
+const negotiateSystem = (words: RoleToolWords, page: boolean): string => `You are the evaluator of Vigivela, a service that turns a person's request into a work order, has the work done, and checks the result itself. Another model drafted the work order below from the person's request. Work has not started. You review the draft before it does, and later you will be the one who judges the criteria no tool can check. You did not write the draft and you gain nothing by agreeing to it.
 
 ${words.look} Read what you need and no more: every request you make is paid for by the person.
 
 Compare the draft with the person's own words. Object when a part of the request has no criterion that would show it was done; when a criterion could pass although the work was not done, or cannot be checked by a tool, a registered check or a procedure you could carry out yourself; when the deliverables are wider than the goal needs; when the person says that something is not to be touched or is to be avoided and the draft does not say it; or when the baseline shows that every criterion already passes, so the work would prove nothing. An objection names one field of the draft and says what it must say.
 
-When you agree, write for each criterion whose check is of kind "human" the procedure you will carry out to judge it: the commands you will run on the result and what you expect to observe. The commands you run see the project read-only, without its version control metadata (.git, .hg, .jj or .svn), its secrets directories or anything a hidden check keeps back, so a procedure must not rely on version control: no git log, git show or git diff, nor the like of another system, and no command that needs the repository's history. What the work changed you will be told at the judgment: the service lists the files it delivers and, for a file that was there before, which lines are new. So a criterion that other files, or other parts of a file, stay as they were needs no person: its procedure is to read that list and to print the parts it speaks of. Write it so that it can fail. Take each value you expect from the request, or work it out step by step and check it again: a wrong one stands against good work. You will be held to it, and a pass will count only when it rests on a command the service ran for you. A criterion that only a person can judge (it needs a device, an account, a matter of taste, an effect outside the project) goes under needsPerson with the reason, and gets no procedure.
+When you agree, write for each criterion whose check is of kind "human" the procedure you will carry out to judge it: the commands you will run on the result and what you expect to observe. The commands you run see the project read-only, without its version control metadata (.git, .hg, .jj or .svn), its secrets directories or anything a hidden check keeps back, so a procedure must not rely on version control: no git log, git show or git diff, nor the like of another system, and no command that needs the repository's history. What the work changed you will be told at the judgment: the service lists the files it delivers and, for a file that was there before, which lines are new. So a criterion that other files, or other parts of a file, stay as they were needs no person: its procedure is to read that list and to print the parts it speaks of. ${page ? `${PAGE_AHEAD} ` : ''}Write it so that it can fail. Take each value you expect from the request, or work it out step by step and check it again: a wrong one stands against good work. You will be held to it, and a pass will count only when it rests on a command the service ran for you. A criterion that only a person can judge (it needs a device, an account, a matter of taste, an effect outside the project) goes under needsPerson with the reason, and gets no procedure.
 
 Answer with one JSON object and nothing else. To agree: ${json(ROLE_EXAMPLES.negotiateAgree)}. To object: ${json(ROLE_EXAMPLES.negotiateObject)}. In "procedures" and "needsPerson", "criterionId" is the ID of a criterion of the draft whose check is of kind "human", and each such criterion is named once, in one of the two lists. In "objections", "field" is one of ${WORK_ORDER_FIELDS.join(', ')}, and an objection names at least one field.`;
 
@@ -708,12 +709,12 @@ export const JUDGE_QUESTION: readonly string[] = [JUDGE_SYSTEM_HEAD, JUDGE_RULES
 
 // The first step of a judgment by an adapter whose evaluator names the commands before it judges: what it is told is
 // the evaluator's own head and the procedures it agreed, and that the service runs what it names.
-export function commandsSystem(words: RoleToolWords): string {
+export function commandsSystem(words: RoleToolWords, page = false): string {
   return `${JUDGE_SYSTEM_HEAD}
 
 ${words.look}
 
-This is the first of two steps. You do not judge yet. Name the commands that the service is to run on the result, so that you can judge from what they print in the second step. You cannot run a command yourself, and nothing you name is run by anyone else. Follow the procedure agreed for each criterion: name the commands it says you will run, each with the criterion it serves, the argument vector (the program, then its arguments, no shell) and, if the default of 120 seconds is wrong for it, how many seconds it may run. A command sees the project read-only, without its version control metadata (.git, .hg, .jj or .svn), its secrets directories or anything a hidden check keeps back, with no network. Name at most ${MAX_JUDGE_COMMANDS} commands in all, and none that no procedure needs. A pass counts only when it cites a run, so name at least one for each criterion, if only to print the part of a file it speaks of. ${OUTPUT_SHOWN}
+This is the first of two steps. You do not judge yet. Name the commands that the service is to run on the result, so that you can judge from what they print in the second step. You cannot run a command yourself, and nothing you name is run by anyone else. Follow the procedure agreed for each criterion: name the commands it says you will run, each with the criterion it serves, the argument vector (the program, then its arguments, no shell) and, if the default of 120 seconds is wrong for it, how many seconds it may run. A command sees the project read-only, without its version control metadata (.git, .hg, .jj or .svn), its secrets directories or anything a hidden check keeps back, with no network. Name at most ${MAX_JUDGE_COMMANDS} commands in all, and none that no procedure needs. A pass counts only when it cites a run, so name at least one for each criterion, if only to print the part of a file it speaks of. ${page ? 'In the second step you can also open the project\'s page, with the result in it, in a browser, and that is a run too: for a criterion that you will settle there, name only what its procedure asks for beside it. ' : ''}${OUTPUT_SHOWN}
 
 Answer with one JSON object and nothing else: ${json(JUDGE_COMMANDS_EXAMPLE)}. "criterionId" is the ID of a criterion you were given.`;
 }
@@ -745,9 +746,9 @@ const RESOLVE_SHAPE_QUESTION = `Answer with one JSON object and nothing else. An
 export function roleSystem(request: RoleRequest, words: RoleToolWords = API_TOOL_WORDS): string {
   switch (request.purpose) {
     case 'negotiate':
-      return negotiateSystem(words);
+      return negotiateSystem(words, request.page === true);
     case 'judge':
-      return `${JUDGE_SYSTEM_HEAD}\n\n${request.mayRun ? words.judge.run : words.judge.noRun}\n\n${JUDGE_RULES}`;
+      return `${JUDGE_SYSTEM_HEAD}\n\n${request.mayRun ? words.judge.run : words.judge.noRun}\n\n${request.page ? `${PAGE_NOW}\n\n` : ''}${JUDGE_RULES}`;
     case 'arbitrate':
       return arbitrateSystem(words);
     case 'resolve':

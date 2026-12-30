@@ -422,3 +422,11 @@ test('the choice of Codex says "not available in this version" for a closed gate
   assert.ok(blocked.lines[1]?.includes(reason));
   assert.ok(blocked.refusal?.includes(reason));
 });
+
+test('a picture of a tool goes to the client beside the text, unless it is too large for a frame', async () => {
+  const sent: { result: { contentItems: unknown[] } }[] = [];
+  const protocol = new CodexProtocol({ send: async (value) => void sent.push(value as (typeof sent)[number]), receive: async () => assert.fail('nothing is awaited'), closeInput: () => {} });
+  await protocol.reply(1, { ok: true, value: 'taken', picture: { data: 'AAAA', type: 'image/png' } });
+  await protocol.reply(2, { ok: true, value: 'taken', picture: { data: 'A'.repeat(3 * 1024 * 1024), type: 'image/png' } });
+  assert.deepEqual(sent.map((s) => s.result.contentItems), [[{ type: 'inputText', text: '"taken"' }, { type: 'inputImage', imageUrl: 'data:image/png;base64,AAAA' }], [{ type: 'inputText', text: '"taken"' }]]);
+});

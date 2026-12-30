@@ -118,3 +118,13 @@ export function pageCommandsOf(root: string): PageCommands {
   const others = members.filter((m) => !m.serves).map((m) => m.command);
   return { proposed: first[0] ?? (serving.length === 1 ? serving[0] : null) ?? null, found: [...first, ...serving, ...others] };
 }
+
+const COLORS = /\u001b\[[0-9;?]*[A-Za-z]/g;
+// Said by the server of the page itself. Something must follow it: what comes in pieces may be cut in the middle of its port.
+const ADDRESS = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])(?::\d+)?(?:\/[^\s"'<>)\]]*)?(?=[\s"'<>),.;])/;
+
+// The address of a page in what its server wrote, as a browser on this machine takes it; null where none is in it.
+export function addressIn(text: string): string | null {
+  const found = ADDRESS.exec(text.replace(COLORS, ''))?.[0];
+  return found ? found.replace(/[.,;]+$/, '').replace(/^(https?:\/\/)(?:0\.0\.0\.0|\[::\])/, '$1localhost') : null;
+}

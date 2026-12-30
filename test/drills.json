@@ -61,6 +61,12 @@
       "services": 11,
       "raisedLimits": []
     },
+    "test/integration/drill-browser.test.ts": {
+      "covers": "For a project with a page and no end-to-end tests the evaluator goes through the page of the result in a browser behind the wall: a fault that shows there goes back, a page that does it closes the order, and one that does not start waits for a person with what it wrote. Without a browser the evaluator is told of none, and doctor says what to install.",
+      "whyNotUnit": "It needs a real page, a real browser and chrome-devtools-mcp as the built executable runs it, together behind the real wall, and the order's run and verdict on record.",
+      "services": 2,
+      "raisedLimits": []
+    },
     "test/integration/drill-canaries.test.ts": {
       "covers": "`vigivela canaries run` replays kept bad cases to the evaluator; a clean run lets the accept gate act and a miss holds it at a person, as canaries, policy and the order show.",
       "whyNotUnit": "It needs the built executable, the service's database, real case files on disk, a service killed and restarted, and separate CLI processes.",

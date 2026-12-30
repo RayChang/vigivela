@@ -24,8 +24,9 @@ import { runSeconds } from '../engine/judging.ts';
 import { findProgram, WallRefusal } from '../engine/wall.ts';
 import { parseExecutorResponse, rejectedAnswer } from './adapter.ts';
 import type { ChildInput } from './process.ts';
-import type { CallRecorder, RejectedAnswer, ExecutorAdapter, ExecutorChild, ExecutorRequest, ExecutorResponse, ExecutorTools, Looks, RenewalAnswer, RenewalReading, RenewRequest, RenewResult, RunnableChecks, SpawnOptions, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
-import { answerTo, CONTROL_OPTIONS, openingLines, TOOL_LIMIT_VARIABLE, toolTaken } from './claude-control.ts';
+import type { CallRecorder, RejectedAnswer, ExecutorAdapter, ExecutorChild, ExecutorRequest, ExecutorResponse, ExecutorTools, Looks, RenewalAnswer, RenewalReading, RenewRequest, RenewResult, SpawnOptions, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
+import type { UsePage } from './page-tools.ts';
+import { answerTo, checkTool, controlOptions, openingLines, pageTools, TOOL_LIMIT_VARIABLE, toolsTaken, type ServedTool } from './claude-control.ts';
 import { NO_OWN_LOGIN } from './claude-login.ts';
 import { claudeTable, lookChoices, weakerThanWork, type LookWish } from './looks.ts';
 import { masked, maskedError } from './masking.ts';
@@ -148,6 +149,8 @@ export const CLAUDE_CODE_ROLE_TOOLS = {
 // (a worker may have left some in the view), no servers but the service's own (none), and the
 // most turns one role call may take (R10: 12 model requests; the program counts turns).
 export const CLAUDE_CODE_ROLE_TURNS = 12;
+// The same where the evaluator goes through a page, one step in a turn.
+export const CLAUDE_CODE_PAGE_TURNS = 100;
 // The first run of a judgment only names commands: 6 turns. The run that judges has a role's 12, since it also looks beyond
 // the criteria: with 6, two of the first eight live judgments ended at the cap with no answer (2026-12-23).
 export const CLAUDE_CODE_COMMANDS_TURNS = 6;
@@ -673,7 +676,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     // called, and of what a tool returned only its size): what the agent read belongs to no log, record or message.
     let resultLine: string | null = null;
     let eventLine: string | null = null;
-    const { record, checks } = input;
+    const { record, tools } = input;
     let taken: boolean | null = null;
     // The program's standard input, once it runs, and what is to be written on it until then.
     let open: ChildInput | null = null;
@@ -690,7 +693,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     const onLine = (text: string): void => {
       const wanted = text.includes('"result"') || text.includes('rate_limit_event');
       const did = record !== undefined && (text.includes('"assistant"') || text.includes('"user"'));
-      const asks = checks !== undefined && (text.includes('"control_request"') || text.includes('"init"'));
+      const asks = tools !== undefined && (text.includes('"control_request"') || text.includes('"init"'));
       if (!wanted && !did && !asks) return;
       let parsed: unknown;
       try {
@@ -700,9 +703,9 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
       }
       if (!isRecord(parsed)) return;
       if (did) for (const step of stepsOfLine(parsed)) tell(step);
-      if (checks !== undefined) {
-        taken ??= toolTaken(parsed);
-        void answerTo(parsed, checks.runnable, checks.run).then((answer) => { if (answer !== null) write(answer); });
+      if (tools !== undefined) {
+        taken ??= toolsTaken(parsed, tools);
+        void answerTo(parsed, tools).then((answer) => { if (answer !== null) write(answer); });
       }
       if (parsed.type === 'result') {
         resultLine = text;
@@ -714,9 +717,9 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     let child: ExecutorChild;
     try {
       const needs = claudeCodeNeeds(this.env, program);
-      const set = { ...(this.settings.look ? { [NO_OTHER_MODEL]: '1' } : {}), ...(checks ? { [TOOL_LIMIT_VARIABLE]: String(Math.max(0, limitMs)) } : {}) };
-      child = await spawn(checks ? [...argv, ...CONTROL_OPTIONS] : argv, {
-        ...(checks ? { stdin: openingLines(input.text), keepInput: true as const } : { stdin: input.text }),
+      const set = { ...(this.settings.look ? { [NO_OTHER_MODEL]: '1' } : {}), ...(tools ? { [TOOL_LIMIT_VARIABLE]: String(Math.max(0, limitMs)) } : {}) };
+      child = await spawn(tools ? [...argv, ...controlOptions(tools)] : argv, {
+        ...(tools ? { stdin: openingLines(input.text), keepInput: true as const } : { stdin: input.text }),
         onLine,
         ...needs,
         ...(Object.keys(set).length > 0 ? { inherit: [...needs.inherit, ...Object.keys(set)], environment: set } : {}),
@@ -783,7 +786,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     const spawn: ExecutorTools['spawn'] = (a, o) => tools.spawn(a, o);
     const inputOf = (asked: ExecutorRequest): Input => ({ text: prompt(asked), kept: prompt(keptRequest(asked)), record: tools.record });
     const checks = !intake && request.runnable && tools.runCheck ? { runnable: request.runnable, run: tools.runCheck } : null;
-    let started = await this.start(spawn, argv, { ...inputOf(request), ...(checks ? { checks } : {}) }, ready.program, signal);
+    let started = await this.start(spawn, argv, { ...inputOf(request), ...(checks ? { tools: [checkTool(checks.runnable, checks.run)] } : {}) }, ready.program, signal);
     if (checks && 'exit' in started && started.taken !== true) {
       // The program ended before it began (it does not know the options, say): the work is asked for as it was before there was the tool.
       if (started.taken === null && started.exit.code !== 0 && !started.exit.stdout.includes('"result"')) {
@@ -974,8 +977,16 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     if ('kind' in second) return { ...second, usage: [...usage, ...second.usage] };
     const stopSecond = await this.renewBefore(renew, second);
     if (stopSecond !== null) return { kind: 'unavailable', reason: stopSecond.reason, detail: stopSecond.detail, usage: [...usage], ...(stopSecond.hold ? { hold: true as const } : {}) };
-    const argv = this.argvFor(second.program, CLAUDE_CODE_ROLE_TOOLS.judge, ROLE_SCHEMAS.judge, ROLE_OPTIONS);
-    const started = await this.start(spawn, argv, { text: judgePrompt(request, outcomes), kept: judgePrompt(keptRequest(request), outcomes), record: tools.record }, second.program, signal, left());
+    const ask = (asked: JudgeRequest, page?: UsePage): ReturnType<ClaudeCodeExecutor['start']> => {
+      const argv = this.argvFor(second.program, CLAUDE_CODE_ROLE_TOOLS.judge, ROLE_SCHEMAS.judge, page ? roleOptions(CLAUDE_CODE_PAGE_TURNS) : ROLE_OPTIONS);
+      return this.start(spawn, argv, { text: judgePrompt(asked, outcomes), kept: judgePrompt(keptRequest(asked), outcomes), record: tools.record, ...(page ? { tools: pageTools(page) } : {}) }, second.program, signal, left());
+    };
+    let started = await ask(request, request.page ? tools.page : undefined);
+    // The program ended before it began, as one does that does not know the options: it is asked without the browser.
+    if (request.page && 'exit' in started && started.taken === null && started.exit.code !== 0 && !started.exit.stdout.includes('"result"')) {
+      const { page: _page, ...plain } = request;
+      started = await ask(plain);
+    }
     if ('refused' in started) return { ...started.refused, usage: [...usage] };
     // The first run's entry stays: the stopped run's is added to it, not put in its place.
     if ('stopped' in started) return { ...started.stopped, usage: [...usage, unfinished(roleUsageOf({}, request, second.source, run), endOfStop(started))] };
@@ -1092,8 +1103,8 @@ interface Input {
   text: string;
   kept: string;
   record: CallRecorder | undefined;
-  // The checks the agent may have run during the run: its standard input then stays open for the answers.
-  checks?: { runnable: RunnableChecks; run: NonNullable<ExecutorTools['runCheck']> };
+  // The tools of the service the agent may use during the run: its standard input then stays open for the answers.
+  tools?: readonly ServedTool[];
 }
 
 // Whether the program took the tool that runs a check: null where it never said, as when it refused its options and ended.
@@ -1492,7 +1503,7 @@ export function rolePrompt(request: NegotiateRequest | ResolveRequest | Arbitrat
 // as the model API's evaluator is given it (nothing the worker said, R3).
 export function commandsPrompt(request: JudgeRequest): string {
   const named = 'You name the commands in your answer; the service runs them, and you judge in a second step.';
-  return [commandsSystem(CLAUDE_TOOL_WORDS), judgeBrief(request, named), 'Give your answer as the structured output, in the shape described above.'].join('\n\n');
+  return [commandsSystem(CLAUDE_TOOL_WORDS, request.page === true), judgeBrief(request, named), 'Give your answer as the structured output, in the shape described above.'].join('\n\n');
 }
 
 // The second step: the evaluator's instructions with only the sentences about tools written for the program, the
