@@ -365,7 +365,7 @@ export function section(title: string, body: string): string {
 function describeCheck(criterion: Criterion): string {
   const check = criterion.check;
   if (check.kind === 'human') return `a person judges: ${check.instructions}`;
-  if (check.kind === 'command') return `the registered check "${check.name}", which the service runs after your call: ${check.run.join(' ')}`;
+  if (check.kind === 'command') return `the registered check "${check.name}", which the service runs after your call${check.outside ? ', once every other check has passed, on the machine itself: you cannot have it run' : ''}: ${check.run.join(' ')}`;
   switch (check.tool) {
     case 'file_exists':
       return `the service checks that ${check.path} exists`;

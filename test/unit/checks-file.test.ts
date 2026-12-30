@@ -99,6 +99,13 @@ test('doesNotCover: a non-string, a blank string and one over the cap are refuse
   }
 });
 
+test('outside: kept only where it is true, and nothing but true or false is taken', () => {
+  assert.equal(parseChecksFile(one({ outside: true }))[0]?.outside, true);
+  assert.equal(Object.hasOwn(parseChecksFile(one({ outside: false }))[0] ?? {}, 'outside'), false);
+  assert.equal(Object.hasOwn(parseChecksFile(one({}))[0] ?? {}, 'outside'), false);
+  assert.throws(() => parseChecksFile(one({ outside: 'yes' })), /outside must be true or false/);
+});
+
 test('the digest of a checks file is the SHA-256 of its raw bytes, whatever the parser accepts (tripwire)', () => {
   // Its real path: a project root is a real path, and on a Mac the temporary directory lies behind a link (/var).
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'vgv-digest-')));

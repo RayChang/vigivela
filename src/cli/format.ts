@@ -210,7 +210,7 @@ function formParts(w: WorkOrder): { name: string; items: FormItem[] }[] {
 
 function checkedBy({ check }: Criterion): string {
   if (check.kind === 'human') return `${check.needsPerson ? 'for you to try' : 'looked at'}: ${check.instructions}`;
-  if (check.kind === 'command') return `the check ${check.name} runs: ${commandLine(check.run)}`;
+  if (check.kind === 'command') return `the check ${check.name} runs${check.outside ? ' outside the wall' : ''}: ${commandLine(check.run)}`;
   if (check.tool === 'file_exists') return `a program looks for ${check.path}`;
   if (check.tool === 'sha256') return `a program compares ${check.path} with a digest`;
   return `a program looks into ${check.path}: ${check.tool === 'text_contains' ? 'it holds' : 'it does not hold'} ${JSON.stringify(check.text)}`;
@@ -488,11 +488,14 @@ export function criterionLine(c: Criterion): string {
   }
   if (c.check.kind === 'tool') return `${c.id}: ${c.expected} [${TOOL_LIMITS[c.check.tool]}]`;
   if (c.check.kind !== 'command') return `${c.id}: ${c.expected}`;
-  return `${c.id}: ${c.expected} [runs ${commandLine(c.check.run)}; check ${c.check.name}${c.check.standing ? ', standing' : ''}${c.check.unstable ? ', runs twice' : ''}${c.check.hidden.length > 0 ? ', hidden check' : ''}${c.check.doesNotCover === undefined ? '' : `; does not cover: ${c.check.doesNotCover}`}]`;
+  return `${c.id}: ${c.expected} [runs ${commandLine(c.check.run)}${c.check.outside ? ' outside the wall' : ''}; check ${c.check.name}${c.check.standing ? ', standing' : ''}${c.check.unstable ? ', runs twice' : ''}${c.check.hidden.length > 0 ? ', hidden check' : ''}${c.check.doesNotCover === undefined ? '' : `; does not cover: ${c.check.doesNotCover}`}]`;
 }
 
+// What the yes to a check outside the wall means.
+const OUTSIDE_WORDS = 'the wall, with your own rights: what an agent wrote and nobody has read can reach your files, logins and network. It runs at the review, once every other check has passed; no agent can have it run';
+
 function checkLines(check: RegisteredCheck): string[] {
-  const lines = [`  ${check.name}: ${check.expected}`, `    runs:       ${commandLine(check.run)}`, `    time limit: ${check.timeoutSeconds} s${check.unstable ? '; unstable: runs twice, and runs that disagree go to a person' : ''}`];
+  const lines = [`  ${check.name}: ${check.expected}`, `    runs:       ${commandLine(check.run)}`, ...(check.outside ? [`    outside:    ${OUTSIDE_WORDS}`] : []), `    time limit: ${check.timeoutSeconds} s${check.unstable ? '; unstable: runs twice, and runs that disagree go to a person' : ''}`];
   if (check.writes) lines.push('    writes:     in the project; it runs in a copy made for the run, which is thrown away');
   if (check.doesNotCover !== undefined) lines.push(`    not covered: ${check.doesNotCover}`);
   if (check.appliesTo.includes('.')) lines.push('    applies to: the whole project (attached to every order)');

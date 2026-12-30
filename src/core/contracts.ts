@@ -553,6 +553,8 @@ export interface CommandCheck {
   // Project paths only the check's own command reads: kept from every model (the
   // worker, the evaluator, the resolver) and protected from writes. Empty when the check hides nothing.
   hidden: string[];
+  // It runs outside the wall, with the owner's rights, once every other check has passed. Left out: behind the wall.
+  outside?: true;
   // What passing the check does not show, in the owner's words. Shown to people (status, report); given to no model.
   doesNotCover?: string;
   // The digest of the accepted checks file the definition was copied from.
@@ -580,6 +582,9 @@ export interface RegisteredCheck {
   // The command writes in the project (what it generates, a log): it runs in a copy that is made for the run and thrown
   // away. Any other check sees the project read-only. Says where it runs and not what it shows, so a criterion holds none.
   writes?: true;
+  // The owner lets the command run outside the wall: an end-to-end test may need a database, a browser or the network. Only
+  // the review runs it, after every other check has passed, in a copy that is thrown away; no agent can have it run.
+  outside?: true;
   // What passing the check does not show, in the owner's words. Shown to people (checks, status, report); given to no model.
   doesNotCover?: string;
 }

@@ -6,19 +6,18 @@
 // Every step can be repeated. What is found here is only written down; the
 // engine then moves the order on (Engine.requestNews).
 import { existsSync } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import type { DeliveryChoice, HostingService, ProjectRemote, RemoteTrial, RequestProgram } from '../core/contracts.ts';
 import type { Waits } from '../core/causes.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { placeWord, requestLabel, requestWord } from '../core/words.ts';
 import { CredentialError, type CredentialReader } from '../executor/credentials.ts';
-import { machinePlace, parseKeyFile, projectPlace, readKeyText, type KeyPlace } from '../project/secrets.ts';
 import type { Database } from '../store/database.ts';
 import { deliveryOf, orderRequestOf, orderTreeOf, recordClosedThere, recordDelivered, updateOrderRequest, type OrderRequestRow, type OrderTreeRow } from '../store/deliveries.ts';
 import { getRevision } from '../store/engine.ts';
 import type { OrderRow } from '../store/orders.ts';
 import { getProjectById } from '../store/projects.ts';
+import { knownSecrets } from './known-secrets.ts';
 import { recentFaults } from './numbers.ts';
 import { branchOf, type OrderTrees } from './ordertree.ts';
 import { closeRequest, findRequest, MAKES_AT, openRequest, type Program } from './programs.ts';
@@ -28,7 +27,7 @@ import { clashBetween, commitOf, contentOf, git, gitOrThrow, isAncestor } from '
 import { reportDraft } from './report.ts';
 import { heldBy, seriesOf } from './series.ts';
 import { asMarkdown, githubForm, gitlabOptions, opensRequest, requestText, seriesText, type RequestText } from './request-text.ts';
-import { envValues, foundWords, searchPatch, searchText, type Found, type KnownValue } from './secret-search.ts';
+import { foundWords, searchPatch, searchText, type Found, type KnownValue } from './secret-search.ts';
 
 type RequestChoice = Extract<DeliveryChoice, { way: 'request' }>;
 
@@ -40,7 +39,6 @@ const START_TIMEOUT_MS = 20_000;
 const TRIAL_TIMEOUT_MS = 30_000;
 // Whoever cancels an order waits for its request to be closed no longer than this.
 const CLOSE_TIMEOUT_MS = 20_000;
-const MAX_ENV_BYTES = 256 * 1024;
 
 // An order whose request was merged: how that was seen, the branch as it was then, and how many of its commits are somebody else's.
 export interface Merged extends Omit<MergeSeen, 'how'> {
@@ -249,26 +247,9 @@ export class Requests {
 
   // --- Secrets ---------------------------------------------------------------------
 
-  // The values this machine keeps as secrets: the key files, and the `.env` files of the project. One that the main line holds already is none.
+  // The values this machine keeps as secrets. One that the main line holds already is none.
   private async known(root: string, base: string): Promise<KnownValue[]> {
-    const values: KnownValue[] = [];
-    const keysOf = (place: KeyPlace): void => {
-      try {
-        for (const [name, value] of parseKeyFile(readKeyText(place), place.label)) if (value.length >= 12) values.push({ value, called: `the value of ${name} in ${place.label}` });
-      } catch {
-        // No such file, or one the service does not read keys from either.
-      }
-    };
-    keysOf(projectPlace(root));
-    keysOf(machinePlace(this.o.stateDir));
-    const listed = await git(root, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', ':(glob)**/.env*', ':(exclude,glob)**/node_modules/**']);
-    for (const path of listed.stdout.split('\0').filter((p) => p !== '' && !/example|sample|template/i.test(basename(p)))) {
-      try {
-        if ((await stat(join(root, path))).size <= MAX_ENV_BYTES) values.push(...envValues(await readFile(join(root, path), 'utf8'), path));
-      } catch {
-        // Gone, or not to be read.
-      }
-    }
+    const values = await knownSecrets(root, this.o.stateDir);
     if (values.length === 0) return [];
     const there = await git(root, ['grep', '--no-color', '-h', '-o', '-a', '-F', '-f', '-', base], { input: `${values.map((v) => v.value).join('\n')}\n` });
     const open = new Set(there.stdout.split('\n'));

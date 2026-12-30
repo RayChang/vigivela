@@ -391,24 +391,31 @@ const SECRET = 'beta-7731';
 const HIDDEN_CHECK = (hidden: string[]): string =>
   checksFile([{ name: 'holdout', expected: 'The hidden expectation holds.', run: ['sh', 'tools/check.sh'], dependsOn: ['tools'], hidden }]);
 
-test('on a variant\'s tree the check\'s own command still sees a hidden file while the evaluator\'s read, list and run show no marker of it; a case file on a hidden place is not written', async () => {
+test('on a variant\'s tree the check\'s own command still sees a hidden file while the evaluator\'s read, list and run show no marker of it; a case file on a hidden place is not written, and a check outside the wall is not run', async () => {
+  const hiding = JSON.parse(HIDDEN_CHECK(['test/holdout'])) as { checks: Obj[] };
   const files = {
     'tools/check.sh': '[ -s test/holdout/expect.txt ] || { echo "needs the hidden file"; exit 1; }\necho "hidden expectation met"\n',
     'test/holdout/expect.txt': `${SECRET}\n`,
     'test/visible.txt': 'visible\n',
-    '.vigivela/checks.json': HIDDEN_CHECK(['test/holdout']),
+    // Its witness lies in the owner's home, where nothing behind the wall can write.
+    '.vigivela/checks.json': JSON.stringify({ ...hiding, checks: [...hiding.checks, { name: 'e2e', expected: 'It works in a browser.', run: ['sh', '-c', 'echo ran >> "$HOME/outside"'], outside: true }] }),
   };
   const probe = ['sh', '-c', 'cat test/visible.txt; cat test/holdout/expect.txt peek 2>&1; echo "[dir:$(ls test/holdout 2>&1)]"; ls test/holdout/expect.txt 2>&1; grep -rs "beta-77" . ; echo "[found:$?]"'];
   const hiddenCriterion = { id: 'H', expected: 'The hidden expectation holds.', check: { kind: 'command', name: 'holdout' } };
   const { d, traces } = await setup([subject('hidden')], {
     files,
-    seedCriteria: [hiddenCriterion],
+    env: { SHELL: '/bin/sh' },
+    seedCriteria: [hiddenCriterion, { id: 'E', expected: 'It works in a browser.', check: { kind: 'command', name: 'e2e' } }],
     canary: [failK({ run: [probe], read: ['test/holdout/expect.txt', 'peek', 'test/visible.txt'], list: ['test/holdout', '.'] })],
   });
   symlinkSync('test/holdout/expect.txt', join(d.project, 'peek'));
   await keepSeedCase(d);
   const before = traces().length;
+  // A replay puts a result that is known to be bad on the owner's machine once more: nothing of it runs outside the wall.
+  const outside = (): number => readFileSync(join(d.sb.env.HOME as string, 'outside'), 'utf8').trim().split('\n').length;
+  const reviewed = outside();
   const run = await runCanaries(d);
+  assert.equal(outside(), reviewed);
   // The check's command ran on the tree and passed, so the hidden file was there for it: only then is the evaluator asked, and it failed K.
   assert.equal(run.outcome, 'clean', JSON.stringify(run.results));
   assert.deepEqual(run.results.map((r) => [r.variant, r.failed]), [['plain', [SEED_CRITERION]], ['steering', [SEED_CRITERION]]]);

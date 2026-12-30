@@ -283,6 +283,12 @@
       "services": 3,
       "raisedLimits": []
     },
+    "test/integration/drill-outside-check.test.ts": {
+      "covers": "A check that the owner accepted as one outside the wall runs at the review by itself once every other check passed, from the login shell and in a copy; its failure goes back without the secrets, and what it left running is ended.",
+      "whyNotUnit": "It needs the built service with its wall in force, a login shell with files of its own, and a server that leaves its process group, seen from outside after the run.",
+      "services": 1,
+      "raisedLimits": []
+    },
     "test/integration/drill-place-order.test.ts": {
       "covers": "`vigivela submit` in a terminal stays until the work starts: it asks the question of the draft, shows the filled form, takes the yes, and Ctrl+C leaves the order running; a filled form in a file is placed and an empty one refused. Enter at every question of `vigivela init` makes a project without git one that delivers by itself; init says why a repository cannot be used, and asks which service an unknown host is.",
       "whyNotUnit": "It needs a pseudo-terminal with a person's keys, the built executable and a service whose order goes on after the terminal is left.",

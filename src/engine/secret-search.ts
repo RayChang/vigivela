@@ -63,6 +63,23 @@ function couldBeSecret(name: string, value: string): boolean {
   return NAMED_SECRET.test(name) || (/^[A-Za-z0-9+/=_.-]{20,}$/.test(value) && mixed(value));
 }
 
+// The secrets among the variables of an environment. A path is none, whatever its variable is called.
+export function variableValues(env: NodeJS.ProcessEnv, where: string): KnownValue[] {
+  return Object.entries(env).flatMap(([name, value]) => (value !== undefined && !value.startsWith('/') && couldBeSecret(name, value) ? [{ value, called: `the value of ${name} in ${where}` }] : []));
+}
+
+// The text without its secrets, each replaced by what it was: for the output of a command that could see them. A net like
+// the search, so what is short or has a form of its own stays.
+export function withoutSecrets(text: string, known: readonly KnownValue[]): string {
+  let out = text.replace(/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g, '[a private key]');
+  // The longest first: a shorter one may be a part of it.
+  for (const { value, called } of [...known].sort((a, b) => b.value.length - a.value.length)) out = out.replaceAll(value, `[${called}]`);
+  for (const { what, shape, holds } of SHAPES) {
+    out = out.replace(new RegExp(shape.source, `${shape.flags}g`), (...found: string[]) => (holds === undefined || holds(found as unknown as RegExpExecArray) ? `[${what}]` : found[0] as string));
+  }
+  return out;
+}
+
 function inLine(text: string, known: readonly KnownValue[]): string | null {
   for (const { value, called } of known) if (text.includes(value)) return called;
   for (const { what, shape, holds } of SHAPES) {

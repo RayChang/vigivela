@@ -41,14 +41,14 @@ const ENOUGH = 10;
 // Why a run that passed may show nothing, or null. A tool that prints its help, finds no file or skips all it has ends
 // without a fault like one that ran everything. `hides`: the project keeps files from the models, and the run could read
 // them, so that nothing its output says is told.
-export function doubtfulPass(check: Pick<CommandCheck, 'name' | 'run'>, run: Pick<CommandRun, 'outputTail' | 'durationMs'>, last: ChecksTried | undefined, hides = false): string | null {
+export function doubtfulPass(check: Pick<CommandCheck, 'name' | 'run' | 'outside'>, run: Pick<CommandRun, 'outputTail' | 'durationMs'>, last: ChecksTried | undefined, hides = false): string | null {
   const why = doubt(check, run, last);
   return why !== null && hides ? `${check.name} ended without a fault and may not have run its tests, so its passing shows nothing about this result.` : why;
 }
 
-function doubt(check: Pick<CommandCheck, 'name' | 'run'>, run: Pick<CommandRun, 'outputTail' | 'durationMs'>, last: ChecksTried | undefined): string | null {
+function doubt(check: Pick<CommandCheck, 'name' | 'run' | 'outside'>, run: Pick<CommandRun, 'outputTail' | 'durationMs'>, last: ChecksTried | undefined): string | null {
   const before = triedAs(check, last);
-  if (before ? before.kind !== 'test' : !TEST_WORD.test([check.name, ...check.run].join(' '))) return null;
+  if (before ? before.kind !== 'test' : !check.outside && !TEST_WORD.test([check.name, ...check.run].join(' '))) return null;
   const tests = testsSeen(run.outputTail);
   const nothing = 'so its passing shows nothing about this result';
   if (tests === 0) return `${check.name} ended without a fault and ran no test, ${nothing}.`;

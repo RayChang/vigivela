@@ -30,6 +30,7 @@ export function commandCheckFrom(check: RegisteredCheck, registration: string, s
     appliesTo: [...check.appliesTo],
     dependsOn: [...check.dependsOn],
     hidden: [...check.hidden],
+    ...(check.outside ? { outside: true as const } : {}),
     ...(check.doesNotCover === undefined ? {} : { doesNotCover: check.doesNotCover }),
     registration,
     standing,
@@ -132,12 +133,12 @@ export function resolveCriteria(
 }
 
 // Whether a frozen command check is still what the project owner accepts: the
-// check is still registered under its name, with the same command. The service
-// runs a command only when both the approved revision and the owner's accepted
-// checks carry it.
+// check is still registered under its name, with the same command, on the same
+// side of the wall. The service runs a command only when both the approved
+// revision and the owner's accepted checks carry it.
 export function stillAccepted(check: CommandCheck, set: CheckSet | undefined): boolean {
   const current = set?.checks.find((c) => c.name === check.name);
-  return current !== undefined && JSON.stringify(current.run) === JSON.stringify(check.run);
+  return current !== undefined && JSON.stringify(current.run) === JSON.stringify(check.run) && current.outside === check.outside;
 }
 
 // Why a check that was offered to a worker is not run now: the accepted checks decide as they stand when the command would
@@ -145,7 +146,7 @@ export function stillAccepted(check: CommandCheck, set: CheckSet | undefined): b
 // ready with the project's history in reach, which would print such a file.
 export function notRunNow(check: RegisteredCheck, set: CheckSet | undefined, hid: boolean): string | null {
   const now = set?.checks.find((c) => c.name === check.name);
-  if (!now || now.hidden.length > 0 || !same(now.run, check.run)) return `The owner changed or removed the check ${check.name} meanwhile: it was not run.`;
+  if (!now || now.hidden.length > 0 || now.outside || !same(now.run, check.run)) return `The owner changed or removed the check ${check.name} meanwhile: it was not run.`;
   if (!hid && hiddenPathsOf(set).length > 0) return `The owner accepted a check meanwhile that keeps files from you: ${check.name} was not run.`;
   return null;
 }

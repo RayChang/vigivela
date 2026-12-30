@@ -5,8 +5,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CheckSet, CommandCheck, CommandRun, Criterion, RegisteredCheck } from '../../src/core/contracts.ts';
-import { commandVerdict, readOnlyNote, reviewCriteria, takeBaseline, versionLabel } from '../../src/engine/checks.ts';
-import { commandCheckFrom, draftProblems, resolveCriteria, stillAccepted } from '../../src/engine/registered.ts';
+import { commandVerdict, laterVerdict, readOnlyNote, reviewCriteria, takeBaseline, versionLabel } from '../../src/engine/checks.ts';
+import { commandCheckFrom, draftProblems, notRunNow, resolveCriteria, stillAccepted } from '../../src/engine/registered.ts';
 import type { ProposedCriterion } from '../../src/executor/adapter.ts';
 import type { ProjectId } from '../../src/core/ids.ts';
 import { openDatabase } from '../../src/store/database.ts';
@@ -178,6 +178,26 @@ test('a frozen command stays usable only while the accepted checks carry the sam
     'the check unit now applies to its deliverables and is not among its criteria',
   ]);
   assert.deepEqual(draftProblems({ criteria, deliverables: [{ path: 'src/a.ts', description: '' }] }, set, undefined, EMPTY), []);
+});
+
+test('outside: the yes is part of what was approved, so a check that gains or loses it is another one', () => {
+  const beyond: RegisteredCheck = { ...registered, outside: true };
+  const frozen = commandCheckFrom(beyond, set.digest, false);
+  assert.equal(frozen.outside, true);
+  assert.equal(Object.hasOwn(check, 'outside'), false);
+  const withYes: CheckSet = { ...set, checks: [beyond] };
+  assert.equal(stillAccepted(frozen, withYes), true);
+  assert.equal(stillAccepted(frozen, set), false, 'the owner took the yes back');
+  assert.equal(stillAccepted(check, withYes), false, 'agreed as one behind the wall');
+  assert.match(notRunNow(registered, withYes, false) ?? '', /changed or removed the check unit/);
+});
+
+test('a check that waits for the others is open, and neither passed nor failed', () => {
+  const waiting = laterVerdict({ ...check, outside: true }, NOW);
+  assert.deepEqual([waiting.evidence.passed, waiting.unverifiable, waiting.later], [false, null, true]);
+  const { criteria, unverifiable } = reviewCriteria(EMPTY, [{ id: 'E', expected: 'It works.', check: { ...check, outside: true } }], NOW, new Map([['E', waiting]]), null, []);
+  assert.deepEqual([criteria[0]?.result, criteria[0]?.testedVersion, unverifiable], ['pending', null, []]);
+  assert.match(criteria[0]?.evidence?.observed ?? '', /^unit was not run: it runs outside the wall, once every other check has passed\.$/);
 });
 
 test('doesNotCover: copied into the command check, and a draft is held to it like the other settings', () => {

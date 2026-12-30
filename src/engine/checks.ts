@@ -80,7 +80,18 @@ export interface CommandVerdict {
   evidence: CheckEvidence;
   // Why the runs settle nothing, or null when they do.
   unverifiable: string | null;
+  // It was not its turn: the criterion stays open.
+  later?: true;
 }
+
+// A check outside the wall is not run before every other check has passed, nor anywhere but at the review of an order.
+export const laterVerdict = (check: CommandCheck, now: string): CommandVerdict => ({
+  evidence: { ...evidenceOf(check), passed: false, observed: `${check.name} was not run: it runs outside the wall, once every other check has passed.`, testedDigest: null, checkedAt: now, runs: [] },
+  unverifiable: null,
+  later: true,
+});
+
+const evidenceOf = (check: CommandCheck): Pick<CheckEvidence, 'tool' | 'args'> => ({ tool: 'command', args: { check: check.name, run: JSON.stringify(check.run), ...(check.outside ? { outside: 'yes' } : {}) } });
 
 function describeRun(check: CommandCheck, run: CommandRun): string {
   if (run.timedOut) return `timed out after ${check.timeoutSeconds} s`;
@@ -107,8 +118,7 @@ export const packagesNote = (stale: StalePackages, own: boolean): string =>
 // `doubtOn`: why one that passed shows nothing (tests-here.ts); that settles nothing either.
 export function commandVerdict(check: CommandCheck, runs: readonly CommandRun[], problem: string | null, now: string, noteOn: (run: CommandRun) => string | null = () => null, doubtOn: (run: CommandRun) => string | null = () => null): CommandVerdict {
   const evidence = (passed: boolean, observed: string): CheckEvidence => ({
-    tool: 'command',
-    args: { check: check.name, run: JSON.stringify(check.run) },
+    ...evidenceOf(check),
     passed,
     observed,
     testedDigest: null,
@@ -162,8 +172,8 @@ export function reviewCriteria(
       if (verdict.unverifiable) unverifiable.push({ criterionId: criterion.id, reason: verdict.unverifiable });
       results.push({
         criterionId: criterion.id,
-        result: verdict.unverifiable ? 'unverified' : verdict.evidence.passed ? 'pass' : 'fail',
-        testedVersion: commandVersion,
+        result: verdict.later ? 'pending' : verdict.unverifiable ? 'unverified' : verdict.evidence.passed ? 'pass' : 'fail',
+        testedVersion: verdict.later ? null : commandVersion,
         evidence: verdict.evidence,
         reviewer: REVIEWER,
       });

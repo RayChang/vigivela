@@ -16,7 +16,7 @@ function linesOf(order: WorkOrder, field: WorkOrderField): string[] {
       return order.deliverables.map((d) => (d.description === '' ? d.path : `${d.path}: ${d.description}`));
     case 'criteria':
       // Approving a change approves the commands its criteria run.
-      return order.criteria.map((c) => (c.check.kind === 'command' ? `${c.expected} (${c.check.run.join(' ')})` : c.expected));
+      return order.criteria.map((c) => (c.check.kind === 'command' ? `${c.expected} (${c.check.run.join(' ')}${c.check.outside ? ', outside the wall' : ''})` : c.expected));
     case 'replaces':
       return (order.replaces ?? []).map((r) => `${r.expected} (${r.reason})`);
     case 'budget':

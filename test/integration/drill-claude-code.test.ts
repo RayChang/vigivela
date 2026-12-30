@@ -649,14 +649,14 @@ test('the registered checks are offered to the agent by name, and the service ru
               }),
             },
           ],
-          execute: [{ answer: doneAnswer(), edits: [{ path: 'report.txt', content: 'total: 2\n' }], turns: [{ checks: ['total'], edits: [{ path: 'report.txt', content: 'total: 3\n' }] }, { checks: ['total', 'lint'] }] }],
+          execute: [{ answer: doneAnswer(), edits: [{ path: 'report.txt', content: 'total: 2\n' }], turns: [{ checks: ['total'], edits: [{ path: 'report.txt', content: 'total: 3\n' }] }, { checks: ['total', 'lint', 'e2e'] }] }],
         },
       ],
     }
   );
   const d = await setupClaude(
     script(),
-    { '.vigivela/checks.json': checksFile([{ name: 'total', expected: 'The report states the right total.', run: ['grep', '-q', 'total: 3', 'report.txt'] }]) },
+    { '.vigivela/checks.json': checksFile([{ name: 'total', expected: 'The report states the right total.', run: ['grep', '-q', 'total: 3', 'report.txt'] }, { name: 'e2e', expected: 'It opens in a browser.', run: ['true'], outside: true }]) },
   );
   await acceptChecks(d);
   const orderId = await submit(d, 'Write the report');
@@ -672,6 +672,8 @@ test('the registered checks are offered to the agent by name, and the service ru
   assert.equal(readFileSync(join(d.project, 'report.txt'), 'utf8'), 'total: 3\n');
   // The agent had it run on its work first, found its fault and put it right in the same call: the review's own run is the third.
   assert.match(d.fake.prints()[1]?.prompt ?? '', /# The checks you can have run\n[\s\S]*\n- total: The report states the right total\.\n/);
+  const offer = (d.fake.prints()[1]?.prompt ?? '').split(/^# /m).find((part) => part.startsWith('The checks you can have run')) ?? '';
+  assert.doesNotMatch(offer, /e2e/, 'one outside the wall is nothing the agent can have run');
   assert.deepEqual(
     queryDb<{ asked_by: string | null; result: string }>(d.sb, 'SELECT asked_by, result FROM check_runs WHERE order_id = ? ORDER BY rowid', orderId).map((r) => [r.asked_by, (JSON.parse(r.result) as { exitCode: number }).exitCode]),
     [['worker', 1], ['worker', 0], [null, 0]],

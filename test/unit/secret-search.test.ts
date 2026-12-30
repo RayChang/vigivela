@@ -2,7 +2,7 @@
 // what only looks like one lets the order go.
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { envValues, foundWords, searchPatch, searchText } from '../../src/engine/secret-search.ts';
+import { envValues, foundWords, searchPatch, searchText, withoutSecrets } from '../../src/engine/secret-search.ts';
 
 // Built here, so that no file of the repository has the shape of a key.
 const of = (start: string, length: number, body = 'aB3dE5gH7j'): string => start + body.repeat(Math.ceil(length / body.length)).slice(0, length);
@@ -54,4 +54,16 @@ test('what only looks like a secret is let go', () => {
   assert.deepEqual(searchPatch(patch('a.ts', ...harmless), []), []);
   // A line that goes, or that stood there before, is not sent anew.
   assert.deepEqual(searchPatch(`diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,1 +1,1 @@\n-${of('ghp_', 36)}\n+gone\n`, []), []);
+});
+
+test('a secret is taken out of a text, by its value or by its shape, and the rest of the text stays', () => {
+  const known = [{ value: 'hunter2-hunter2', called: 'the value of DB_PASSWORD in .env' }, { value: 'hunter2-hunter2-longer', called: 'the value of DB_ROOT in .env' }];
+  assert.equal(withoutSecrets('login with hunter2-hunter2 failed', known), 'login with [the value of DB_PASSWORD in .env] failed');
+  assert.equal(withoutSecrets('x=hunter2-hunter2-longer', known), 'x=[the value of DB_ROOT in .env]', 'the longer value first');
+  const token = of('ghp_', 40);
+  assert.equal(withoutSecrets(`one ${token} two ${token}`, []), 'one [a token of GitHub] two [a token of GitHub]');
+  const line = (word: string): string => `-----${word} PRIVATE KEY-----`;
+  const pem = [line('BEGIN'), of('MII', 40), line('END')].join('\n');
+  assert.equal(withoutSecrets(`before\n${pem}\nafter`, []), 'before\n[a private key]\nafter');
+  assert.equal(withoutSecrets('expected 3 notes, got 2', known), 'expected 3 notes, got 2');
 });

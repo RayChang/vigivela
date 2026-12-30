@@ -184,7 +184,7 @@ import { OWNER_PLACES } from '../project/skill.ts';
 import { getProjectById, getSources, projectRoots } from '../store/projects.ts';
 import { hiddenKeyRoots, type RemovalFiles } from '../store/removals.ts';
 import { NO_SERVICE_SINK, type ServiceError, type ServiceSink } from '../store/journal.ts';
-import { baselineWarnings, changedSinceReview, commandVerdict, packagesNote, readOnlyNote, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
+import { baselineWarnings, changedSinceReview, commandVerdict, laterVerdict, packagesNote, readOnlyNote, reviewCriteria, REVIEWER, takeBaseline, versionLabel, versionsOnDisk, type CommandVerdict } from './checks.ts';
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock } from './blocks.ts';
 import { BunSqliteSaver } from './checkpointer.ts';
 import { Turns } from './turns.ts';
@@ -208,7 +208,7 @@ import { checkEnvironment, OUTPUT_TAIL_CHARS, runCommand, type CommandResult } f
 import { listProjectDir, readProjectFile, replaceCopyFile, skillToOpen, ViewRefusal } from './projectview.ts';
 import { openCanonicalDescriptor, readCanonicalLink } from './view-descriptor.ts';
 import { AgentBroker, brokeredTools, type AgentActions, type AgentChild } from '../executor/agent-tools.ts';
-import { realPath, recordedWalls, within, type Wall, type WallView } from './wall.ts';
+import { findProgram, realPath, recordedWalls, within, type Wall, type WallView } from './wall.ts';
 import { checkWarnings, draftProblems, notRunNow, pipelinesTouched, pipelineWarnings, restedOn, secretsRefusal, stillAccepted, withinDeliverables, writeRefusal } from './registered.ts';
 import { criteriaOf, earlierPoints, givenUpWords, ownCriteria, passedWords, pointsToTakeOver, type AgreementCriteria } from './earlier.ts';
 import { GOES_ON, goesOnFrom, goingOnFor, TOOK_OVER, tookOver, withTakenOver, type GoesOn, type TookOver } from './going-on.ts';
@@ -222,7 +222,9 @@ import { closeOrder, JOINED, resultWords, untestedWords, type CloseInput } from 
 import { Requests, requestWait, type RequestNews } from './requests.ts';
 import { doubtfulPass, fairRuns, needsNoPorts, nextRun } from './tests-here.ts';
 import { byPlace, CLASHED, closeWithCarrier, hasJoined, heldBy, membersOf, notBegun, openLine, PUT_ON_TOP, seriesOf, standingOf, type Member } from './series.ts';
-import { foundWords } from './secret-search.ts';
+import { foundWords, variableValues, withoutSecrets } from './secret-search.ts';
+import { knownSecrets } from './known-secrets.ts';
+import { loginEnvironment, loginShell, outsideEnvironment, stopMarked } from './outside.ts';
 import { removeOrderTree, type CommitResult, type TakeResult } from './repository.ts';
 import { isMarkedForAudit, shareInTenThousandths } from './audit.ts';
 import { countUnjudgedOrders, insertAudit } from '../store/audits.ts';
@@ -257,7 +259,7 @@ const whose = (home: ProcessHome): string => home.label ?? `order ${home.orderId
 
 interface RunRecorder {
   // `askedBy`: the worker asked for the run while it worked; absent for a review's own.
-  started(run: { runId: string; criterionId: string; checkName: string; process: ProcessRecord; startedAt: string; roleCallId: string | null; argv: string[] | null; askedBy?: 'worker' }): void;
+  started(run: { runId: string; criterionId: string; checkName: string; process: ProcessRecord; startedAt: string; roleCallId: string | null; argv: string[] | null; askedBy?: 'worker'; outside?: true }): void;
   ended(runId: string, outcome: CheckRunOutcome, result: CommandRun | null, at: string): void;
 }
 
@@ -584,6 +586,7 @@ export class Engine {
   private readonly trying = new Set<Promise<void>>();
   // The commands found in a project, while they are tried before they become checks (trying.ts).
   private readonly checkTrying = new CheckTrying();
+  private readonly outsideLine = new OneAtATime();
   private readonly trials: Trials;
   private readonly canaryRuns = new Map<string, { controller: AbortController; done: Promise<void> }>();
   // The try-outs in flight, by ID.
@@ -1023,7 +1026,9 @@ export class Engine {
     await Promise.all(
       listOpenCheckRuns(this.db).map(async (run) => {
         const label = `check process ${run.process.pid} (${run.checkName}, criterion ${run.criterionId})`;
-        if (!(await this.settleLeftover(run.process, label, run.orderId, { checkRunId: run.runId }))) return;
+        const ended = await this.settleLeftover(run.process, label, run.orderId, { checkRunId: run.runId });
+        // One outside the wall may have left more than its group.
+        if (!(await stopMarked(run.runId)) || !ended) return;
         const now = this.now();
         transaction(this.db, () => endCheckRun(this.db, run.runId, 'interrupted', null, now));
       }),
@@ -3977,7 +3982,7 @@ export class Engine {
     const commandCriteria = revision.workOrder.criteria.filter((c) => c.check.kind === 'command');
     if (commandCriteria.length > 0) await this.withNewPackages(row);
     const before = commandCriteria.length > 0 ? versionsOnDisk(root, submitted) : null;
-    const verdicts = commandCriteria.length > 0 ? await this.runCommandChecks(row, attempt, root, commandCriteria) : new Map<string, CommandVerdict>();
+    const verdicts = commandCriteria.length > 0 ? await this.runChecksOfReview(row, attempt, root, revision.workOrder.criteria) : new Map<string, CommandVerdict>();
     if (!verdicts) {
       // Stopped: a review cut short is not recorded. After a restart it runs
       // again from the start; a cancelled or revoked order has moved on.
@@ -5388,12 +5393,12 @@ export class Engine {
   }
 
   // The checks the worker may have run on its work while it works: those the owner accepted, by name, and no other command
-  // (design of 2026-12-27, part A). Not one that hides a path: its output could tell what it hides. A run tells the worker
+  // (design of 2026-12-27, part A). Not one that hides a path: its output could tell what it hides; nor one outside the wall. A run tells the worker
   // what the review will find and proves nothing. `files` is where the order's files are, `copy` the worker's work copy of
   // them, null for a worker that writes there itself. Null where there is no check to run.
   private workerChecks(row: OrderRow, attempt: AttemptRow, criteria: readonly Criterion[], root: string, files: string, copy: string | null): { runnable: RunnableChecks; run: (name: string) => Promise<RoleRun>; end: () => Promise<void> } | null {
     const accepted = latestCheckSet(this.db, row.projectId);
-    const offered = (accepted?.checks ?? []).filter((c) => c.hidden.length === 0);
+    const offered = (accepted?.checks ?? []).filter((c) => c.hidden.length === 0 && !c.outside);
     if (offered.length === 0) return null;
     const criterionOf = (name: string): string | undefined => criteria.find((c) => c.check.kind === 'command' && c.check.name === name)?.id;
     // What a check may ask git at the review, it may ask here too, but for one thing: git would print a committed file that a
@@ -5506,7 +5511,7 @@ export class Engine {
               ...(run.argv === null ? {} : { argv: run.argv }),
               ...(run.askedBy === undefined ? {} : { askedBy: run.askedBy }),
             },
-            this.walls(),
+            run.outside ? null : this.walls(),
           ),
         );
       },
@@ -6313,18 +6318,32 @@ export class Engine {
     this.askPersonAboutChange(row, proposal, outcome.sentence === '' ? [] : [outcome.sentence], gate, { verdict: 'escalate', reason: outcome.sentence, ruleId: verdict.ruleId }, now, by);
   }
 
+  // The command criteria of a review: those behind the wall, and once nothing that a program can check speaks against the
+  // result, those outside it. Null when the run was stopped.
+  private async runChecksOfReview(row: OrderRow, attempt: AttemptRow, root: string, criteria: readonly Criterion[]): Promise<Map<string, CommandVerdict> | null> {
+    const commands = criteria.filter((c) => c.check.kind === 'command');
+    const outside = commands.filter((c) => c.check.kind === 'command' && c.check.outside);
+    const behind = commands.filter((c) => !outside.includes(c));
+    const verdicts = behind.length > 0 ? await this.runCommandChecks(row, attempt, root, behind) : new Map<string, CommandVerdict>();
+    if (verdicts === null || outside.length === 0) return verdicts;
+    const soFar = reviewCriteria(root, criteria.filter((c) => !outside.includes(c)), this.now(), verdicts, null, hiddenPathsOf(latestCheckSet(this.db, row.projectId)));
+    const inTurn = soFar.criteria.every((c) => c.result === 'pass' || c.result === 'pending');
+    const more = await this.runCommandChecks(row, attempt, root, outside, inTurn);
+    return more && new Map([...verdicts, ...more]);
+  }
+
   // Run the command criteria of a review. Each check runs once (twice when it
   // is marked unstable or failed), never again until it passes, and once however many
   // criteria name it: they share its verdict. Every run is recorded when it
   // starts and when it ends. Returns null when the run was stopped: the order
   // was cancelled or revoked, or the service is stopping.
-  private async runCommandChecks(row: OrderRow, attempt: AttemptRow, root: string, criteria: readonly Criterion[]): Promise<Map<string, CommandVerdict> | null> {
+  private async runCommandChecks(row: OrderRow, attempt: AttemptRow, root: string, criteria: readonly Criterion[], outside = false): Promise<Map<string, CommandVerdict> | null> {
     const controller = this.callFor(row.orderId);
     try {
       // A check may ask git, as it can in the project itself: a worktree's own metadata lies in the repository it was made from.
       const tree = orderTreeOf(this.db, row.orderId);
       const git = tree?.prefix === '' ? [tree.gitDir] : [];
-      return await this.commandChecksOn({ projectId: row.projectId, projectRoot: this.requireProject(row.projectId).root, source: root, read: git, about: () => this.packagesNote(row.orderId, root, root), criteria, signal: controller.signal, recorder: this.orderRecorder(row, attempt), label: `order ${row.orderId}` });
+      return await this.commandChecksOn({ projectId: row.projectId, projectRoot: this.requireProject(row.projectId).root, source: root, read: git, about: () => this.packagesNote(row.orderId, root, root), criteria, outside, signal: controller.signal, recorder: this.orderRecorder(row, attempt), label: `order ${row.orderId}` });
     } finally {
       this.calls.delete(row.orderId);
     }
@@ -6407,9 +6426,55 @@ export class Engine {
     });
   }
 
+  // One accepted check of the project outside the wall (outside.ts), in a copy of the candidate for this run alone. What may
+  // run, and when, is decided by the caller. What it printed is given back without the secrets that are known here: it goes
+  // on record and to a model. Null when the run was stopped before the command began.
+  private async runOutside(
+    run: readonly string[],
+    { projectId, projectRoot, source, timeoutMs, signal, runId, startedAt, onStart }: { projectId: ProjectId; projectRoot: string; source: string; timeoutMs: number; signal: AbortSignal; runId: string; startedAt: string; onStart: (record: ProcessRecord) => void },
+  ): Promise<CommandResult | null> {
+    let drop = (): void => {};
+    const once = async (): Promise<CommandResult> => {
+      let env;
+      let argv;
+      let cwd;
+      let known;
+      try {
+        env = await loginEnvironment({ shell: loginShell(process.env), env: process.env, signal });
+        known = [...variableValues(env, 'your login shell'), ...(await knownSecrets(projectRoot, dirname(this.workBase)))];
+        const [name = '', ...rest] = run;
+        const program = name.includes('/') ? name : findProgram(name, env.PATH);
+        if (program === null) throw new Error(`${name} is not on the PATH of your login shell.`);
+        argv = [program, ...rest];
+        const inCopy = await this.copyForRun(source, this.kept(projectId).dirs, false, signal);
+        drop = inCopy.drop;
+        lendGit(source, inCopy.tree);
+        cwd = inCopy.tree;
+      } catch (error) {
+        return { kind: 'not_started', reason: (error as Error).message };
+      }
+      // Twice what is kept, so that a secret at the cut is whole when it is looked for.
+      const result = await runCommand(argv, { cwd, env: outsideEnvironment(env, runId), label: run[0], timeoutMs, tailChars: 2 * OUTPUT_TAIL_CHARS, signal, startedAt, onStart });
+      // What left the group of the command is known by its mark.
+      const gone = await stopMarked(runId);
+      return result.kind === 'ended' ? { ...result, groupGone: result.groupGone && gone, outputTail: withoutSecrets(result.outputTail, known).slice(-OUTPUT_TAIL_CHARS) } : result;
+    };
+    try {
+      // One at a time on this machine, of whatever project: such tests use the same ports and the same database each time.
+      const result = await this.outsideLine.within('outside', once, signal);
+      return result.kind === 'not_started' && (signal.aborted || this.stopping) ? null : result;
+    } catch (error) {
+      if (signal.aborted || this.stopping) return null;
+      throw error;
+    } finally {
+      drop();
+    }
+  }
+
   // The commands of a set of criteria, run behind the wall with `source` shown
   // as the project (the project itself, an order's worktree, or a copy of the
-  // project for a canary), read-only, and `read` beside it.
+  // project for a canary), read-only, and `read` beside it. A check outside the
+  // wall runs only where `outside` says that its turn has come.
   private async commandChecksOn(input: {
     projectId: ProjectId;
     projectRoot: string;
@@ -6418,6 +6483,7 @@ export class Engine {
     // What there is to say of the packages beside a check that failed.
     about?: () => string | null;
     criteria: readonly Criterion[];
+    outside?: boolean;
     signal: AbortSignal;
     recorder: RunRecorder;
     label: string;
@@ -6429,6 +6495,10 @@ export class Engine {
     for (const criterion of criteria) {
       const check = criterion.check;
       if (check.kind !== 'command') continue;
+      if (check.outside && !input.outside) {
+        verdicts.set(criterion.id, laterVerdict(check, this.now()));
+        continue;
+      }
       const shared = ran.get(check.name);
       if (shared) {
         verdicts.set(criterion.id, shared);
@@ -6443,7 +6513,7 @@ export class Engine {
       // Refused before any run: the refusal is this criterion's own, and a later one that names the check asks again.
       let refused = false;
       const last = lastTry(this.db, input.projectId);
-      const withoutPorts = needsNoPorts(check, last);
+      const withoutPorts = !check.outside && needsNoPorts(check, last);
       for (let next = nextRun(runs, withoutPorts, check.unstable); next !== null; next = nextRun(runs, withoutPorts, check.unstable)) {
         const { ports } = next;
         if (input.signal.aborted || this.stopping) return null;
@@ -6459,18 +6529,16 @@ export class Engine {
         }
         const runId = newId('run');
         const startedAt = this.now();
-        writes = latestCheckSet(this.db, input.projectId)?.checks.find((c) => c.name === check.name)?.writes ?? false;
-        const result = await this.runWalled(check.run, {
-          ...input,
-          writes,
-          ports,
+        writes = check.outside || (latestCheckSet(this.db, input.projectId)?.checks.find((c) => c.name === check.name)?.writes ?? false);
+        const how = {
           timeoutMs: check.timeoutSeconds * 1000,
           startedAt,
-          onStart: (record) => {
-            recorder.started({ runId, criterionId: criterion.id, checkName: check.name, process: record, startedAt, roleCallId: null, argv: null });
-            this.log(`${label}: criterion ${criterion.id}: started ${check.name} as process ${record.pid} (${record.executable})`);
+          onStart: (record: ProcessRecord) => {
+            recorder.started({ runId, criterionId: criterion.id, checkName: check.name, process: record, startedAt, roleCallId: null, argv: null, ...(check.outside ? { outside: true } : {}) });
+            this.log(`${label}: criterion ${criterion.id}: started ${check.name}${check.outside ? ' outside the wall' : ''} as process ${record.pid} (${record.executable})`);
           },
-        });
+        };
+        const result = check.outside ? await this.runOutside(check.run, { ...input, ...how, runId }) : await this.runWalled(check.run, { ...input, ...how, writes, ports });
         if (result === null) return null;
         if (result.kind === 'not_started') {
           problem = `The command of ${check.name} could not be started: ${result.reason}`;

@@ -24,7 +24,13 @@ Design: `design.md`. Trials: `trials/results.md`. Branch `feature/worker-makes-f
   - [x] A pass without a test, and a check that fails now and then, are no result
   - [x] The wording for the specification (`spec-wording.md`)
   - [x] The user's word on it (2026-12-30); it is in the specification
-- [ ] Slices 3 to 6 (see the design, "Order of work")
+- [ ] Slice 5, end-to-end tests (P5), before slices 3 and 4 by the user's word of 2026-12-30
+  - [x] 5.1 An accepted check with `"outside": true` runs at the review, outside the wall, after every other check has passed; no agent, no replay of a known-bad case and no trial of the evaluator can start it
+  - [ ] 5.2 `init` and `checks find` find such tests (settings of the known tools, CI, scripts with `e2e` in the name, sub-projects), ask apart with no as the proposed answer, and try them once outside after a yes
+  - [ ] 5.3 "It did not run" is told apart from "it failed": a port taken, a browser or a database missing go to the owner; a changed script or setting is shown to a person before it runs
+  - [ ] 5.4 The wording for the specification, put to the user
+  - [ ] 5.5 P5a: a browser for the evaluator where the project has no such tests
+- [ ] Slices 3, 4 and 6 (see the design, "Order of work")
 
 ## Results (2026-12-30, slices 1 and 2; nothing of it is merged)
 
