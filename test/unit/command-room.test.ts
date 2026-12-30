@@ -30,12 +30,14 @@ interface Room { base: string; shown: string[]; home: string; project: string; s
 
 async function room(): Promise<Room> {
   const base = realpathSync(await makeTempDir('vgv-room-'));
-  const [home, project, state, tools] = ['home', 'project', 'state', 'home/.tools/bin'].map((d) => join(base, d)) as [string, string, string, string];
+  // The files of a run lie in the state directory, which no process is shown: so they do here.
+  const [home, state, project, tools] = ['home', 'state', 'state/work/run/tree', 'home/.tools/bin'].map((d) => join(base, d)) as [string, string, string, string];
   for (const dir of [home, project, state, tools]) mkdirSync(dir, { recursive: true });
   writeFileSync(join(tools, 'tool'), '#!/bin/sh\necho a tool\n');
   chmodSync(join(tools, 'tool'), 0o755);
   writeFileSync(join(project, 'ordinary.mjs'), ORDINARY);
   writeFileSync(join(project, 'harmful.mjs'), HARMFUL);
+  writeFileSync(join(project, 'package.json'), JSON.stringify({ name: 'a-project', scripts: { hello: 'echo hello' } }));
   const lines: string[] = [];
   const shown = [realpathSync(dirname(process.execPath)), tools, ...bridgePrefix()];
   const wall = await sandboxRuntimeWall({ home, read: shown, hidden: [state], path: `${dirname(process.execPath)}:${tools}:${process.env.PATH}`, helperDir: join(state, 'wall'), log: (m) => void lines.push(m) });

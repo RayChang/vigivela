@@ -594,7 +594,10 @@ function macCovers(hidden: readonly string[], own: readonly string[], needed: re
     lines.push(`(deny ${READ_OPS} ${WRITE_OPS} ${filter} ${NOT_THERE})`);
     const through = new Set<string>();
     for (const path of kept) for (let up = dirname(path); within(up, dir); up = dirname(up)) through.add(up);
-    if (through.size > 0) lines.push(`(allow file-read-metadata ${[...through].map((path) => `(literal ${sbpl(path)})`).join(' ')})`);
+    // Closed as "not permitted", and not as "not there" like the rest: a tool that looks through the directories above its
+    // own for settings (Bun, esbuild) passes over one it may not read, and gives up at one that is not there.
+    const literals = [...through].map((path) => `(literal ${sbpl(path)})`).join(' ');
+    if (through.size > 0) lines.push(`(deny file-read* file-read-data ${literals})`, `(allow file-read-metadata ${literals})`);
   }
   return lines;
 }

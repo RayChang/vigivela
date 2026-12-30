@@ -10,6 +10,7 @@ await can('a temporary file', () => writeFileSync(join(mkdtempSync(join(tmpdir()
 await can('mktemp', () => { const r = spawnSync('sh', ['-c', 'd=$(mktemp -d) && f=$(mktemp -t name.XXXXXX) && echo x > "$d/f" && echo x > "$f"'], { encoding: 'utf8' }); if (r.status !== 0) throw new Error(r.stderr); });
 await can('a file in the home', () => { mkdirSync(join(process.env.HOME, '.cache/tool'), { recursive: true }); writeFileSync(join(process.env.HOME, '.cache/tool/f'), 'x'); });
 await can('a child', () => spawnSync('sh', ['-c', 'exit 3']).status === 3);
+await can('a script of the project', () => { const r = spawnSync(process.execPath, ['run', 'hello'], { encoding: 'utf8' }); if (r.status !== 0) throw new Error(r.stderr); });
 await can('a server on a free port', () => asked('127.0.0.1'));
 await can('a server on every address', () => asked());
 await can('a socket file', () => new Promise((done, fail) => { const at = join(mkdtempSync(join(tmpdir(), 's-')), 's'); const s = listen((c) => c.end()); s.on('error', fail); s.listen(at, () => { const c = connect(at); c.on('error', fail); c.on('connect', () => { c.destroy(); s.close(); done(true); }); }); }));
