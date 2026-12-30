@@ -346,7 +346,7 @@
     "test/integration/drill-sandbox-runtime.test.ts": {
       "covers": "Behind the sandbox runtime's wall, a process the service runs reaches only the hosts its adapter names, keeps its scratch space to itself, and finds the service's directories hidden.",
       "whyNotUnit": "It needs the built service with the sandbox runtime, listeners on the host, the host's /tmp and its process table.",
-      "services": 11,
+      "services": 12,
       "raisedLimits": []
     },
     "test/integration/drill-series.test.ts": {

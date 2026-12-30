@@ -238,9 +238,16 @@ test.skipIf(MAC)('a service that is killed leaves its bridges behind; the next o
   await d.service.kill();
   assert.equal(left.every(alive), true, 'nothing ends them when the service is killed');
 
+  // Whatever wall the next one has: here none.
+  d.sb.env.VIGIVELA_WALL = 'off';
   d.service = await startService(d.sb);
   await waitFor('the bridges of the killed service to end', async () => (left.some(alive) ? undefined : true), 5_000);
   for (const pid of left) assert.ok(d.service.log().includes(`wall: ended a bridge process (${pid}) that an earlier run of the service left behind`));
+  assert.equal(existsSync(join(d.sb.stateDir, 'wall', 'bridges.json')), false);
+  await d.service.stop();
+
+  d.sb.env.VIGIVELA_WALL = 'srt';
+  d.service = await startService(d.sb);
   const second = (await runCli(d.sb, d.project, ['service', 'status', '--json'])).json<HealthResult>();
   const own = bridgesOf(second.pid);
   assert.equal(own.length, left.length);
@@ -259,17 +266,6 @@ test.skipIf(MAC)('a service that is killed leaves its bridges behind; the next o
   // A wall that is not closed keeps the service from ending at all.
   await waitFor('the service that was asked to stop to end', async () => (alive(third.pid) ? undefined : true), 10_000);
   await waitFor('the bridges of the service that was asked to stop to end', async () => (last.some(alive) ? undefined : true), 5_000);
-  assert.equal(existsSync(join(d.sb.stateDir, 'wall', 'bridges.json')), false);
-
-  // Nor does it matter which wall the next one has: with none, it still ends what the last one left.
-  d.service = await startService(d.sb);
-  const fourth = (await runCli(d.sb, d.project, ['service', 'status', '--json'])).json<HealthResult>();
-  const orphans = bridgesOf(fourth.pid);
-  assert.equal(orphans.length, left.length);
-  await d.service.kill();
-  d.sb.env.VIGIVELA_WALL = 'off';
-  d.service = await startService(d.sb);
-  await waitFor('the bridges to end under a service without a wall', async () => (orphans.some(alive) ? undefined : true), 5_000);
   assert.equal(existsSync(join(d.sb.stateDir, 'wall', 'bridges.json')), false);
 });
 
