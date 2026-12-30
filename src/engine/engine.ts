@@ -25,6 +25,7 @@ import type {
   CanaryVariantResult,
   ChangedScript,
   ChecksTried,
+  CommandCheck,
   CommandRun,
   ContextVersion,
   Criterion,
@@ -104,7 +105,7 @@ import {
   type RoleTools,
 } from '../executor/roles.ts';
 import { CredentialError, type CredentialReader } from '../executor/credentials.ts';
-import { capitalized, placeWord, requestWord } from '../core/words.ts';
+import { capitalized, changeWords, placeWord, requestWord } from '../core/words.ts';
 import { locksIn, staleIn, type LockName } from '../project/packages.ts';
 import { inspectFile } from '../project/discovery.ts';
 import { secretsDirOf } from '../project/secrets.ts';
@@ -196,7 +197,8 @@ import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolver
 import { additionsOf, admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
 import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS } from './arbiter.ts';
 import { carryOver, objectionText, withAgreement } from './negotiation.ts';
-import { changedIn, holdsScripts, runsByName, scriptsPoint, SCRIPTS_POINT } from './changed-scripts.ts';
+import { changedIn, holdsScripts, runsByName, scriptsNow, scriptsPoint, SCRIPTS_POINT } from './changed-scripts.ts';
+import { asksBefore, changedVerdict, changeOf, notTheWork, type OutsideTurn } from './outside-turn.ts';
 import { CheckTrying, leftTrying, noteTrying, withEarlier, type TryAsk, type TryPlace } from './trying.ts';
 import type { Machine } from './why-failed.ts';
 import { evaluatorCriteria, failedBeside, findingsInProject, judgedReviews, judgeFailureSentence, judgeRequest, judgmentConclusion, leftToPerson, RUN_CAP, RUN_EMPTY, RUN_NOT_ALLOWED, RUNS_PER_CALL, runSeconds, type CallRun, type JudgmentConclusion } from './judging.ts';
@@ -209,7 +211,7 @@ import { listProjectDir, readProjectFile, replaceCopyFile, skillToOpen, ViewRefu
 import { openCanonicalDescriptor, readCanonicalLink } from './view-descriptor.ts';
 import { AgentBroker, brokeredTools, type AgentActions, type AgentChild } from '../executor/agent-tools.ts';
 import { findProgram, realPath, recordedWalls, within, type Wall, type WallView } from './wall.ts';
-import { checkWarnings, draftProblems, notRunNow, pipelinesTouched, pipelineWarnings, restedOn, secretsRefusal, stillAccepted, withinDeliverables, writeRefusal } from './registered.ts';
+import { checkWarnings, draftProblems, notRunNow, pipelinesTouched, pipelineWarnings, restedOn, restsOnFile, secretsRefusal, stillAccepted, withinDeliverables, writeRefusal } from './registered.ts';
 import { criteriaOf, earlierPoints, givenUpWords, ownCriteria, passedWords, pointsToTakeOver, type AgreementCriteria } from './earlier.ts';
 import { GOES_ON, goesOnFrom, goingOnFor, TOOK_OVER, tookOver, withTakenOver, type GoesOn, type TookOver } from './going-on.ts';
 import { hiddenAt, hiddenPathsOf, hiddenPlaces, workerCriterion, workerReview } from './holdout.ts';
@@ -3088,17 +3090,7 @@ export class Engine {
   private withChangedScripts(row: OrderRow): ChangedScript[] {
     const root = filesOf(this.db, row);
     const checks = (latestCheckSet(this.db, row.projectId)?.checks ?? []).filter(runsByName).map((c) => c.name);
-    const paths = checks.length === 0 ? [] : [...latestPerPath(listArtifacts(this.db, row.orderId)).map((a) => a.path), ...this.takenOut(row.orderId, root)];
-    const changed = [...new Set(paths)].filter(holdsScripts).flatMap((path) => {
-      try {
-        const before = readBefore(this.beforeBase, row.orderId, landingPath(root, path));
-        // Nothing is known of what it was: that it was written is all there is to tell.
-        if (before === null) return [{ path, name: null, before: null, after: null }];
-        return changedIn(path, before === 'none' ? null : Buffer.from(before).toString('utf8'), existsSync(join(root, path)) ? readFileSync(resolveForRead(root, path), 'utf8') : null);
-      } catch {
-        return [{ path, name: null, before: null, after: null }];
-      }
-    });
+    const changed = checks.length === 0 ? [] : this.writtenBy(row.orderId, root).filter(holdsScripts).flatMap((path) => this.scriptsChangedIn(row.orderId, root, path));
     const point = changed.length === 0 ? null : scriptsPoint(changed, checks);
     const held = getRevision(this.db, row.orderId, row.revision)?.workOrder.criteria.find((c) => c.id === SCRIPTS_POINT) ?? null;
     if (!isDeepStrictEqual(point, held)) {
@@ -3109,6 +3101,47 @@ export class Engine {
       });
     }
     return changed;
+  }
+
+  // Every path the order wrote or took out by now.
+  private writtenBy(orderId: string, root: string): string[] {
+    return [...new Set([...latestPerPath(listArtifacts(this.db, orderId)).map((a) => a.path), ...this.takenOut(orderId, root)])];
+  }
+
+  private scriptsChangedIn(orderId: string, root: string, path: string): ChangedScript[] {
+    const whole = [{ path, name: null, before: null, after: null }];
+    try {
+      const before = readBefore(this.beforeBase, orderId, landingPath(root, path));
+      // Nothing is known of what it was: that it was written is all there is to tell.
+      if (before === null) return whole;
+      return changedIn(path, before === 'none' ? null : Buffer.from(before).toString('utf8'), existsSync(join(root, path)) ? readFileSync(resolveForRead(root, path), 'utf8') : null);
+    } catch {
+      return whole;
+    }
+  }
+
+  // What the order changed of what a check outside the wall runs: its scripts, the settings of its tool, a file it names.
+  private changedOf(row: OrderRow, root: string, criterionId: string, check: CommandCheck): ReturnType<typeof changeOf> {
+    const text = (path: string): string => {
+      try {
+        return readFileSync(resolveForRead(root, path), 'utf8');
+      } catch {
+        return '';
+      }
+    };
+    const landingOr = (at: string, path: string): string => {
+      try {
+        return landingPath(at, path);
+      } catch {
+        return path;
+      }
+    };
+    const changed = this.writtenBy(row.orderId, root).flatMap((path) => {
+      if (restsOnFile(check, path) || restsOnFile(check, landingOr(root, path))) return [{ words: `${path} was changed`, now: text(path) }];
+      if (!holdsScripts(path) || !runsByName(check)) return [];
+      return this.scriptsChangedIn(row.orderId, root, path).map((c) => ({ words: changeWords(c), now: scriptsNow(path, text(path)) }));
+    });
+    return changeOf(changed, listReviews(this.db, row.orderId), criterionId);
   }
 
   // The files the order took out, as far as they are still gone. One that it made itself was never there.
@@ -4116,12 +4149,13 @@ export class Engine {
           now,
         );
       if (checks.unverifiable.length > 0) {
+        const unseen = checks.unverifiable.every((u) => u.changed);
         const unverifiable = `Some criteria cannot be checked: ${checks.unverifiable.map((u) => `${u.criterionId} (${u.reason})`).join('; ')}`;
         blockOrder(
           this.db,
           current,
           {
-            kind: 'unverifiable_criteria',
+            kind: unseen ? 'check_changed' : 'unverifiable_criteria',
             actor: REVIEWER,
             reason: unverifiable,
             step: 'review',
@@ -4131,7 +4165,7 @@ export class Engine {
               kind: 'unverified',
               attempt: attempt.number,
               step: 'review',
-              facts: facts(unverifiable, { criteria: checks.unverifiable.map((u) => u.criterionId) }),
+              facts: facts(unverifiable, { criteria: checks.unverifiable.map((u) => u.criterionId), cause: unseen ? 'changed' : null }),
               rung: 4,
               what: 'Reviewing again by rule is not built: a person decides.',
             },
@@ -6330,8 +6364,34 @@ export class Engine {
     if (verdicts === null || outside.length === 0) return verdicts;
     const soFar = reviewCriteria(root, criteria.filter((c) => !outside.includes(c)), this.now(), verdicts, null, hiddenPathsOf(latestCheckSet(this.db, row.projectId)));
     const inTurn = soFar.criteria.every((c) => c.result === 'pass' || c.result === 'pending');
-    const more = await this.runCommandChecks(row, attempt, root, outside, inTurn);
+    const more = await this.runCommandChecks(row, attempt, root, outside, inTurn ? this.outsideTurn(row, root) : null);
     return more && new Map([...verdicts, ...more]);
+  }
+
+  private outsideTurn(row: OrderRow, root: string): OutsideTurn {
+    const tree = orderTreeOf(this.db, row.orderId);
+    const earlier = listReviews(this.db, row.orderId).flatMap((r) => r.criteria);
+    return {
+      unseen: (criterionId, check) => this.changedOf(row, root, criterionId, check),
+      failedBefore: (criterionId) => earlier.some((c) => c.criterionId === criterionId && c.result === 'fail'),
+      before: tree === undefined ? null : (signal) => this.beforeOrder(row, tree, signal),
+    };
+  }
+
+  // The files as they were before the order, for one run of a command.
+  private async beforeOrder(row: OrderRow, tree: OrderTreeRow, signal: AbortSignal): Promise<{ files: string; drop: () => Promise<unknown> }> {
+    const root = this.requireProject(row.projectId).root;
+    const name = newId('try');
+    const copy = workCopyAt(this.workBase, name);
+    try {
+      mkdirSync(copy.dir, { recursive: true, mode: 0o700 });
+      noteTrying({ dir: copy.dir, root });
+      const { files, drop } = await this.trees.aside(root, { gitDir: tree.gitDir, prefix: tree.prefix, commit: tree.base }, copy.tree, () => signal.throwIfAborted());
+      return { files, drop: () => drop().then(() => this.dropWorkCopy(copy)) };
+    } catch (error) {
+      await this.dropWorkCopy(copy);
+      throw error;
+    }
   }
 
   // Run the command criteria of a review. Each check runs once (twice when it
@@ -6339,7 +6399,7 @@ export class Engine {
   // criteria name it: they share its verdict. Every run is recorded when it
   // starts and when it ends. Returns null when the run was stopped: the order
   // was cancelled or revoked, or the service is stopping.
-  private async runCommandChecks(row: OrderRow, attempt: AttemptRow, root: string, criteria: readonly Criterion[], outside = false): Promise<Map<string, CommandVerdict> | null> {
+  private async runCommandChecks(row: OrderRow, attempt: AttemptRow, root: string, criteria: readonly Criterion[], outside: OutsideTurn | null = null): Promise<Map<string, CommandVerdict> | null> {
     const controller = this.callFor(row.orderId);
     try {
       // A check may ask git, as it can in the project itself: a worktree's own metadata lies in the repository it was made from.
@@ -6486,7 +6546,7 @@ export class Engine {
     // What there is to say of the packages beside a check that failed.
     about?: () => string | null;
     criteria: readonly Criterion[];
-    outside?: boolean;
+    outside?: OutsideTurn | null;
     signal: AbortSignal;
     recorder: RunRecorder;
     label: string;
@@ -6498,7 +6558,8 @@ export class Engine {
     for (const criterion of criteria) {
       const check = criterion.check;
       if (check.kind !== 'command') continue;
-      if (check.outside && !input.outside) {
+      const turn = check.outside ? (input.outside ?? null) : null;
+      if (check.outside && turn === null) {
         verdicts.set(criterion.id, laterVerdict(check, this.now()));
         continue;
       }
@@ -6506,6 +6567,12 @@ export class Engine {
       if (shared) {
         verdicts.set(criterion.id, shared);
         this.log(`${label}: criterion ${criterion.id}: uses the run of ${check.name} made for another criterion`);
+        continue;
+      }
+      const unseen = turn?.unseen(criterion.id, check) ?? null;
+      if (unseen !== null) {
+        this.log(`${label}: criterion ${criterion.id}: ${check.name} was not run: the order changed what it runs`);
+        verdicts.set(criterion.id, changedVerdict(check, unseen, this.now()));
         continue;
       }
       const runs: CommandRun[] = [];
@@ -6517,22 +6584,10 @@ export class Engine {
       let refused = false;
       const last = lastTry(this.db, input.projectId);
       const withoutPorts = !check.outside && needsNoPorts(check, last);
-      for (let next = nextRun(runs, withoutPorts, check.unstable); next !== null; next = nextRun(runs, withoutPorts, check.unstable)) {
-        const { ports } = next;
-        if (input.signal.aborted || this.stopping) return null;
-        // The owner's accepted checks decide what may run, as they stand when
-        // the command would start: a command the owner has since changed or
-        // removed is not run, whatever the approved revision says, also when
-        // the change came while this review ran.
-        if (!stillAccepted(check, latestCheckSet(this.db, input.projectId))) {
-          problem = `The check ${check.name} is no longer registered with the command this revision was approved with; the accepted checks changed. See "vigivela checks".`;
-          this.log(`${label}: criterion ${criterion.id}: ${check.name} was not run: the accepted checks changed`);
-          refused = runs.length === 0;
-          break;
-        }
+      // One run of it: null where it was stopped, a text where it could not be started.
+      const once = async (source: string, { writes, ports }: { writes: boolean; ports: boolean }): Promise<CommandRun | string | null> => {
         const runId = newId('run');
         const startedAt = this.now();
-        writes = check.outside || (latestCheckSet(this.db, input.projectId)?.checks.find((c) => c.name === check.name)?.writes ?? false);
         const how = {
           timeoutMs: check.timeoutSeconds * 1000,
           startedAt,
@@ -6541,12 +6596,9 @@ export class Engine {
             this.log(`${label}: criterion ${criterion.id}: started ${check.name}${check.outside ? ' outside the wall' : ''} as process ${record.pid} (${record.executable})`);
           },
         };
-        const result = check.outside ? await this.runOutside(check.run, { ...input, ...how, runId }) : await this.runWalled(check.run, { ...input, ...how, writes, ports });
+        const result = check.outside ? await this.runOutside(check.run, { ...input, source, ...how, runId }) : await this.runWalled(check.run, { ...input, source, ...how, writes, ports });
         if (result === null) return null;
-        if (result.kind === 'not_started') {
-          problem = `The command of ${check.name} could not be started: ${result.reason}`;
-          break;
-        }
+        if (result.kind === 'not_started') return `The command of ${check.name} could not be started: ${result.reason}`;
         const run: CommandRun = {
           runId,
           exitCode: result.exitCode,
@@ -6572,7 +6624,50 @@ export class Engine {
           this.log(`${label}: criterion ${criterion.id}: ${check.name} left a process outside its group that holds its output; it was not stopped`);
         }
         this.log(`${label}: criterion ${criterion.id}: ${check.name} ${run.timedOut ? 'timed out' : `ended with ${run.exitCode ?? run.signal}`}`);
+        return run;
+      };
+      for (let next = nextRun(runs, withoutPorts, check.unstable); next !== null; next = nextRun(runs, withoutPorts, check.unstable)) {
+        const { ports } = next;
+        if (input.signal.aborted || this.stopping) return null;
+        // The owner's accepted checks decide what may run, as they stand when
+        // the command would start: a command the owner has since changed or
+        // removed is not run, whatever the approved revision says, also when
+        // the change came while this review ran.
+        if (!stillAccepted(check, latestCheckSet(this.db, input.projectId))) {
+          problem = `The check ${check.name} is no longer registered with the command this revision was approved with; the accepted checks changed. See "vigivela checks".`;
+          this.log(`${label}: criterion ${criterion.id}: ${check.name} was not run: the accepted checks changed`);
+          refused = runs.length === 0;
+          break;
+        }
+        writes = check.outside || (latestCheckSet(this.db, input.projectId)?.checks.find((c) => c.name === check.name)?.writes ?? false);
+        const run = await once(input.source, { writes, ports });
+        if (run === null) return null;
+        if (typeof run === 'string') {
+          problem = run;
+          break;
+        }
         runs.push(run);
+      }
+      if (turn !== null && problem === null) {
+        // On the files from before the order it may fail as well: then the work is not to blame.
+        let before: CommandRun | null = null;
+        if (turn.before !== null && asksBefore(check, runs, last, turn.failedBefore(criterion.id))) {
+          this.log(`${label}: criterion ${criterion.id}: ${check.name} did not pass; it is run on the files from before the order`);
+          try {
+            const { files, drop } = await turn.before(input.signal);
+            try {
+              const run = await once(files, { writes: true, ports: true });
+              if (run === null) return null;
+              if (typeof run !== 'string') before = run;
+            } finally {
+              await drop();
+            }
+          } catch (error) {
+            if (input.signal.aborted || this.stopping) return null;
+            this.log(`${label}: criterion ${criterion.id}: the files from before the order could not be laid out: ${(error as Error).message}`);
+          }
+        }
+        problem = notTheWork(check, runs, before, last, hides);
       }
       const verdict = commandVerdict(check, fairRuns(runs, withoutPorts), problem, this.now(), (run) => sentences(writes || hides ? null : readOnlyNote(run.outputTail), input.about?.() ?? null), (run) => doubtfulPass(check, run, last, hides));
       if (!refused) ran.set(check.name, verdict);

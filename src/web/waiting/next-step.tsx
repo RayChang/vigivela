@@ -245,6 +245,7 @@ function Known({ page, words, language }: Said): ReactNode {
     case 'resolve_block':
       return (
         <>
+          {row.cause === 'check_changed' && <p className="asked" lang="en">{pending.reason}</p>}
           {row.cause === 'executor_login' && <div className="run"><p>{own.loginInTerminal}</p><Command text="vigivela login" words={words} /></div>}
           {pending.brief && <Tried brief={pending.brief} language={language} />}
         </>

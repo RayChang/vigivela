@@ -65,6 +65,9 @@ export function changedIn(path: string, before: string | null, after: string | n
     .map((name) => ({ path, name, before: Object.hasOwn(was, name) ? cut(was[name] as string) : null, after: Object.hasOwn(is, name) ? cut(is[name] as string) : null }));
 }
 
+// What of a file counts as its scripts, to tell whether they changed again.
+export const scriptsNow = (path: string, text: string): string => (posix.basename(path) === 'package.json' ? JSON.stringify(scriptsOf(text) ?? text) : text);
+
 export function scriptsPoint(changed: readonly ChangedScript[], checks: readonly string[]): Criterion {
   const list = [...changed.slice(0, MAX_LISTED).map((c) => `- ${changeWords(c)}`), ...(changed.length > MAX_LISTED ? [`- and ${changed.length - MAX_LISTED} more`] : [])].join('\n');
   return {

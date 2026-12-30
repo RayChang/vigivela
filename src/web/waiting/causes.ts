@@ -151,6 +151,10 @@ export const CAUSES: Record<WaitingCause, Told> = {
     next: { en: 'put right what the check needs, then review again', zh: '把檢查需要的東西補好，再驗收一次' },
     why: { en: 'Something could not be checked, so nobody knows whether it is right.', zh: '有一項檢查跑不起來，所以還不知道成果對不對。' },
   },
+  check_changed: {
+    next: { en: 'look at what was changed, then let it run', zh: '看過改了什麼，再讓它跑' },
+    why: { en: 'This order changed what a check runs outside the wall, with your own rights. It is not run before you have seen the change.', zh: '這張訂單改了某項檢查的內容，而那項檢查會在圍牆外、以你的權限執行。你看過改動之前，不會執行它。' },
+  },
   unverifiable_criteria: {
     next: { en: 'put right what the check needs, then review again', zh: '把檢查需要的東西補好，再驗收一次' },
     why: { en: 'Something could not be checked, so nobody knows whether it is right.', zh: '有一項檢查跑不起來，所以還不知道成果對不對。' },

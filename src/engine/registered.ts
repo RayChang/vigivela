@@ -205,16 +205,23 @@ interface Rests {
 // Every check whose verdict an executor could bend by writing a file: the
 // accepted checks, and the command criteria frozen in the agreement.
 function restingChecks(set: CheckSet | undefined, criteria: readonly Criterion[]): Rests[] {
-  const checks = [...(set?.checks ?? []), ...criteria.flatMap((c) => (c.check.kind === 'command' ? [c.check] : []))];
-  return checks.map((check) => ({
-    name: check.name,
-    dependsOn: check.dependsOn,
-    named: check.run.flatMap((argument, i) => {
-      if (nameWords(check.run).has(i)) return [];
-      const value = argument.includes('=') ? argument.slice(argument.indexOf('=') + 1) : null;
-      return [argument, ...(value === null ? [] : [value])].flatMap((text) => normalizeRelativePath(text) ?? []);
-    }),
-  }));
+  return [...(set?.checks ?? []), ...criteria.flatMap((c) => (c.check.kind === 'command' ? [c.check] : []))].map(restsOf);
+}
+
+const restsOf = (check: Pick<CommandCheck, 'name' | 'run' | 'dependsOn'>): Rests => ({
+  name: check.name,
+  dependsOn: check.dependsOn,
+  named: check.run.flatMap((argument, i) => {
+    if (nameWords(check.run).has(i)) return [];
+    const value = argument.includes('=') ? argument.slice(argument.indexOf('=') + 1) : null;
+    return [argument, ...(value === null ? [] : [value])].flatMap((text) => normalizeRelativePath(text) ?? []);
+  }),
+});
+
+// Whether the check rests on this very file: its owner listed it or a directory above it, or its command names it.
+export function restsOnFile(check: CommandCheck, path: string): boolean {
+  const { dependsOn, named } = restsOf(check);
+  return dependsOn.some((d) => coversFolded(d, path)) || named.some((file) => fold(file) === fold(path));
 }
 
 // Whether a write that lands on `landing` is inside what the agreement

@@ -82,6 +82,8 @@ export interface CommandVerdict {
   unverifiable: string | null;
   // It was not its turn: the criterion stays open.
   later?: true;
+  // It was not run, since the order changed what it runs and no person has seen that (outside-turn.ts).
+  changed?: true;
 }
 
 // A check outside the wall is not run before every other check has passed, nor anywhere but at the review of an order.
@@ -91,7 +93,7 @@ export const laterVerdict = (check: CommandCheck, now: string): CommandVerdict =
   later: true,
 });
 
-const evidenceOf = (check: CommandCheck): Pick<CheckEvidence, 'tool' | 'args'> => ({ tool: 'command', args: { check: check.name, run: JSON.stringify(check.run), ...(check.outside ? { outside: 'yes' } : {}) } });
+export const evidenceOf = (check: CommandCheck): Pick<CheckEvidence, 'tool' | 'args'> => ({ tool: 'command', args: { check: check.name, run: JSON.stringify(check.run), ...(check.outside ? { outside: 'yes' } : {}) } });
 
 function describeRun(check: CommandCheck, run: CommandRun): string {
   if (run.timedOut) return `timed out after ${check.timeoutSeconds} s`;
@@ -144,7 +146,7 @@ export function commandVerdict(check: CommandCheck, runs: readonly CommandRun[],
 export interface CheckOutcome {
   criteria: CriterionReview[];
   // Criteria whose check cannot run at all (for example a path outside the project).
-  unverifiable: { criterionId: string; reason: string }[];
+  unverifiable: { criterionId: string; reason: string; changed?: true }[];
 }
 
 // `commands` holds the verdict of each command criterion, by criterion ID; a
@@ -169,7 +171,7 @@ export function reviewCriteria(
     }
     if (criterion.check.kind === 'command') {
       const verdict = commands.get(criterion.id) ?? commandVerdict(criterion.check, [], null, now);
-      if (verdict.unverifiable) unverifiable.push({ criterionId: criterion.id, reason: verdict.unverifiable });
+      if (verdict.unverifiable) unverifiable.push({ criterionId: criterion.id, reason: verdict.unverifiable, ...(verdict.changed ? { changed: true } : {}) });
       results.push({
         criterionId: criterion.id,
         result: verdict.later ? 'pending' : verdict.unverifiable ? 'unverified' : verdict.evidence.passed ? 'pass' : 'fail',

@@ -284,9 +284,9 @@
       "raisedLimits": []
     },
     "test/integration/drill-outside-check.test.ts": {
-      "covers": "A check that the owner accepted as one outside the wall runs at the review by itself once every other check passed, from the login shell and in a copy; its failure goes back without the secrets, and what it left running is ended.",
+      "covers": "A check that the owner accepted as one outside the wall runs at the review by itself once every other check passed, from the login shell and in a copy; its failure goes back without the secrets, and what it left running is ended. `checks find` asks before it is tried outside. One that fails on the files from before the order too goes to the owner, and so does one whose command the order changed.",
       "whyNotUnit": "It needs the built service with its wall in force, a login shell with files of its own, and a server that leaves its process group, seen from outside after the run.",
-      "services": 2,
+      "services": 3,
       "raisedLimits": []
     },
     "test/integration/drill-place-order.test.ts": {

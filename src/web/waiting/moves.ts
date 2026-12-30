@@ -28,6 +28,7 @@ const RETRY: Record<string, Move['label']> = {
   limit_reached: { en: 'One more try', zh: '再給一次機會' },
   unverified: { en: 'Review again', zh: '再驗收一次' },
   unverifiable_criteria: { en: 'Review again', zh: '再驗收一次' },
+  check_changed: { en: 'I have seen it, let it run', zh: '看過了，讓它跑' },
   stop_condition: { en: 'Go on all the same', zh: '照樣繼續' },
   delivery_failed: { en: 'Deliver again', zh: '再交付一次' },
 };

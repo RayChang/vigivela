@@ -910,7 +910,8 @@ export interface BlockFacts {
   criteria: string[];
   // unavailable: temporary_failure, quota, login, not_installed or other.
   // limits: attempts or tokens. out_of_scope and protected: refusals_in_a_row
-  // or refusals_per_attempt when the service ended the call. Else null.
+  // or refusals_per_attempt when the service ended the call. unverified: changed, when the order changed what a check runs
+  // outside the wall and nobody has seen it. Else null.
   cause: string | null;
   // needs_decision: the category the executor gave, when it is a known one.
   category: NeedsDecisionCategory | null;

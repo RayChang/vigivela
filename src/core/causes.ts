@@ -42,6 +42,7 @@ export const WAITING_CAUSES = [
   'protected',
   'unverified',
   'unverifiable_criteria',
+  'check_changed',
   'ambiguous_effect',
   'stop_condition',
   'not_authorized',

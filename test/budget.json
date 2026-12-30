@@ -221,6 +221,10 @@
           "measured": 13.53,
           "ceiling": 20.3
         },
+        "test/integration/drill-outside-check.test.ts": {
+          "measured": 8.5,
+          "ceiling": 13.5
+        },
         "test/integration/drill-place-order.test.ts": {
           "measured": 3.81,
           "ceiling": 8.8
@@ -497,6 +501,10 @@
           "measured": 0.02,
           "ceiling": 5.1
         },
+        "test/unit/lacking.test.ts": {
+          "measured": 0.04,
+          "ceiling": 5.0
+        },
         "test/unit/ladder.test.ts": {
           "measured": 1.59,
           "ceiling": 6.6
@@ -572,6 +580,14 @@
         "test/unit/openai-responses.test.ts": {
           "measured": 0.24,
           "ceiling": 5.3
+        },
+        "test/unit/outside-turn.test.ts": {
+          "measured": 0.04,
+          "ceiling": 5.0
+        },
+        "test/unit/outside.test.ts": {
+          "measured": 0.51,
+          "ceiling": 5.5
         },
         "test/unit/packages.test.ts": {
           "measured": 0.02,

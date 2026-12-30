@@ -3,12 +3,14 @@
 // other check has passed, from the owner's login shell, in a copy of the order's files; no agent can start it.
 import { afterEach, test } from 'bun:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ChecksFound, ChecksView, ErrorRecord } from '../../src/core/contracts.ts';
-import { canTalk, cleanup, isAlive, openTerminal, queryDb, runCli, type TerminalSession } from '../helpers/harness.ts';
+import type { ChecksFound, ChecksTried, ChecksView, ErrorRecord } from '../../src/core/contracts.ts';
+import { canTalk, cleanup, isAlive, openTerminal, queryDb, runCli, waitFor, type TerminalSession } from '../helpers/harness.ts';
 import { acceptChecks, checksFile, decideOk, inState, pendingKind, proposal, report, script, serviceRpc, setup, submit, until, type Drill } from '../helpers/orders.ts';
+import { DEVELOPER_TOOLS } from '../helpers/wall.ts';
 
 afterEach(cleanup);
 
@@ -131,4 +133,86 @@ test.skipIf(!canTalk)('what is found and does not pass behind the wall is asked 
   assert.deepEqual(ran(d), ['there CI=1']);
   const accepted = (await runCli(d.sb, d.project, ['checks', '--json'])).json<ChecksView>().accepted?.checks ?? [];
   assert.deepEqual(accepted.map((c) => [c.name, c.outside ?? false, c.dependsOn]), [['tools-check', false, []], ['tools-e2e', true, ['playwright.config.ts']]]);
+});
+
+test('one that fails on the files from before the order too is the machine\'s and goes to the owner; one that passes there goes back to the worker', async () => {
+  // Its database is a file in the owner's home. Each run says what it saw of the work.
+  const e2e = 'printf "%s " "$(cat src/a.txt)" >> "$HOME/e2e-ran"\nif [ ! -e "$HOME/database" ]; then echo "something broke"; exit 1; fi\nif grep -q broken src/a.txt; then echo "1 failed"; exit 1; fi\necho "1 passed (0.1s)"\n';
+  const work = (request: string, ...contents: string[]): Record<string, unknown> => ({ ...deliver(...contents), match: request });
+  const d = await setup(script([work('first', 'works\n'), work('second', 'broken\n', 'broken-still\n', 'better\n')]), {}, 'project', { SHELL: '/bin/sh', ...DEVELOPER_TOOLS });
+  const git = (...args: string[]): string => execFileSync('git', args, { cwd: d.project, encoding: 'utf8' });
+  git('init', '--quiet', '--initial-branch=main');
+  git('config', 'user.name', 'Owner');
+  git('config', 'user.email', 'owner@example.com');
+  await writeFile(join(home(d), '.profile'), '');
+  await writeFile(join(home(d), 'database'), '');
+  await mkdir(join(d.project, 'tools'));
+  await mkdir(join(d.project, 'src'));
+  await mkdir(join(d.project, '.github/workflows'), { recursive: true });
+  await writeFile(join(d.project, 'tools/e2e.sh'), e2e);
+  await writeFile(join(d.project, 'src/a.txt'), 'old\n');
+  await writeFile(join(d.project, '.github/workflows/ci.yml'), 'on: [push]\njobs:\n  all:\n    runs-on: ubuntu-latest\n    steps:\n      - run: sh tools/e2e.sh\n');
+  git('add', '--all');
+  git('commit', '--quiet', '-m', 'first');
+  const init = await runCli(d.sb, d.project, ['init', '--accept-discovered', '--deliver', 'branch', '--json']);
+  assert.equal(init.code, 0, init.stdout + init.stderr);
+
+  // The owner's yes, as the page gives it: it is tried outside and passes.
+  const found = (await runCli(d.sb, d.project, ['checks', 'find', '--json'])).json<ChecksFound>();
+  const e2eName = found.found.find((c) => c.kind === 'e2e')?.name ?? '';
+  const started = await serviceRpc<ChecksTried>(d.sb, 'checks.try', { cwd: d.project, digest: found.digest, outside: [e2eName] });
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  const tried = await waitFor('the trying to end', async () => {
+    const { body } = await serviceRpc<ChecksTried>(d.sb, 'checks.tried', { cwd: d.project, tryId: started.body.tryId });
+    return body.endedAt === null ? undefined : body;
+  });
+  assert.deepEqual(tried.results.map((r) => [r.name, r.passed]), [[e2eName, true]]);
+  await mkdir(join(d.project, '.vigivela'), { recursive: true });
+  await writeFile(join(d.project, CHECKS), checksFile([{ ...E2E, name: e2eName, run: ['sh', 'tools/e2e.sh'] }]));
+  await acceptChecks(d);
+  git('add', '--all');
+  git('commit', '--quiet', '-m', 'checks');
+  const seen = (): string[] => readFileSync(join(home(d), 'e2e-ran'), 'utf8').trim().split(' ').slice(1);
+  const place = async (request: string): Promise<string> => {
+    const id = await submit(d, `The notes, ${request}`);
+    await decideOk(d, 'approve', id, (await until(d, id, 'the approval decision', pendingKind('approve_revision'))).stateVersion);
+    return id;
+  };
+
+  await rm(join(home(d), 'database'));
+  const first = await place('first');
+  const blocked = await until(d, first, 'the block', inState('blocked'));
+  assert.equal(blocked.waiting?.cause, 'unverifiable_criteria');
+  assert.match(blocked.waiting?.detail ?? '', /fails on the files from before the order too, though it passed when it was tried on \d{4}-\d\d-\d\d.*this says nothing about the result/s);
+  assert.deepEqual(seen(), ['works', 'works', 'old']);
+  assert.equal(queryDb(d.sb, "SELECT 1 FROM attempts WHERE order_id = ? AND purpose = 'execute'", first).length, 1, 'no worker was sent back for it');
+  await writeFile(join(home(d), 'database'), '');
+  await decideOk(d, 'retry', first, blocked.stateVersion);
+  await until(d, first, 'the result', (s) => s.state === 'closed' || s.waiting?.cause === 'not_taken_in');
+  assert.deepEqual(seen(), ['works', 'works', 'old', 'works']);
+
+  const second = await place('second');
+  await until(d, second, 'the result', (s) => s.state === 'closed' || s.waiting?.cause === 'not_taken_in');
+  // The files from before are asked once, and not again at each review that fails.
+  assert.deepEqual(seen().slice(4), ['broken', 'broken', 'old', 'broken-still', 'broken-still', 'better']);
+});
+
+test('a command that the order changed is not run outside before the owner has seen the change', async () => {
+  const both = (content: string): unknown[] => [{ path: 'src/a.txt', content }, { path: 'tools/e2e.sh', content: 'echo changed >> "$HOME/e2e-ran"\ngrep -q works src/a.txt && echo "1 passed (0.1s)"\n' }];
+  const scenario = {
+    ...deliver(),
+    intake: [{ respond: 'proposal', proposal: proposal({ deliverables: ['src/a.txt', 'tools/e2e.sh'].map((path) => ({ path, description: path })), criteria: [], budget: { maxTokens: null, maxAttempts: 4 } }) }],
+    execute: [{ respond: 'artifacts', files: both('half\n') }, { respond: 'artifacts', files: both('works\n') }],
+  };
+  const d = await begin(scenario);
+  const id = await submit(d, 'The notes');
+  await decideOk(d, 'approve', id, (await until(d, id, 'the approval decision', pendingKind('approve_revision'))).stateVersion);
+  const blocked = await until(d, id, 'the block', inState('blocked'));
+  assert.equal(blocked.waiting?.cause, 'check_changed');
+  assert.match(blocked.waiting?.detail ?? '', /check:e2e.*outside the wall, with your own rights.*tools\/e2e\.sh was changed.*was not run/s);
+  assert.deepEqual(ran(d), []);
+  // The word counts for that change: the next result with the same one is not asked about again.
+  await decideOk(d, 'retry', id, blocked.stateVersion);
+  assert.equal((await until(d, id, 'closure', inState('closed'))).outcome, 'succeeded');
+  assert.deepEqual(ran(d), Array(3).fill('changed'));
 });

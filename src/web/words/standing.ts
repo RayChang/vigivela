@@ -64,6 +64,7 @@ const WAITS: Record<WaitingCause, Both | null> = {
   out_of_scope: { en: 'it went beyond the order', zh: '做到訂單以外的地方了' },
   protected: { en: 'it touched what is protected', zh: '動到受保護的檔案' },
   unverifiable_criteria: { en: 'a point cannot be checked', zh: '有驗收項目沒辦法檢查' },
+  check_changed: { en: 'it changed a check that runs outside the wall', zh: '它改了會在圍牆外執行的檢查' },
   ambiguous_effect: { en: 'not known whether a step took effect', zh: '不確定某個步驟有沒有生效' },
   stop_condition: { en: 'a condition to stop at was met', zh: '碰到要停下來的條件' },
   not_authorized: { en: 'the permission does not cover it', zh: '授權不包含這件事' },

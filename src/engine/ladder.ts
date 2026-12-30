@@ -238,6 +238,7 @@ function recommend(block: BlockRow | null, commands: readonly DecisionCommand[])
       if (block.facts.cause === 'confinement') return pick('retry', 'After the service runs with a wall the executor can work behind, or with none.');
       return pick('retry', 'Once the executor works again. It grants one further try.');
     case 'unverified':
+      if (block.facts.cause === 'changed') return { recommended: null, why: 'What the order changed would run outside the wall, with your own rights. The summary says what it is; retry lets it run as it is now.' };
       return pick('retry', 'After you restored what the check needs. It reviews the files again as they are.');
     case 'limits':
       if (commands.includes('retry')) return { recommended: null, why: 'The summary says what is still missing. More attempts help where that is little; where the agreement itself is in the way, fail the order and place another.' };
