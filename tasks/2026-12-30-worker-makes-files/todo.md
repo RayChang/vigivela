@@ -36,13 +36,13 @@ Design: `design.md`. Trials: `trials/results.md`. Branch `feature/worker-makes-f
 
 ## After the release: 0.8.4 on a real project on a Mac (2026-12-30)
 
-The owner's first `vigivela checks find` there failed in ten of eleven checks. Two faults, both of the wall, both put right on the branch and not released:
+The owner's first `vigivela checks find` there failed in ten of eleven checks. Two faults, both of the wall, released as 0.8.5 on the user's word ("approve", 2026-12-30):
 
 - [x] `bun run` ended with `CouldntReadCurrentDirectory` (`01a5425`). Reproduced with a small project in a hidden state directory; the room's test went red with the same words before the change
 - [x] Turborepo wrote to the project's own checkout (`01f8da2`)
 - [x] The whole of `vigivela checks find` on a copy of that project, through the built program with a state directory of its own: what passes outside the wall passes behind it. What is left is the project's: a test that depends on the version of Bun, and two that need a database
-- [ ] The whole suite on both machines with both changes
-- [ ] The user's word: a release, and one more variable in the specification's sentence on a command's environment (Acceptance and observation)
+- [x] The whole suite on both machines with both changes. Linux at `01f8da2`: exit 0, 1920 pass, 27 skipped, 0 fail, 317.2 s of 350.7 s. Mac at `1b816d6`: 1896 pass, 51 skipped, 0 fail, 138 s of 156.3 s; red for time alone, as at 0.8.4. A run before it had one failure there: a drill that expected the old answer of a directory above a run's files, word for word
+- [x] The user's word: the release, with those ceilings, and one more variable in the specification's sentence on a command's environment (Acceptance and observation)
 
 Follow-ups, not begun:
 
