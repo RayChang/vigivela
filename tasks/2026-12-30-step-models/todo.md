@@ -20,7 +20,9 @@ Asked for by the user on 2026-12-30 ("開始設計各步驟用不同模型"). Th
 - [x] The verifier on that change: FAIL, six findings (below); five worked in, one is the user's to decide
 - [x] The user's word: a sixth attempt, so that the resolver is still asked, 2026-12-30 ("好改六次")
 - [ ] Enter them slice by slice with the code
-- [ ] Build, after `feature/worker-makes-files` is on `develop`
+- [x] `feature/worker-makes-files` is on `develop` (0.8.4, 2026-12-30): this branch rebased on it, the 13 sentences found again, the design looked at against it (the page on a Mac is new)
+- [ ] The user's word on `dispatch.md`
+- [ ] Build
 
 ## Acceptance of the design
 
