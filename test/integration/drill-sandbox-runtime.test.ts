@@ -196,8 +196,9 @@ test('behind the sandbox runtime a directory of the service stays hidden where t
   // Of the state directory: the names that lead to the copy and to the wall's helper, as without the listing.
   if (MAC) {
     // darwin: a directory that only leads to something shown cannot be listed, so the Mac shows no names where Linux shows `wall` and `work`.
-    assert.match(saw.state ?? '', /^\[ls: .*: No such file or directory \]$/);
-    assert.match(saw.helpers ?? '', /^\[ls: .*: No such file or directory \]$/);
+    // It says "not permitted": a tool that looks through the directories above its own gives up at one that is not there (`macCovers`).
+    assert.match(saw.state ?? '', /^\[ls: .*: Operation not permitted \]$/);
+    assert.match(saw.helpers ?? '', /^\[ls: .*: Operation not permitted \]$/);
   } else {
     assert.equal(saw.state, '[wall work ]');
     assert.equal(saw.helpers, '[apply-seccomp-x64 srt-proxy-agent.jar ]'.replace('x64', process.arch));
