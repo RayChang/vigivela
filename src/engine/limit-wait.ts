@@ -81,16 +81,54 @@ export interface MadeCall {
 }
 
 // The attempts of the order and the calls of its roles, each in the order of its records, in one line. The two are kept
-// apart, so they are put together by the time each call began. The calls of one order are made one after the other:
-// only a clock set back between two calls can put one of them in the wrong place.
+// apart, so they are put together by the time each call began. The calls of one order are made one after the other, but
+// for the two looks at a result, which stand here as one: only a clock set back between two calls can put one of them in
+// the wrong place.
 export function callsAsMade(attempts: readonly AttemptRow[], roleCalls: readonly RoleCallRow[]): MadeCall[] {
   const calls: MadeCall[] = [];
+  const joined = new Set<string>();
   let i = 0;
   for (const call of roleCalls) {
+    if (call.looksRun != null && joined.has(call.looksRun)) continue;
     for (; i < attempts.length && (attempts[i] as AttemptRow).startedAt <= call.startedAt; i += 1) calls.push(attempts[i] as AttemptRow);
-    calls.push({ attemptId: call.callId, outcome: call.outcome, response: call.response, startedAt: call.startedAt, endedAt: call.endedAt });
+    if (call.looksRun == null) {
+      calls.push(asMade(call));
+      continue;
+    }
+    joined.add(call.looksRun);
+    calls.push(asOne(roleCalls.filter((c) => c.looksRun === call.looksRun)));
   }
   return [...calls, ...attempts.slice(i)];
+}
+
+const asMade = ({ callId, outcome, response, startedAt, endedAt }: RoleCallRow): MadeCall => ({ attemptId: callId, outcome, response, startedAt, endedAt });
+
+// The calls of one run of both looks as one call: refused if any was, under the ID of the first that was; else answered if
+// any was. What the refused ones had written counts, so that it was cut off if either was. Where all that came back is that
+// a model is not to be had, it says nothing of the limit.
+function asOne(calls: readonly RoleCallRow[]): MadeCall {
+  const refused = refusedOf(calls);
+  const answered = calls.find((c) => c.response !== null && passingOf(c.response) === null && !lacksModel(c.response));
+  const call = (refused[0] ?? answered ?? calls[0]) as RoleCallRow;
+  const response = refused.length > 1 && call.response ? { ...call.response, usage: refused.flatMap((c) => c.response?.usage ?? []) } : (refused[0] ?? answered)?.response ?? null;
+  return { ...asMade(call), response, startedAt: (calls[0] as RoleCallRow).startedAt };
+}
+
+const lacksModel = (response: RoleResponse | null): boolean => (response?.kind === 'unavailable' || response?.kind === 'error') && response.notOffered === true;
+
+// Those of the two looks' calls that the limit of the subscription refused. One that a model's own limit refused is not among
+// them: that model was not to be had, and the look took its next way (two-looks.ts).
+const refusedOf = (calls: readonly RoleCallRow[]): RoleCallRow[] => calls.filter((c) => passingOf(c.response) !== null && !lacksModel(c.response)).sort((a, b) => a.number - b.number);
+
+// The refusal an order waits for where the limit met one of its two looks, or both: the first of them, with the later time
+// where both name one. Null where it met neither.
+export function refusalOf(calls: readonly RoleCallRow[]): RoleCallRow | null {
+  const refused = refusedOf(calls);
+  const [first] = refused;
+  if (first?.response?.kind !== 'unavailable') return null;
+  const times = refused.flatMap((c) => passingOf(c.response)?.until ?? []).filter((t) => Number.isFinite(Date.parse(t)));
+  const until = times.reduce<string | null>((latest, t) => (latest === null || Date.parse(t) > Date.parse(latest) ? t : latest), null);
+  return { ...first, response: { ...first.response, passes: { until } } };
 }
 
 // `calls`: every call of the order, oldest first (callsAsMade). Null where the newest was no such refusal.

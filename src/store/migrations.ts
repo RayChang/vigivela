@@ -1735,6 +1735,14 @@ export const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX project_check_tries_by_project ON project_check_tries (project_id);
     `,
   },
+  {
+    // The two looks at a result are made at once: looks_run marks the calls of one such run, so that the limit of a
+    // subscription counts them as one try. Null on every other call and on those made before.
+    version: 41,
+    sql: `
+      ALTER TABLE role_calls ADD COLUMN looks_run TEXT;
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

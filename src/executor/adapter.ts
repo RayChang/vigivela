@@ -418,6 +418,10 @@ export interface Looks {
   weaker(answered: string | null): boolean;
 }
 
+// A call that is given twice the time (see JudgeTools.twiceTheTime). No call gets more than that.
+export const MOST_TIMES_THE_LIMIT = 2;
+export const callSeconds = (limit: number, call: { readonly twiceTheTime?: boolean }): number => (call.twiceTheTime === true ? limit * MOST_TIMES_THE_LIMIT : limit);
+
 export interface ExecutorAdapter {
   readonly name: string;
   readonly version: string;
@@ -447,6 +451,8 @@ export interface ExecutorAdapter {
   // The model the adapter's calls go to, where it knows: records name a role
   // by it (`evaluator:<adapter>:<model>`).
   readonly model?: string;
+  // Its login serves one call at a time and a second waits for it: the two looks at a result are then made one after the other.
+  readonly oneCall?: true;
   // The judging roles (roles.ts). Each is a call of its own, with its own
   // request and tools. An adapter that lacks a method does not play that
   // role: where the service would ask it, a person decides.

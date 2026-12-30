@@ -26,6 +26,9 @@ const work = (path: string, criteria: unknown[], goal: string, maxAttempts = 4):
 const edits = (path: string, content: string): Obj => ({ respond: 'artifacts', edits: [{ path, content }], usage: uses(`work-${content}`, 'mid', 'execution') });
 const verdict = (v: string, note: string, model: string, more: Obj = {}): Obj => ({ respond: 'verdicts', run: [['cat', 'greet.js']], verdicts: [{ criterionId: 'J', verdict: v, cite: true, note }], usage: uses('judge', model), ...more });
 
+// Both looks come this far before either goes on, and then run a command that takes a moment.
+const TOGETHER = (name: string): Obj => ({ meets: name, run: [['cat', 'greet.js'], ['sh', '-c', 'i=0; while [ $i -lt 30000 ]; do i=$((i+1)); done']] });
+
 const BY_ITSELF: Obj = {
   deliversByItself: true,
   gates: { start: 'auto', change: 'auto', accept: 'auto' },
@@ -76,8 +79,8 @@ test('an order reaches its branch with nobody asked: a change of its words is re
         { respond: 'change', proposal: { ...work('greet.js', [says('A', 'greet.js', 'hi'), ...criteria.slice(1)], 'Greet from a word list', 2), deliverables: [{ path: 'greet.js', description: 'greet.js' }, { path: 'lib/words.js', description: 'The words.' }] }, reason: 'The words belong in a file of their own.' },
       ],
       // What is older than the work is not held against it, though it stands in the file that was worked on.
-      judge: [verdict('pass', 'It is loud.', 'mid', { findings: [{ criterionId: 'J', path: 'greet.js', what: 'No full stop.', before: true }] }), verdict('pass', 'It is loud and kind.', 'mid')],
-      second: [verdict('fail', 'It is loud but not kind.', 'big'), verdict('pass', 'Kind.', 'big')],
+      judge: [verdict('pass', 'It is loud.', 'mid', { ...TOGETHER('round one'), findings: [{ criterionId: 'J', path: 'greet.js', what: 'No full stop.', before: true }] }), verdict('pass', 'It is loud and kind.', 'mid')],
+      second: [verdict('fail', 'It is loud but not kind.', 'big', TOGETHER('round one')), verdict('pass', 'Kind.', 'big')],
     },
     {
       match: 'greet at night',
@@ -89,6 +92,14 @@ test('an order reaches its branch with nobody asked: a change of its words is re
       ],
       judge: [{ ...verdict('pass', 'It fits.', 'mid'), forever: true }],
       second: [{ ...verdict('fail', 'It is too short.', 'big'), forever: true }],
+    },
+    {
+      match: 'called off',
+      intake: [{ respond: 'proposal', proposal: work('greet.js', [judged('J', 'The greeting is short')], 'Greet briefly') }],
+      negotiate: [{ respond: 'agree', procedures: [{ criterionId: 'J', procedure: 'Print greet.js and read the greeting.' }] }],
+      execute: [edits('greet.js', 'hi\n')],
+      judge: [{ respond: 'wait' }],
+      second: [{ respond: 'wait' }],
     },
     {
       match: 'needs a package',
@@ -109,6 +120,12 @@ test('an order reaches its branch with nobody asked: a change of its words is re
   assert.deepEqual(events.map((e) => e.kind).filter((k) => ['change_denied', 'correction', 'change_admitted', 'accepted'].includes(k)), ['change_denied', 'correction', 'change_admitted', 'accepted']);
   assert.equal(git(d.project, 'show', `vigivela/${orderId}:notes.txt`), 'notes');
   assert.equal(git(d.project, 'show', `vigivela/${orderId}:lib/words.js`), 'dear');
+  // The two looks at each result were one run of both, made at the same time; their commands took turns.
+  const looks = queryDb<{ callId: string; run: string; look: number }>(d.sb, "SELECT call_id AS callId, looks_run AS run, look FROM role_calls WHERE order_id = ? AND purpose = 'judge' ORDER BY number", orderId);
+  assert.deepEqual([looks.map((l) => l.look), new Set(looks.slice(0, 2).map((l) => l.run)).size, new Set(looks.map((l) => l.run)).size], [[1, 2, 1, 2], 1, 2]);
+  const ran = queryDb<{ by: string; startedAt: string; endedAt: string }>(d.sb, "SELECT role_call_id AS by, started_at AS startedAt, ended_at AS endedAt FROM check_runs WHERE order_id = ? AND role_call_id IN (?, ?) ORDER BY started_at, ended_at", orderId, String(looks[0]?.callId), String(looks[1]?.callId));
+  assert.deepEqual([ran.length, new Set(ran.map((r) => r.by)).size], [4, 2]);
+  for (const [i, r] of ran.entries()) assert.ok(i === 0 || r.startedAt >= (ran[i - 1]?.endedAt ?? ''), JSON.stringify(ran));
   // The agreement gained the file and lost no word, and the worker under it knows what the look before found.
   const last = readFileSync(record, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { purpose: string; request: ExecutorRequest }).filter((a) => a.purpose === 'execute').at(-1)?.request;
   assert.deepEqual([last?.workOrder?.goal, last?.workOrder?.criteria[0]?.expected, last?.workOrder?.deliverables.map((x) => x.path)], ['Greet louder', 'greet.js says HELLO', ['greet.js', 'lib/words.js']]);
@@ -155,6 +172,14 @@ test('an order reaches its branch with nobody asked: a change of its words is re
   const doubted = (await report(d, night)).report?.unconfirmed?.[0];
   assert.deepEqual([doubted?.criterionId, doubted?.doubted], ['J', true]);
   assert.match(doubted?.seen ?? '', /It is too short\./);
+
+  // An order called off while both looks are under way: both calls are stopped, and nothing comes of either.
+  const off = await submit(d, 'It is called off');
+  const looksOf = (): { outcome: string | null }[] => queryDb(d.sb, "SELECT outcome FROM role_calls WHERE order_id = ? AND purpose = 'judge'", off);
+  await waitFor('both looks to be under way', async () => (looksOf().length === 2 ? true : undefined));
+  await decideOk(d, 'cancel', off, (await status(d, off)).stateVersion, 'No longer wanted.');
+  assert.equal((await until(d, off, 'its end', inState('closed'))).outcome, 'cancelled');
+  await waitFor('both calls to have ended', async () => (looksOf().every((c) => c.outcome !== null) ? true : undefined));
 
   // An order that empties what a check runs, though every check passes: the evaluator is asked, and it goes back. Once the
   // worker has put the script back there is nothing to ask any more.

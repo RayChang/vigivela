@@ -22,7 +22,7 @@ import { VigivelaError } from '../core/errors.ts';
 import { accountFingerprint, accountKeyPathOf, stateDirOf } from '../core/paths.ts';
 import { runSeconds } from '../engine/judging.ts';
 import { findProgram, WallRefusal } from '../engine/wall.ts';
-import { parseExecutorResponse, rejectedAnswer } from './adapter.ts';
+import { callSeconds, parseExecutorResponse, rejectedAnswer } from './adapter.ts';
 import type { ChildInput } from './process.ts';
 import type { CallRecorder, RejectedAnswer, ExecutorAdapter, ExecutorChild, ExecutorRequest, ExecutorResponse, ExecutorTools, Looks, RenewalAnswer, RenewalReading, RenewRequest, RenewResult, SpawnOptions, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
 import type { UsePage } from './page-tools.ts';
@@ -669,8 +669,11 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     input: Input,
     program: string,
     signal: AbortSignal,
-    limitMs: number = this.settings.callTimeoutSeconds * 1000,
+    clock: CallClock,
+    // The most this run may take, where that is less than the call has left.
+    mostMs = Number.POSITIVE_INFINITY,
   ): Promise<({ exit: { code: number | null; signal: string | null; stdout: string; stderr: string } } & Taken) | { stopped: Extract<ExecutorResponse, { kind: 'error' }>; late: boolean } | { refused: Extract<ExecutorResponse, { kind: 'unavailable' }> }> {
+    const limitMs = Math.max(0, Math.min(mostMs, clock.left()));
     // Standard output arrives line by line and is not kept as it came: of a stream only the last result and the last
     // refusing limit event are, and the steps of the agent are told to the call's recorder (what it said, the tools it
     // called, and of what a tool returned only its size): what the agent read belongs to no log, record or message.
@@ -717,7 +720,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     let child: ExecutorChild;
     try {
       const needs = claudeCodeNeeds(this.env, program);
-      const set = { ...(this.settings.look ? { [NO_OTHER_MODEL]: '1' } : {}), ...(tools ? { [TOOL_LIMIT_VARIABLE]: String(Math.max(0, limitMs)) } : {}) };
+      const set = { ...(this.settings.look ? { [NO_OTHER_MODEL]: '1' } : {}), ...(tools ? { [TOOL_LIMIT_VARIABLE]: String(limitMs) } : {}) };
       child = await spawn(tools ? [...argv, ...controlOptions(tools)] : argv, {
         ...(tools ? { stdin: openingLines(input.text), keepInput: true as const } : { stdin: input.text }),
         onLine,
@@ -743,7 +746,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
       timedOut = true;
       // A stop that fails leaves the process to the service, which ends it with the call.
       child.stop().catch(() => {});
-    }, Math.max(0, limitMs));
+    }, limitMs);
     let exit;
     try {
       exit = await child.exited;
@@ -764,7 +767,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     }
     if (signal.aborted) return { stopped: { kind: 'error', message: 'The call was stopped by the service.', retryable: false, usage: [] }, late: false };
     if (timedOut) {
-      return { stopped: { kind: 'error', message: `Claude Code did not finish within ${this.settings.callTimeoutSeconds} second(s) and was stopped.`, retryable: false, usage: [] }, late: true };
+      return { stopped: { kind: 'error', message: lateWords(clock), retryable: false, usage: [] }, late: true };
     }
     // The kept lines, then what the program handed over whole (a spawn that does not split its output).
     const stdout = [eventLine, resultLine, exit.stdout].filter((part): part is string => part !== null && part !== '').join('\n');
@@ -781,17 +784,17 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     const schema = intake ? INTAKE_SCHEMA : WORK_SCHEMA;
     const argv = this.argvFor(ready.program, intake ? CLAUDE_CODE_TOOLS.intake : CLAUDE_CODE_TOOLS.execute, schema);
     // One deadline for the whole call, from the start of its first run.
-    const deadline = Date.now() + this.settings.callTimeoutSeconds * 1000;
+    const clock = callClock(this.settings.callTimeoutSeconds);
     const prompt = intake ? intakePrompt : workPrompt;
     const spawn: ExecutorTools['spawn'] = (a, o) => tools.spawn(a, o);
     const inputOf = (asked: ExecutorRequest): Input => ({ text: prompt(asked), kept: prompt(keptRequest(asked)), record: tools.record });
     const checks = !intake && request.runnable && tools.runCheck ? { runnable: request.runnable, run: tools.runCheck } : null;
-    let started = await this.start(spawn, argv, { ...inputOf(request), ...(checks ? { tools: [checkTool(checks.runnable, checks.run)] } : {}) }, ready.program, signal);
+    let started = await this.start(spawn, argv, { ...inputOf(request), ...(checks ? { tools: [checkTool(checks.runnable, checks.run)] } : {}) }, ready.program, signal, clock);
     if (checks && 'exit' in started && started.taken !== true) {
       // The program ended before it began (it does not know the options, say): the work is asked for as it was before there was the tool.
       if (started.taken === null && started.exit.code !== 0 && !started.exit.stdout.includes('"result"')) {
         const { runnable: _runnable, ...plain } = request;
-        started = await this.start(spawn, argv, inputOf(plain), ready.program, signal, Math.max(0, deadline - Date.now()));
+        started = await this.start(spawn, argv, inputOf(plain), ready.program, signal, clock);
       }
       // Where the program ends so without the tool too, something else is wrong.
       if ('exit' in started && started.exit.stdout.includes('"result"')) tools.checksNotGiven?.(`Claude Code ${this.version} did not take the tool that runs the project's checks`);
@@ -804,7 +807,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
       if (!outcomesOf(request.purpose).includes(String(refusal.answer.outcome))) {
         return { kind: 'error', message: `Claude Code's answer is not in the agreed shape: ${refusal.reason}`, retryable: false, usage: [refusal.entry], rejectedAnswers: [keep(refusal.reason, refusal.answer)] };
       }
-      return this.correct(request, tools, signal, ready, renew, schema, refusal, deadline);
+      return this.correct(request, tools, signal, ready, renew, schema, refusal, clock);
     }
     const answered = readAnswer(started.exit, request, ready.source, this.settings.budget);
     if (answered.kind === 'unavailable' && answered.reason === 'login') return (await this.afterLoginFailure(answered, renew, ready)).response as ExecutorResponse;
@@ -821,21 +824,18 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     renew: ExecutorTools['renew'] | undefined,
     schema: unknown,
     refusal: ShapeRefusal,
-    deadline: number,
+    clock: CallClock,
   ): Promise<ExecutorResponse> {
     const kept: RejectedAnswer[] = [keep(refusal.reason, refusal.answer)];
     const withFirst = (response: Failed): ExecutorResponse => ({ ...response, usage: [refusal.entry, ...response.usage], rejectedAnswers: kept });
-    const left = deadline - Date.now();
-    if (left <= 0) {
-      return withFirst({ kind: 'error', message: `Claude Code did not finish within ${this.settings.callTimeoutSeconds} second(s) and was stopped.`, retryable: false, usage: [] });
-    }
+    if (clock.left() <= 0) return withFirst({ kind: 'error', message: lateWords(clock), retryable: false, usage: [] });
     const ready = await this.ready();
     if ('kind' in ready) return withFirst(ready);
     const stop = await this.renewBefore(renew, ready);
     if (stop !== null) return withFirst({ kind: 'unavailable', reason: stop.reason, detail: stop.detail, usage: [], ...(stop.hold ? { hold: true as const } : {}) });
     const argv = this.argvFor(ready.program, [], schema, roleOptions(CLAUDE_CODE_CORRECTION_TURNS));
     const input = { text: correctionPrompt(request, refusal.answer, refusal.reason), kept: correctionPrompt(keptRequest(request), refusal.answer, refusal.reason), record: tools.record };
-    const started = await this.start((a, o) => tools.spawn(a, o), argv, input, ready.program, signal, Math.min(CORRECTION_LIMIT_MS, left));
+    const started = await this.start((a, o) => tools.spawn(a, o), argv, input, ready.program, signal, clock, CORRECTION_LIMIT_MS);
     const correctionId = `${CLAUDE_CODE}:${request.purpose}:r${request.revision}:${request.attempt}:correction`;
     if ('refused' in started) return withFirst(started.refused);
     if ('stopped' in started) return withFirst(withEntry(started.stopped, unfinished({ ...usageOf({}, request, ready.source), callId: correctionId }, endOfStop(started))));
@@ -878,7 +878,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     const stop = await this.renewBefore(renew, ready);
     if (stop !== null) return failedTryout(stop.reason, stop.detail, null, stop.usage);
     const argv = this.argvFor(ready.program, [], null, roleOptions(CLAUDE_CODE_TRYOUT_TURNS));
-    const started = await this.start((a, o) => tools.spawn(a, o), argv, { text: TRYOUT_PROMPT, kept: TRYOUT_PROMPT, record: tools.record }, ready.program, signal, limitSeconds * 1000);
+    const started = await this.start((a, o) => tools.spawn(a, o), argv, { text: TRYOUT_PROMPT, kept: TRYOUT_PROMPT, record: tools.record }, ready.program, signal, callClock(limitSeconds));
     if ('refused' in started) return failedTryout('confinement', started.refused.detail);
     if ('stopped' in started) {
       return started.late
@@ -918,16 +918,15 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
   // this adapter never runs one itself), then the program is given what came of them and judges. The time limit
   // covers all of it. The service validates the verdicts and counts a `pass` only for a run of this call.
   async judge(request: JudgeRequest, tools: JudgeTools, signal: AbortSignal): Promise<JudgeResponse> {
-    const limitMs = this.settings.callTimeoutSeconds * 1000;
-    const deadline = Date.now() + limitMs;
-    const left = (): number => deadline - Date.now();
+    const clock = callClock(callSeconds(this.settings.callTimeoutSeconds, tools));
+    const { left } = clock;
     const usage: UsageEntry[] = [];
     const renew = this.renewOf(tools);
     const report = (entry: UsageEntry): void => {
       usage.push(entry);
       tools.reportUsage(entry);
     };
-    const late = (): RoleFailure => ({ kind: 'error', message: `Claude Code did not finish within ${this.settings.callTimeoutSeconds} second(s) and was stopped.`, retryable: false, usage: [...usage] });
+    const late = (): RoleFailure => ({ kind: 'error', message: lateWords(clock), retryable: false, usage: [...usage] });
     const halted = (): RoleFailure => ({ kind: 'error', message: 'The call was stopped by the service.', retryable: false, usage: [...usage] });
     const spawn: ExecutorTools['spawn'] = (a, o) => tools.spawn(a, o);
     const outcomes: CommandOutcome[] = [];
@@ -938,12 +937,12 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
       const stopFirst = await this.renewBefore(renew, first);
       if (stopFirst !== null) return { kind: 'unavailable', reason: stopFirst.reason, detail: stopFirst.detail, usage: [], ...(stopFirst.hold ? { hold: true as const } : {}) };
       const argv = this.argvFor(first.program, CLAUDE_CODE_ROLE_TOOLS.judge, JUDGE_COMMANDS_SCHEMA, roleOptions(CLAUDE_CODE_COMMANDS_TURNS));
-      const started = await this.start(spawn, argv, { text: commandsPrompt(request), kept: commandsPrompt(keptRequest(request)), record: tools.record }, first.program, signal, left());
+      const started = await this.start(spawn, argv, { text: commandsPrompt(request), kept: commandsPrompt(keptRequest(request)), record: tools.record }, first.program, signal, clock);
       if ('refused' in started) return started.refused;
       if ('stopped' in started) return withEntry(started.stopped, unfinished(roleUsageOf({}, request, first.source, run), endOfStop(started)));
       let named = readCommandsAnswer(started.exit, request, first.source, run, report);
       if ('refused' in named) {
-        const again = await this.correctRole(request, tools, signal, renew, JUDGE_COMMANDS_SCHEMA, named, `${run}:correction`, left, (answer) => {
+        const again = await this.correctRole(request, tools, signal, renew, JUDGE_COMMANDS_SCHEMA, named, `${run}:correction`, clock, (answer) => {
           parseJudgeCommands(answer, new Set(request.criteria.map((c) => c.criterionId)));
           return null;
         });
@@ -961,7 +960,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
         if (seconds < 1) return late();
         try {
           // Each command gets the time the call has left at most: a command that outlasts it ends by its own limit.
-          const made = await tools.run(command.argv, { criterionId: command.criterionId, timeoutSeconds: Math.min(runSeconds(command.timeoutSeconds), seconds) });
+          const made = await tools.run(command.argv, { criterionId: command.criterionId, timeoutSeconds: Math.min(runSeconds(command.timeoutSeconds), seconds), leftSeconds: seconds });
           outcomes.push({ command, run: made });
         } catch (error) {
           if (signal.aborted) return halted();
@@ -979,7 +978,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     if (stopSecond !== null) return { kind: 'unavailable', reason: stopSecond.reason, detail: stopSecond.detail, usage: [...usage], ...(stopSecond.hold ? { hold: true as const } : {}) };
     const ask = (asked: JudgeRequest, page?: UsePage): ReturnType<ClaudeCodeExecutor['start']> => {
       const argv = this.argvFor(second.program, CLAUDE_CODE_ROLE_TOOLS.judge, ROLE_SCHEMAS.judge, page ? roleOptions(CLAUDE_CODE_PAGE_TURNS) : ROLE_OPTIONS);
-      return this.start(spawn, argv, { text: judgePrompt(asked, outcomes), kept: judgePrompt(keptRequest(asked), outcomes), record: tools.record, ...(page ? { tools: pageTools(page) } : {}) }, second.program, signal, left());
+      return this.start(spawn, argv, { text: judgePrompt(asked, outcomes), kept: judgePrompt(keptRequest(asked), outcomes), record: tools.record, ...(page ? { tools: pageTools(page) } : {}) }, second.program, signal, clock);
     };
     let started = await ask(request, request.page ? tools.page : undefined);
     // The program ended before it began, as one does that does not know the options: it is asked without the browser.
@@ -991,7 +990,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     // The first run's entry stays: the stopped run's is added to it, not put in its place.
     if ('stopped' in started) return { ...started.stopped, usage: [...usage, unfinished(roleUsageOf({}, request, second.source, run), endOfStop(started))] };
     const read = readRoleAnswer(started.exit, request, second.source, run, report);
-    const answered = ('refused' in read ? await this.roleAgain(request, tools, signal, renew, read, `${run}:correction`, left) : read) as JudgeResponse;
+    const answered = ('refused' in read ? await this.roleAgain(request, tools, signal, renew, read, `${run}:correction`, clock) : read) as JudgeResponse;
     // A login refused in the correction run was renewed there.
     if (!('refused' in read) && answered.kind === 'unavailable' && answered.reason === 'login') {
       const after = await this.afterLoginFailure(answered, renew, second);
@@ -1015,26 +1014,26 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
 
   // One role call: one run of the program, whose answer is the structured output, read as the model API's is.
   private async play(request: NegotiateRequest | ResolveRequest | ArbitrateRequest, tools: RoleTools | ArbiterTools, signal: AbortSignal, toolNames: readonly string[]): Promise<RoleResponse> {
-    const deadline = Date.now() + this.settings.callTimeoutSeconds * 1000;
+    const clock = callClock(this.settings.callTimeoutSeconds);
     const ready = await this.ready();
     if ('kind' in ready) return ready;
     const renew = this.renewOf(tools);
     const stop = await this.renewBefore(renew, ready);
     if (stop !== null) return { kind: 'unavailable', reason: stop.reason, detail: stop.detail, usage: [], ...(stop.hold ? { hold: true as const } : {}) };
     const argv = this.argvFor(ready.program, toolNames, ROLE_SCHEMAS[request.purpose], ROLE_OPTIONS);
-    const started = await this.start((a, o) => tools.spawn(a, o), argv, { text: rolePrompt(request), kept: rolePrompt(keptRequest(request)), record: tools.record }, ready.program, signal);
+    const started = await this.start((a, o) => tools.spawn(a, o), argv, { text: rolePrompt(request), kept: rolePrompt(keptRequest(request)), record: tools.record }, ready.program, signal, clock);
     if ('refused' in started) return started.refused;
     if ('stopped' in started) return withEntry(started.stopped, unfinished(roleUsageOf({}, request, ready.source, 1), endOfStop(started)));
     const answered = readRoleAnswer(started.exit, request, ready.source, 1, (entry) => tools.reportUsage(entry));
-    if ('refused' in answered) return this.roleAgain(request, tools, signal, renew, answered, '1:correction', () => deadline - Date.now());
+    if ('refused' in answered) return this.roleAgain(request, tools, signal, renew, answered, '1:correction', clock);
     if (answered.kind === 'unavailable' && answered.reason === 'login') return (await this.afterLoginFailure(answered, renew, ready)).response as RoleResponse;
     return answered;
   }
 
   // The role's answer after one correction run, or the failed call it came to. Its usage holds the first run's too.
-  private async roleAgain(request: RoleRequest, tools: RoleTools | ArbiterTools, signal: AbortSignal, renew: ExecutorTools['renew'] | undefined, first: RefusedAnswer, run: string, left: () => number): Promise<RoleResponse> {
+  private async roleAgain(request: RoleRequest, tools: RoleTools | ArbiterTools, signal: AbortSignal, renew: ExecutorTools['renew'] | undefined, first: RefusedAnswer, run: string, clock: CallClock): Promise<RoleResponse> {
     const read = (answer: Record<string, unknown>): Record<string, unknown> => ({ ...parserAnswer(request, answer, CAPABILITIES), usage: [] });
-    const again = await this.correctRole(request, tools, signal, renew, ROLE_SCHEMAS[request.purpose], first, run, left, (answer) => {
+    const again = await this.correctRole(request, tools, signal, renew, ROLE_SCHEMAS[request.purpose], first, run, clock, (answer) => {
       parseRoleResponse(request, read(answer));
       return changedByCorrection(first.answer, answer);
     });
@@ -1053,21 +1052,21 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     schema: unknown,
     first: RefusedAnswer,
     run: string,
-    left: () => number,
+    clock: CallClock,
     problem: (answer: Record<string, unknown>) => string | null,
   ): Promise<{ answer: Record<string, unknown>; usage: UsageEntry[] } | Failed> {
     const error = (message: string, usage: UsageEntry[]): Failed => ({ kind: 'error', message, retryable: false, usage });
-    const late = (): Failed => error(`Claude Code did not finish within ${this.settings.callTimeoutSeconds} second(s) and was stopped.`, [first.entry]);
+    const late = (): Failed => error(lateWords(clock), [first.entry]);
     if (signal.aborted) return error('The call was stopped by the service.', [first.entry]);
-    if (left() <= 0) return late();
+    if (clock.left() <= 0) return late();
     const ready = await this.ready();
     if ('kind' in ready) return { ...ready, usage: [first.entry, ...ready.usage] };
     const stop = await this.renewBefore(renew, ready);
     if (stop !== null) return { kind: 'unavailable', reason: stop.reason, detail: stop.detail, usage: [first.entry], ...(stop.hold ? { hold: true as const } : {}) };
-    if (left() <= 0) return late();
+    if (clock.left() <= 0) return late();
     const argv = this.argvFor(ready.program, [], schema, roleOptions(CLAUDE_CODE_CORRECTION_TURNS));
     const text = roleCorrectionPrompt(first.answer, first.refused);
-    const started = await this.start((a, o) => tools.spawn(a, o), argv, { text, kept: text, record: tools.record }, ready.program, signal, Math.min(CORRECTION_LIMIT_MS, left()));
+    const started = await this.start((a, o) => tools.spawn(a, o), argv, { text, kept: text, record: tools.record }, ready.program, signal, clock, CORRECTION_LIMIT_MS);
     const named = (entry: UsageEntry): UsageEntry => ({ ...entry, callId: `${CLAUDE_CODE}:${request.purpose}:${request.roleCallId}:${run}` });
     if ('refused' in started) return { ...started.refused, usage: [first.entry] };
     if ('stopped' in started) return { ...started.stopped, usage: [first.entry, named(unfinished(roleUsageOf({}, request, ready.source, 1), endOfStop(started)))] };
@@ -1097,6 +1096,20 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
 }
 
 // --- What the agent did on the way (the audit trail, slice 3) --------------------------------------
+
+// The time one call may take, from its first step to its last run.
+interface CallClock {
+  seconds: number;
+  // What is left of it in milliseconds; none or less once it is over.
+  left(): number;
+}
+
+function callClock(seconds: number): CallClock {
+  const deadline = Date.now() + seconds * 1000;
+  return { seconds, left: () => deadline - Date.now() };
+}
+
+const lateWords = (clock: CallClock): string => `Claude Code did not finish within ${clock.seconds} second(s) and was stopped.`;
 
 // The input of one run: the text the program is given, the copy the service keeps, and where the run is told.
 interface Input {

@@ -204,7 +204,7 @@ import type { Machine } from './why-failed.ts';
 import { evaluatorCriteria, failedBeside, findingsInProject, judgedReviews, judgeFailureSentence, judgeRequest, judgmentConclusion, leftToPerson, RUN_CAP, RUN_EMPTY, RUN_NOT_ALLOWED, RUNS_PER_CALL, runSeconds, type CallRun, type JudgmentConclusion } from './judging.ts';
 import { SHIPPED_DIGEST } from './shipped-cases.ts';
 import { evaluatorActor, Trials, type Evaluator, type RunAsked, type Standing } from './trials.ts';
-import { lookTwice, type Looker, type Looks } from './two-looks.ts';
+import { heldAmong, lookTwice, togetherOf, type Looker, type Looks } from './two-looks.ts';
 import { readChecksFile } from '../project/checks-file.ts';
 import { isE2e } from '../project/find-e2e.ts';
 import { checkEnvironment, OUTPUT_TAIL_CHARS, runCommand, type CommandResult } from './command.ts';
@@ -228,6 +228,8 @@ import { byPlace, CLASHED, closeWithCarrier, hasJoined, heldBy, membersOf, notBe
 import { foundWords, variableValues, withoutSecrets } from './secret-search.ts';
 import { knownSecrets } from './known-secrets.ts';
 import { pageTool, type PageTool } from './browser.ts';
+import { Calls } from './calls.ts';
+import { CALL_ENDED_RUN, inTurn, type Turn } from './command-turn.ts';
 import { loginEnvironment, loginShell, outsideEnvironment, stopMarked } from './outside.ts';
 import { removeOrderTree, type CommitResult, type TakeResult } from './repository.ts';
 import { isMarkedForAudit, shareInTenThousandths } from './audit.ts';
@@ -280,6 +282,8 @@ interface AskedRun {
   checkName: string;
   record: { roleCallId: string | null; argv: string[] | null; askedBy?: 'worker' };
   timeoutMs: number;
+  // What its call has left, for the wait for a turn and the command together.
+  leftMs?: number;
   wrap: () => ReturnType<Wall['wrap']>;
 }
 
@@ -582,7 +586,9 @@ export class Engine {
   private readonly graph;
   private readonly runners = new Map<string, Promise<void>>();
   private readonly dirty = new Set<string>();
-  private readonly calls = new Map<string, AbortController>();
+  private readonly calls = new Calls();
+  // The commands of the two looks at an order's result, one after another (src/engine/command-turn.ts).
+  private readonly looking = new OneAtATime();
   // Copies from a directory of a project and imports into it, one after another.
   private readonly copying = new OneAtATime();
   private readonly goingOnBeside = new Set<Promise<unknown>>();
@@ -757,9 +763,9 @@ export class Engine {
   // A call of an order begins: what stops the order stops it.
   private callFor(orderId: string): AbortController {
     if (this.leaving.has(orderId)) throw new Error(LEAVING);
-    const controller = new AbortController();
-    this.calls.set(orderId, controller);
-    return controller;
+    // What has been told to stop is not told again.
+    if (this.stopping) throw new Error('The service is stopping.');
+    return this.calls.begin(orderId);
   }
 
   // Whether a run of the order's workflow is under way.
@@ -1479,7 +1485,7 @@ export class Engine {
         if (home.call.ended() || home.call.signal.aborted) throw new VigivelaError('not_authorized', CALL_ENDED_START);
         return home.call.signal;
       }
-      const current = this.calls.get(orderId);
+      const current = this.calls.only(orderId);
       if (!current || current.signal.aborted) throw new VigivelaError('not_authorized', 'The call was stopped; no process can start.');
       return current.signal;
     };
@@ -1663,7 +1669,7 @@ export class Engine {
     // The order keeps its state, and the next start goes on with it.
     for (const timer of this.secondTries.values()) clearTimeout(timer);
     this.secondTries.clear();
-    for (const controller of this.calls.values()) controller.abort();
+    this.calls.stopAll();
     for (const run of this.canaryRuns.values()) run.controller.abort();
     this.abortTryouts();
     await this.checkTrying.stopAll();
@@ -1694,7 +1700,7 @@ export class Engine {
       this.stay(projectId, orderIds);
       return false;
     }
-    for (const id of orderIds) this.calls.get(id)?.abort();
+    for (const id of orderIds) this.calls.stop(id);
     const replay = this.canaryRuns.get(projectId);
     replay?.controller.abort();
     await Promise.allSettled([...orderIds.map((id) => this.runners.get(id)), replay?.done, this.checkTrying.leave(projectId), this.trials.leave(projectId)]);
@@ -1745,7 +1751,7 @@ export class Engine {
   // Stop the executor call for one order (cancellation, revocation). Its claim
   // was already ended, so anything it still tries to write is refused.
   abortOrder(orderId: string): void {
-    this.calls.get(orderId)?.abort();
+    this.calls.stop(orderId);
   }
 
   // The order as it is now, with its own directory made where it has one; null
@@ -2078,7 +2084,7 @@ export class Engine {
           this.recordUsage(row.orderId, attemptId, entry, this.now());
         },
         spawn: (argv, options) => this.spawnFor(row.orderId, attemptId, this.view(project.root, kept.root, false, kept.holdout), argv, options),
-        renew: (request) => this.renewLogin({ orderId: row.orderId, attemptId, tryoutId: null }, () => this.calls.get(row.orderId)?.signal, request),
+        renew: (request) => this.renewLogin({ orderId: row.orderId, attemptId, tryoutId: null }, () => this.calls.only(row.orderId)?.signal, request),
         read: async (path) => readProjectFile(kept.root, path, kept.dirs, kept.holdout),
         list: async (path) => listProjectDir(kept.root, path, kept.dirs, kept.holdout),
       };
@@ -2657,7 +2663,7 @@ export class Engine {
     try {
       return await this.callWorker(claimed, root, files, documents, controller);
     } finally {
-      if (this.calls.get(orderId) === controller) this.calls.delete(orderId);
+      this.calls.end(orderId, controller);
     }
   }
 
@@ -2730,7 +2736,7 @@ export class Engine {
         this.recordUsage(row.orderId, attempt.attemptId, entry, this.now());
       },
       spawn: (argv, options) => this.spawnFor(row.orderId, attempt.attemptId, this.view(root, directory, workDir !== null, this.holdoutAt(row.projectId, [files], files)), argv, options),
-      renew: (request) => this.renewLogin({ orderId: row.orderId, attemptId: attempt.attemptId, tryoutId: null }, () => this.calls.get(row.orderId)?.signal, request),
+      renew: (request) => this.renewLogin({ orderId: row.orderId, attemptId: attempt.attemptId, tryoutId: null }, () => this.calls.only(row.orderId)?.signal, request),
       read: async (path) => readProjectFile(directory, path, workKept.dirs, workKept.holdout),
       list: async (path) => listProjectDir(directory, path, workKept.dirs, workKept.holdout),
       ...(checks
@@ -2956,7 +2962,7 @@ export class Engine {
         state.ended = state.inARow >= limits.refusalsInARow ? 'refusals_in_a_row' : state.writes.length >= limits.refusalsPerAttempt ? 'refusals_per_attempt' : null;
         if (state.ended) {
           this.log(`order ${order.orderId}: ending the call of attempt ${attempt.number}: ${endedBecause(state)}`);
-          this.calls.get(order.orderId)?.abort();
+          this.calls.stop(order.orderId);
           throw new VigivelaError('not_authorized', `${error.message} The service ended this call: ${endedBecause(state)}`);
         }
       }
@@ -3315,7 +3321,7 @@ export class Engine {
       if (controller.signal.aborted) return null;
       throw error;
     } finally {
-      if (this.calls.get(orderId) === controller) this.calls.delete(orderId);
+      this.calls.end(orderId, controller);
     }
   }
 
@@ -4357,7 +4363,7 @@ export class Engine {
           now,
         );
         // The evaluator was stopped by the hold on Vigivela's login: a person's retry lifts it and the review is made again.
-        const stopped = twice?.by ?? judging?.call;
+        const stopped = heldAmong(twice?.calls ?? (judging ? [judging.call] : []));
         if (stopped) this.holdBlock(current, 'review', attempt.number, stopped.response, now);
       } else {
         recovered();
@@ -4892,8 +4898,10 @@ export class Engine {
     mayRun: boolean;
     look: 1 | 2;
     effort: string | null;
+    // For one of the two looks: the run of both it belongs to, and whether they are made at the same time.
+    looks?: { run: string; together: boolean };
   }): Promise<RoleCallRow | string | null> {
-    const { row, attempt, workOrder, root, checks, executor, asked, mayRun, look, effort } = input;
+    const { row, attempt, workOrder, root, checks, executor, asked, mayRun, look, effort, looks } = input;
     const grant = activeAuthorization(this.db, row.orderId, row.revision);
     if (!grant || remainingLimits(this.db, row.orderId, grant).tokensLeft === 0) return 'The order has no tokens left for a look.';
     return this.turnsFor(executor.name).within('role call', row.orderId, row.orderId, async () => {
@@ -4912,6 +4920,7 @@ export class Engine {
         purpose: 'judge',
         look,
         effort,
+        looksRun: looks?.run ?? null,
         subject: attempt.attemptId,
         make: (number, roleCallId) =>
           judgeRequest({
@@ -4929,9 +4938,9 @@ export class Engine {
             answers: listWorkAnswers(this.db, row.orderId, row.revision),
           }),
         tools: (callId, signal) => {
-          const tools = this.judgeTools(row, attempt, root, project.root, callId, signal, mayRun, page, executor.agentTools === true);
+          const tools = this.judgeTools(row, attempt, root, project.root, callId, signal, mayRun, page, executor.agentTools === true, looks?.together === true);
           roots = tools.roots;
-          return { ...tools, tokensLeft: remainingLimits(this.db, row.orderId, grant).tokensLeft };
+          return { ...tools, tokensLeft: remainingLimits(this.db, row.orderId, grant).tokensLeft, ...(looks?.together ? { twiceTheTime: true } : {}) };
         },
         invoke: (request, tools, signal) => executor.judge(request as JudgeRequest, tools as JudgeTools, signal),
         parse: (raw) => findingsInProject(parseJudgeResponse(raw, askedIds, true), roots()),
@@ -4972,7 +4981,7 @@ export class Engine {
     this.trying.add(trying);
   }
 
-  // The two looks at a result whose owner is not asked (src/engine/two-looks.ts). They are made also where a check of the
+  // The two looks at a result whose owner is not asked (src/engine/two-looks.ts), at the same time where they can be. They are made also where a check of the
   // project failed, so that the worker gets everything at once. Null where a check could not be made, and where one failed and
   // there is no evaluator to ask: the review goes on with what the checks gave.
   private async judgeTwice(row: OrderRow, attempt: AttemptRow, workOrder: WorkOrder, root: string, artifacts: ArtifactRef[], checks: { criteria: CriterionReview[] }): Promise<Looks | null> {
@@ -4996,7 +5005,17 @@ export class Engine {
     if (gate.mode === 'person') return nobody(gate.reason);
     const evaluator = executor as Evaluator;
     const by = this.trialFor(row.projectId, rules);
+    const mayRun = rules.acceptance.evaluatorMayRun;
+    const looks = {
+      run: newId('lks'),
+      together: togetherOf({
+        tokensLimited: (activeAuthorization(this.db, row.orderId, row.revision)?.limits.maxTokens ?? null) !== null,
+        opensPage: this.pageFor(this.requireProject(row.projectId), mayRun) !== null,
+        oneCall: evaluator.oneCall === true,
+      }),
+    };
     return lookTwice({
+      together: looks.together,
       workOrder,
       checked: checks.criteria,
       hides: this.hides(row.projectId),
@@ -5007,15 +5026,15 @@ export class Engine {
         return this.secondLookers(evaluator, work, rules);
       },
       standing: (who, answered) => this.trials.standing(who.adapter, who.effort, by, answered),
-      ask: (look, who, asked) => this.askEvaluator({ row, attempt, workOrder, root, artifacts, checks, executor: who.adapter, asked, mayRun: rules.acceptance.evaluatorMayRun, look, effort: who.effort }),
+      ask: (look, who, asked) => this.askEvaluator({ row, attempt, workOrder, root, artifacts, checks, executor: who.adapter, asked, mayRun, look, effort: who.effort, looks }),
       reviews: (call, response, who) => this.reviewsOf(call, response, evaluatorActor(who.adapter, who.effort), artifacts, this.now()).reviews,
-      refused: (look, who, standing) => this.recordRefusedTrial(row, attempt, look, who, standing),
+      refused: (look, who, standing) => this.recordRefusedTrial(row, attempt, look, looks.run, who, standing),
     });
   }
 
   // The trial was made for this order and the limit stopped it: it stands among the order's calls as one that was refused, so
   // that the order waits as for any other. What it used is counted on the trial.
-  private recordRefusedTrial(row: OrderRow, attempt: AttemptRow, look: 1 | 2, who: Looker, standing: Extract<Standing, { kind: 'limit' }>): RoleCallRow {
+  private recordRefusedTrial(row: OrderRow, attempt: AttemptRow, look: 1 | 2, looksRun: string, who: Looker, standing: Extract<Standing, { kind: 'limit' }>): RoleCallRow {
     const callId = newId('rcl');
     const response: RoleResponse = { ...standing.response, usage: [] };
     transaction(this.db, () => {
@@ -5031,6 +5050,7 @@ export class Engine {
         model: who.adapter.model ?? null,
         look,
         effort: who.effort,
+        looksRun,
         inputDigest: digestOf(standing.runId),
         startedAt: standing.startedAt,
       });
@@ -5129,7 +5149,7 @@ export class Engine {
   }
 
   // The tools of one judge call at a review: the project to read, and `run`.
-  private judgeTools(row: OrderRow, attempt: AttemptRow, root: string, projectRoot: string, callId: string, signal: AbortSignal, mayRun: boolean, page: PageOffered | null, brokered: boolean): ReturnType<Engine['judgeToolsOn']> {
+  private judgeTools(row: OrderRow, attempt: AttemptRow, root: string, projectRoot: string, callId: string, signal: AbortSignal, mayRun: boolean, page: PageOffered | null, brokered: boolean, takesTurns: boolean): ReturnType<Engine['judgeToolsOn']> {
     return this.judgeToolsOn({
       projectId: row.projectId,
       projectRoot,
@@ -5145,6 +5165,7 @@ export class Engine {
         this.recordUsage(row.orderId, null, { ...entry, phase: PHASE_OF.judge }, this.now(), callId);
       },
       label: `order ${row.orderId}`,
+      ...(takesTurns ? { turn: (work, ended) => this.looking.within(row.orderId, work, ended) } : {}),
       home: (call) => this.roleHome(row.orderId, callId, call),
     });
   }
@@ -5313,11 +5334,13 @@ export class Engine {
     recorder: RunRecorder;
     reportUsage: JudgeTools['reportUsage'];
     label: string;
+    // Where a command of the call has to wait for its turn.
+    turn?: Turn;
     // Where a process of the evaluator is recorded: on the call's own row for an
     // order's call, on the run for a canary run's.
     home: (call: { signal: AbortSignal; ended: () => boolean }) => ProcessHome;
   }): JudgeTools & { roots: () => string[]; dispose: () => Promise<void> } {
-    const runs = this.runnerOf({ who: 'evaluator', projectId: input.projectId, callId: input.callId, signal: () => input.signal, recorder: input.recorder, label: input.label, most: RUN_CAP });
+    const runs = this.runnerOf({ who: 'evaluator', projectId: input.projectId, callId: input.callId, signal: () => input.signal, recorder: input.recorder, label: input.label, most: RUN_CAP, ...(input.turn ? { turn: input.turn } : {}) });
     // Where the commands and the processes of this call see the project: the tree itself where it is a copy, else a copy made now and kept for the call.
     const holder = this.copyHolder(input.projectId, input.tree, input.copy, input.signal, input.brokered);
     const shown = holder.shown;
@@ -5350,6 +5373,7 @@ export class Engine {
             checkName: 'evaluator',
             record: { roleCallId: input.callId, argv: [...argv] },
             timeoutMs: runSeconds(options?.timeoutSeconds) * 1000,
+            ...(options?.leftSeconds === undefined ? {} : { leftMs: options.leftSeconds * 1000 }),
             // As a check's command: behind the wall, the project read-only, the environment of a check.
             wrap: async () => this.wall.wrap(argv, this.readOnlyView(projectId, projectRoot, await shown()), checkEnvironment(process.env), { hosts: [], command: true }),
           };
@@ -5426,6 +5450,7 @@ export class Engine {
     label: string;
     // What is said where the call has had all the runs it may.
     most: string;
+    turn?: Turn;
   }): { run: (asked: () => AskedRun) => Promise<RoleRun>; end: () => Promise<void> } {
     const { who, recorder, label } = input;
     let started = 0;
@@ -5435,9 +5460,14 @@ export class Engine {
     const running = new Set<Promise<unknown>>();
     const ending = new AbortController();
     const ran = async (asked: () => AskedRun, call: AbortSignal): Promise<RoleRun> => {
-      const { argv, criterionId, checkName, record, timeoutMs, wrap } = asked();
+      const run = asked();
       if (started >= RUNS_PER_CALL) throw new Error(input.most);
       started++;
+      if (!input.turn) return made(run, call);
+      return inTurn(input.turn, { ...run, ended: AbortSignal.any([call, ending.signal]) }, (timeoutMs) => made({ ...run, timeoutMs }, call));
+    };
+    const made = async (asked: AskedRun, call: AbortSignal): Promise<RoleRun> => {
+      const { argv, criterionId, checkName, record, timeoutMs, wrap } = asked;
       const runId = newId('run');
       const startedAt = this.now();
       let walled;
@@ -5526,7 +5556,7 @@ export class Engine {
       who: 'worker',
       projectId: row.projectId,
       callId: attempt.attemptId,
-      signal: () => this.calls.get(row.orderId)?.signal,
+      signal: () => this.calls.only(row.orderId)?.signal,
       recorder: this.orderRecorder(row, attempt),
       label: `order ${row.orderId}`,
       most: `At most ${RUNS_PER_CALL} checks can be run in one call. Finish the work: the service runs its checks after it.`,
@@ -5548,7 +5578,7 @@ export class Engine {
             timeoutMs: check.timeoutSeconds * 1000,
             wrap: async () => {
               if (writes) {
-                const inCopy = await this.copyForRun(place, [...this.kept(row.projectId).dirs, ...this.holdoutAt(row.projectId, [place], files)], copy !== null && this.executorFor(row.projectId)?.agentTools === true, this.calls.get(row.orderId)?.signal);
+                const inCopy = await this.copyForRun(place, [...this.kept(row.projectId).dirs, ...this.holdoutAt(row.projectId, [place], files)], copy !== null && this.executorFor(row.projectId)?.agentTools === true, this.calls.only(row.orderId)?.signal);
                 try {
                   // Git where a run in the work copy itself would have it.
                   const own = hides || (metadata === null && copy !== null) ? [] : lendGit(files, inCopy.tree);
@@ -5861,6 +5891,8 @@ export class Engine {
     // For a judge call: which look it is and the effort asked for. The request counts the calls of its own look, so that nothing in it says there was another.
     look?: 1 | 2;
     effort?: string | null;
+    // For a judge call that is one of two looks: the run of both (RoleCallRow.looksRun).
+    looksRun?: string | null;
     subject: string | null;
     // `callId` is the ID the call is recorded under; the request carries it (roleCallId).
     make: (call: number, callId: string) => RoleRequest;
@@ -5870,6 +5902,8 @@ export class Engine {
     parse: (raw: unknown) => RoleResponse;
   }): Promise<RoleCallRow> {
     const { row, executor, purpose } = input;
+    // Nothing is recorded of a call that cannot begin any more. From here to its begin nothing waits.
+    if (this.halted(row.orderId)) throw new Error(this.stopping ? 'The service is stopping.' : LEAVING);
     const earlier = listRoleCalls(this.db, row.orderId, purpose);
     const number = earlier.length + 1;
     const callId = newId('rcl');
@@ -5890,6 +5924,7 @@ export class Engine {
           model: executor.model ?? null,
           look,
           effort: input.effort ?? null,
+          looksRun: input.looksRun ?? null,
           inputDigest: digestOf(JSON.stringify(request)),
           startedAt: this.now(),
         },
@@ -5907,7 +5942,7 @@ export class Engine {
       held = tools;
       this.liftIfRetried(row.orderId);
       if (executor.agentTools) {
-        const ended = (): boolean => this.calls.get(row.orderId) !== controller || controller.signal.aborted;
+        const ended = (): boolean => !this.calls.underWay(row.orderId, controller) || controller.signal.aborted;
         const live = (): void => {
           const current = getOrderById(this.db, row.orderId);
           if (ended() || !current || current.state === 'closed' || current.revision !== row.revision || current.stateVersion !== row.stateVersion) throw new VigivelaError('not_authorized', CALL_ENDED_START);
@@ -5928,7 +5963,7 @@ export class Engine {
       outcome = 'error';
     } finally {
       call.settle();
-      this.calls.delete(row.orderId);
+      this.calls.end(row.orderId, controller);
       if (agent) { controller.abort(); await agent.dispose(); }
       // What the role started is stopped, and what was made for it removed, before the call returns.
       await held?.dispose?.();
@@ -6484,7 +6519,7 @@ export class Engine {
       const git = tree?.prefix === '' ? [tree.gitDir] : [];
       return await this.commandChecksOn({ projectId: row.projectId, projectRoot: this.requireProject(row.projectId).root, source: root, read: git, about: () => this.packagesNote(row.orderId, root, root), criteria, outside, signal: controller.signal, recorder: this.orderRecorder(row, attempt), label: `order ${row.orderId}` });
     } finally {
-      this.calls.delete(row.orderId);
+      this.calls.end(row.orderId, controller);
     }
   }
 
@@ -7261,7 +7296,7 @@ export class Engine {
   private async invoke(orderId: string, attemptId: string, request: ExecutorRequest, given: ExecutorTools, endRuns?: () => Promise<void>, controller = new AbortController()): Promise<AttemptRow> {
     const executor = this.requireExecutor(request.projectId);
     if (this.leaving.has(orderId)) throw new Error(LEAVING);
-    this.calls.set(orderId, controller);
+    this.calls.begin(orderId, controller);
     let response: ExecutorResponse;
     let returned: unknown;
     let agent: ReturnType<Engine['agentBinding']> | null = null;
@@ -7273,7 +7308,7 @@ export class Engine {
       if (executor.agentTools) {
         const live = (): OrderRow => {
           const row = getOrderById(this.db, orderId);
-          if (this.calls.get(orderId) !== controller || controller.signal.aborted || !row || row.state === 'closed' || row.revision !== request.revision) throw new VigivelaError('not_authorized', CALL_ENDED_START);
+          if (!this.calls.underWay(orderId, controller) || controller.signal.aborted || !row || row.state === 'closed' || row.revision !== request.revision) throw new VigivelaError('not_authorized', CALL_ENDED_START);
           if (request.claim) {
             const claim = activeClaim(this.db, orderId);
             if (!claim || claim.claimId !== request.claim.claimId || claim.fence !== request.claim.fence) throw new VigivelaError('not_authorized', 'The work claim ended.');
@@ -7306,7 +7341,7 @@ export class Engine {
             return result;
           };
         }
-        agent = this.agentBinding({ ...this.attemptHome(orderId, attemptId), call: { signal: controller.signal, ended: () => this.calls.get(orderId) !== controller } }, live, actions, call.record);
+        agent = this.agentBinding({ ...this.attemptHome(orderId, attemptId), call: { signal: controller.signal, ended: () => !this.calls.underWay(orderId, controller) } }, live, actions, call.record);
       }
       // Read again here, and nothing waits from here to the start: the order may have been stopped while its project was copied.
       const ended = request.claim ? this.endedBefore(orderId, request.claim.claimId, controller.signal) : null;
@@ -7333,7 +7368,7 @@ export class Engine {
       }
     } finally {
       call.settle();
-      this.calls.delete(orderId);
+      this.calls.end(orderId, controller);
       if (agent) { controller.abort(); await agent.dispose(); }
       else await this.settleChild(this.attemptHome(orderId, attemptId));
       // A check the worker asked for and did not wait for ends with the call.
@@ -7804,7 +7839,6 @@ interface RenewalWho {
 
 // Why the service ended a call, as a sentence.
 const CALL_ENDED_START = 'The call has ended: no process can start.';
-const CALL_ENDED_RUN = 'The call has ended: no command can run.';
 const CALL_ENDED_COPY = 'The call has ended: the copy of the project it ran in is gone.';
 const ONE_AT_A_TIME = 'An executor call runs one process at a time: the one before has not ended.';
 

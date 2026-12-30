@@ -20,7 +20,10 @@ export class OneAtATime {
       return await work();
     } finally {
       done();
-      if (this.last.get(key) === mine) this.last.delete(key);
+      // Not at once: who left the line may have others in front of it that still run.
+      void mine.then(() => {
+        if (this.last.get(key) === mine) this.last.delete(key);
+      });
     }
   }
 }

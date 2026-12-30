@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { digestOf } from '../../src/core/workspace.ts';
 import { openDatabase, type Database } from '../../src/store/database.ts';
 import { listEntries } from '../../src/store/journal.ts';
+import { finishRoleCall, insertRoleCall, listRoleCalls, openRoleCall } from '../../src/store/roles.ts';
 import { enforceCallBound, openCall, readOrderCalls, readRuns, storedCallBytes, type CallKind } from '../../src/store/calls.ts';
 import { cleanup, makeTempDir } from '../helpers/harness.ts';
 
@@ -42,6 +43,20 @@ function roleCall(db: Database, callId: string, orderId: string): void {
     [callId, orderId, AT],
   );
 }
+// The calls of the two looks at one result may both be under way: what a person is told is when the first began.
+test('of two calls of one role under way at once, the one that began first is the one a person is told of', async () => {
+  const db = await freshDb();
+  order(db, 'ord_1', null);
+  for (const [n, startedAt] of [[2, at(1)], [1, AT]] as const) {
+    insertRoleCall(db, { callId: `rcl_${n}`, orderId: 'ord_1', revision: 1, purpose: 'judge', number: n, subject: 'att_1', executor: 'claude-code', executorVersion: '9.9.9', model: null, look: n, effort: null, looksRun: 'lks_1', inputDigest: 'sha256:0', startedAt });
+  }
+  assert.equal(openRoleCall(db, 'ord_1', 'judge')?.startedAt, AT);
+  assert.deepEqual(listRoleCalls(db, 'ord_1', 'judge').map((c) => c.looksRun), ['lks_1', 'lks_1']);
+  finishRoleCall(db, 'rcl_1', 'answered', null, AT);
+  assert.equal(openRoleCall(db, 'ord_1', 'judge')?.startedAt, at(1));
+  db.close();
+});
+
 function tryout(db: Database, tryoutId: string, endedAt: string | null): void {
   db.run(
     "INSERT INTO tryouts (tryout_id, candidate, requested_by, save_as_default, started_at, ended_at, outcome) VALUES (?, '{}', 'person:ann', 0, ?, ?, ?)",

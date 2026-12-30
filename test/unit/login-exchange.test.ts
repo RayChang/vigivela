@@ -13,9 +13,11 @@ import { accountFingerprint } from '../../src/core/paths.ts';
 import { retryBySignIn } from '../../src/engine/login-retries.ts';
 import { Turns } from '../../src/engine/turns.ts';
 import type { ClaudeCodeHost } from '../../src/executor/claude-code.ts';
-import { LoginExchanger, LogoutRunner, cancelFacts, checkNewLogin, finishExchange, makeNewPlace, newPlaceOf, payerDifferences, repairLoginExchange, type ExchangePoint } from '../../src/service/login.ts';
+import { DEFAULT_CALL_TIMEOUT_SECONDS } from '../../src/service/executors.ts';
+import { LoginExchanger, LogoutRunner, cancelFacts, checkNewLogin, finishExchange, longestCallSeconds, makeNewPlace, newPlaceOf, payerDifferences, repairLoginExchange, type ExchangePoint } from '../../src/service/login.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
 import { listEvents } from '../../src/store/engine.ts';
+import { insertExecutorChoice } from '../../src/store/executors.ts';
 import { insertEntry, listEntries } from '../../src/store/journal.ts';
 import { insertWanted, listExchanges, markRenamed, openExchange } from '../../src/store/login-exchanges.ts';
 import { getOrderById } from '../../src/store/orders.ts';
@@ -332,6 +334,13 @@ test('the exchange waits while any Claude Code program runs, is made in the step
   assert.deepEqual(r.points, ['after_record', 'after_first_rename', 'after_second_rename', 'after_delete']);
   const [row] = listExchanges(r.p.db);
   assert.deepEqual([row?.who, row?.payer, row?.state], ['person:ray', 'subscription:max', 'done']);
+});
+
+test('a wanted exchange waits as long as the longest call may take, and some calls are given twice the time', async () => {
+  const { db } = await place();
+  assert.equal(longestCallSeconds(db), 2 * DEFAULT_CALL_TIMEOUT_SECONDS);
+  insertExecutorChoice(db, { choiceId: 'exc_long', projectId: seedProject(db, '/p', 'claude-code', 'subscription:max'), executor: 'claude-code', settings: { model: null, billingSource: 'subscription:max', budget: { maxTokens: null, maxAttempts: 3 }, callTimeoutSeconds: 5000 }, chosenBy: 'person:x', chosenAt: '2026-12-21T10:00:00.000Z' });
+  assert.equal(longestCallSeconds(db), 10_000);
 });
 
 test('a wanted exchange ends as a break-off at the bound, at a cancel and at a lapse: the new place is cleared and the held starts go on', async () => {

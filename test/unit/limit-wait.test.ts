@@ -40,6 +40,9 @@ test("the calls of the roles stand in the row with the attempts, in the order th
   // A call made at the same time as an attempt stands after it.
   assert.deepEqual(callsAsMade([at(1, 'a1', DONE)], [role(1, 'r1', null)]).map((c) => c.attemptId), ['a1', 'r1']);
   assert.deepEqual(callsAsMade([], []), []);
+  // A call by itself that a model's own limit refused is waited for as any other: only a look has another way to take.
+  const its = { ...refused(), notOffered: true } as ReturnType<typeof refused>;
+  assert.equal(limitRow(callsAsMade([], [role(1, 'r1', refused()), role(2, 'r2', its)]), [])?.refusals, 2);
   // The attempt that went through between them ends the first row: the newest refusal stands alone.
   assert.deepEqual([limitRow(made, [])?.first, limitRow(made, [])?.refusals], ['j3', 1]);
   assert.deepEqual([limitRow(made.slice(0, 3), [])?.first, limitRow(made.slice(0, 3), [])?.refusals], ['j1', 2]);

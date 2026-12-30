@@ -18,7 +18,7 @@ import { VigivelaError } from '../core/errors.ts';
 import { normalizeRelativePath } from '../core/workspace.ts';
 import { ViewRefusal } from '../engine/projectview.ts';
 import { findProgram, WallRefusal } from '../engine/wall.ts';
-import { rejectedAnswer } from './adapter.ts';
+import { callSeconds, rejectedAnswer } from './adapter.ts';
 import { claudeTable, lookChoices, weakerThanWork, type LookWish } from './looks.ts';
 import { maskedError } from './masking.ts';
 import { neverConnected, OWN_CONNECTION, pause, type Wait } from './repeats.ts';
@@ -204,8 +204,9 @@ interface Context {
   late: () => boolean;
   // Whether the service stopped the call (which comes first in `ended`).
   halted: () => boolean;
-  // The time the call may take, in seconds.
+  // The time the call may take, in seconds, and what is left of it.
   limitSeconds: number;
+  leftSeconds: () => number;
 }
 
 // What differs between the calls the one conversation loop carries.
@@ -310,7 +311,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
   }
 
   judge(request: JudgeRequest, tools: JudgeTools, signal: AbortSignal): Promise<JudgeResponse> {
-    return this.play(request, tools, signal, request.page ? MAX_PAGE_REQUESTS : MAX_ROLE_REQUESTS, tools.tokensLeft ?? null) as Promise<JudgeResponse>;
+    return this.play(request, tools, signal, request.page ? MAX_PAGE_REQUESTS : MAX_ROLE_REQUESTS, tools.tokensLeft ?? null, callSeconds(this.settings.callTimeoutSeconds, tools)) as Promise<JudgeResponse>;
   }
 
   // The arbiter is asked once and reads and runs nothing.
@@ -376,7 +377,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
   // the call, and not validated: the engine's parser of the role does that.
   // The `as` of the four methods above says which role was asked; what the
   // answer is, the parser decides.
-  private play(request: RoleRequest, tools: RoleTools | JudgeTools | ArbiterTools, signal: AbortSignal, maxRequests: number, tokensLeft: number | null): Promise<RoleResponse> {
+  private play(request: RoleRequest, tools: RoleTools | JudgeTools | ArbiterTools, signal: AbortSignal, maxRequests: number, tokensLeft: number | null, limitSeconds?: number): Promise<RoleResponse> {
     return this.call(this.projectRoot, signal, (c) => {
       const offered = roleToolNames(request);
       const params = roleRequestFor(this.model, request, c.own, this.settings.effort);
@@ -389,7 +390,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
         maxRequests,
         tokensLeft,
         report: (entry) => tools.reportUsage(entry),
-        act: (call, sent) => this.actRole(call, sent, offered, tools),
+        act: (call, sent) => this.actRole(call, sent, offered, tools, c.leftSeconds),
         answer: (said, usage) => {
           const answer = answerOf(said);
           if (answer === null) return failure(`The model finished without the answer it was asked for${said.trim() === '' ? '.' : `: ${short(said.trim())}`}`, usage);
@@ -401,13 +402,13 @@ export class ModelApiExecutor implements ExecutorAdapter {
         },
       };
       return this.converse(c, plan);
-    });
+    }, limitSeconds);
   }
 
   // One call: who pays is checked, the key is read, and the model is asked until
   // `go` is done, in the time the call may take. Nothing is asked before the
   // owner's agreement on who pays is seen to hold.
-  // `limitSeconds` is the time the call may take: the owner's call limit unless a call is held to less (a try-out).
+  // `limitSeconds` is the time the call may take: the owner's call limit unless a call is held to less (a try-out) or given more (JudgeTools.twiceTheTime).
   private async call<R>(projectRoot: string, signal: AbortSignal, go: (c: Context) => Promise<R | Failed>, limitSeconds: number = this.settings.callTimeoutSeconds): Promise<R | Failed> {
     const unavailable = (reason: Unavailable['reason'], detail: string): Failed => ({ kind: 'unavailable', reason, detail, usage: [] });
     const endpoint = modelEndpoint(this.env);
@@ -435,6 +436,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
     signal.addEventListener('abort', stop, { once: true });
     if (signal.aborted) stop();
     let timedOut = false;
+    const deadline = Date.now() + limitSeconds * 1000;
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
@@ -455,6 +457,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
         late: () => timedOut,
         halted: () => signal.aborted,
         limitSeconds,
+        leftSeconds: () => Math.max(0, deadline - Date.now()) / 1000,
       });
     } finally {
       clearTimeout(timer);
@@ -607,7 +610,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
   }
 
   // The same for a role: it reads, lists and, when it may, runs a command. It writes nothing.
-  private async actRole(call: ToolCall, sent: string | undefined, offered: readonly string[], tools: RoleTools | JudgeTools | ArbiterTools): Promise<Acted> {
+  private async actRole(call: ToolCall, sent: string | undefined, offered: readonly string[], tools: RoleTools | JudgeTools | ArbiterTools, leftSeconds: () => number): Promise<Acted> {
     if (!offered.includes(call.name)) return { content: `There is no tool named "${call.name}" at this step. ${offered.length === 0 ? 'There are no tools.' : `The tools are: ${offered.join(', ')}.`}`, isError: true };
     const input = inputOf(sent);
     if (input === null) return unreadable(sent);
@@ -620,7 +623,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
         const timeout = input.timeoutSeconds;
         if ((criterionId !== undefined && typeof criterionId !== 'string') || (timeout !== undefined && (typeof timeout !== 'number' || !Number.isFinite(timeout)))) return unreadable(sent);
         try {
-          const ran = await run(argv, { ...(criterionId === undefined ? {} : { criterionId }), ...(timeout === undefined ? {} : { timeoutSeconds: timeout }) });
+          const ran = await run(argv, { ...(criterionId === undefined ? {} : { criterionId }), ...(timeout === undefined ? {} : { timeoutSeconds: timeout }), leftSeconds: leftSeconds() });
           return {
             content: runResultText(ran),
             isError: false,

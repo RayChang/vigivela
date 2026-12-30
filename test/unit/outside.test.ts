@@ -80,4 +80,17 @@ test('one run at a time: the next begins when the one before it has ended, and o
   endFirst();
   await Promise.all([first, second, fourth]);
   assert.deepEqual(order, ['gone', 'second', 'fourth']);
+
+  // Nor does one that asks once the last in the line has left, while the first still runs.
+  const again = line.within('outside', () => new Promise<void>((resolve) => (endFirst = resolve)), go());
+  const last = new AbortController();
+  const left = line.within('outside', () => order.push('last'), last.signal).catch(() => order.push('left'));
+  last.abort();
+  await left;
+  const next = line.within('outside', () => order.push('next'), go());
+  await new Promise((turn) => setImmediate(turn));
+  assert.deepEqual(order.slice(3), ['left'], 'the first still runs');
+  endFirst();
+  await Promise.all([again, next]);
+  assert.deepEqual(order.slice(3), ['left', 'next']);
 });

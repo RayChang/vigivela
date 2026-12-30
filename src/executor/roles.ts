@@ -358,11 +358,16 @@ export interface RoleTools {
 }
 
 export interface JudgeTools extends RoleTools {
+  // The call may take twice the time the owner set for one: it may have to wait for a command of the other look at the same
+  // result, which is made at the same time.
+  readonly twiceTheTime?: boolean;
   // Run a command (argv, no shell) on the candidate: behind the wall, with the
   // project read-only, no network and no credentials. The service records the
   // run; a `pass` counts only when it cites one. Throws where the owner's
   // rules do not let the evaluator run commands.
-  run(argv: readonly string[], options?: { criterionId?: string; timeoutSeconds?: number }): Promise<RoleRun>;
+  // `leftSeconds` is what the call has left: it holds for the wait for a turn, where the call has one to wait for, and for
+  // the command together. `timeoutSeconds` counts from the command's own start.
+  run(argv: readonly string[], options?: { criterionId?: string; timeoutSeconds?: number; leftSeconds?: number }): Promise<RoleRun>;
   // One step on the project's page in a browser behind the wall; the first starts both. All steps of the call are one run,
   // whose ID the first answer tells. Present where the request says `page`.
   page?: UsePage;

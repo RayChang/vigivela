@@ -24,7 +24,13 @@ Asked for by the user on 2026-12-30 ("開始設計各步驟用不同模型"). Th
 - [x] A post the user pointed to, read with its sources (design, "Figures of the maker"): the advisor is not taken
 - [x] The user's word on the two doubts there: `high` for the stronger model after `max`, and for the lighter model's one try ("可以，兩點都改成高，照分工表開始動工")
 - [x] The user's word on `dispatch.md` (the same message)
-- [ ] Build
+- [x] Slice 1, both looks at once: built by the main session, 2026-12-30; Codex keeps one look after the other (design, "The login")
+- [ ] Slice 2, a model for the planning
+- [ ] Slice 3, more effort first
+- [ ] Slice 4, clear orders by a lighter model
+- [ ] Slice 5, the stronger model
+- [ ] Both whole suites, once, after the last slice; the budgets of the test files
+- [ ] The number of the version: the specification says 0.9.0 until the user has named one
 
 ## Acceptance of the design
 
@@ -122,3 +128,12 @@ FAIL, one serious finding, five of medium weight and one small; worked in and no
 ## Verifier on the steps up to `max` (2026-12-30)
 
 FAIL, one serious finding, three of medium weight and two small ones. The serious one: with five attempts and five rounds the attempts are used up before the resolver is asked; left to the user, with a sixth attempt recommended. Worked in and not read by it again: the steps after the stronger model's first, the effort of the second look in the draft, a number of attempts that was not named is settled at the draft and not at the choice (which also keeps three attempts under the rules of today), and the two doublings of the time limit do not add up.
+
+## Slice 1, both looks at once (2026-12-30)
+
+- **Codex keeps one look after the other.** Not foreseen in the design, which left it to this slice. The reason stands there under "The login".
+- Commands take turns in `src/engine/command-turn.ts`; what a call has left is told with each command (`leftSeconds`), so that a wait for the other look's command counts too.
+- `scripted.ts` has a step at which two calls meet (`meets`): the drill passes only where both looks are under way at once. Seen red with looks one after the other, and with commands that take no turns.
+- **Verifier: FAIL, five findings, each reproduced; four worked in, then one more that the first correction had made.** A model with a limit of its own beside a real refusal made an order wait for the wrong time, and counted as a try. Whoever left the line of `OneAtATime` let the next one begin beside a command that still ran (older than this slice). The wording of the doubled time. Left as it is: a hold on the login beside a refusal is met by the review made anew.
+- Tests are to be run as `bun test --timeout 60000` for drills: without it Bun's own limit of five seconds ends them.
+

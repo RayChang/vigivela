@@ -830,6 +830,17 @@ test('a refusal, text that is not one JSON object, the request cap, the call\'s 
     },
     { callTimeoutSeconds: 0.3 },
   );
+  // One of two looks at once has twice that, for its requests and its commands together, and says at a command what is left.
+  const lefts: number[] = [];
+  await withRig(
+    (seen) => (toldAll(seen).length === 0 ? ask('run_command', { argv: ['true'], criterion: 'A' }) : { hang: true }),
+    async ({ executor, tools }) => {
+      const answer = await executor.judge(judgeRequest(true), { ...tools, twiceTheTime: true }, noSignal);
+      assert.match(answer.kind === 'error' ? answer.message : '', /did not give its answer within 0\.4 second\(s\)/);
+      assert.equal(lefts.length === 1 && (lefts[0] ?? 0) > 0 && (lefts[0] ?? 1) <= 0.4, true, String(lefts));
+    },
+    { callTimeoutSeconds: 0.2, run: async (_argv, options) => { lefts.push(options?.leftSeconds ?? -1); return { runId: 'run_1', exitCode: 0, signal: null, timedOut: false, outputTail: '' }; } },
+  );
   // Stopped by the service.
   const stopper = new AbortController();
   await withRig(

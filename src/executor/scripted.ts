@@ -102,6 +102,8 @@
 //                "lateSpawn"?: [argv...], "lateRun"?: [argv...], "lateAfterMs"?: number
 //                              -- keep the tools and use them `lateAfterMs` (1000) after the step, when its call
 //                                 has ended; what came of it is a "late-<purpose>" line of the "trace" file
+//                "meets"?: "<name>"      -- go on once another call has come to a step of the same name; the call raises where
+//                                none comes within ten seconds
 //   any list:  a step with "forever": true, last in its list, serves every call after it.
 //   usage:     "$seq" in the callId of a usage entry (of a role step) is replaced by the number of
 //              role calls this executor has been given so far, so that each call reports its own.
@@ -141,6 +143,14 @@ interface Scenario extends Record<RolePurpose, Step[]> {
 }
 
 // What the script says beside its scenarios.
+// What the executor and its looks share: the calls they were given, the names some step asked about first, and who waits at a
+// step where two calls meet.
+interface RoleCalls {
+  made: number;
+  met: Set<string>;
+  waiting: Map<string, () => void>;
+}
+
 interface ScriptOptions {
   agentTools?: true;
   writes: 'mediated' | 'work_copy';
@@ -152,7 +162,7 @@ interface ScriptOptions {
   weaker: readonly string[];
   // Set in the executor of a look.
   look: LookChoice;
-  roleCalls: { made: number; met: Set<string> };
+  roleCalls: RoleCalls;
 }
 
 function bad(path: string, message: string): never {
@@ -272,8 +282,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
   private readonly scenarios: Scenario[];
   private readonly recordTo: string | null;
   private readonly traceTo: string | null;
-  // The role calls this executor has been given, those of its looks with them.
-  private readonly roleCalls: { made: number; met: Set<string> };
+  private readonly roleCalls: RoleCalls;
 
   constructor(name: string, version: string, capabilities: string[], scenarios: Scenario[], options: Partial<ScriptOptions> = {}) {
     this.name = name;
@@ -286,7 +295,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
     this.recordTo = options.record ?? null;
     this.traceTo = options.trace ?? null;
     this.look = options.look ?? null;
-    this.roleCalls = options.roleCalls ?? { made: 0, met: new Set() };
+    this.roleCalls = options.roleCalls ?? { made: 0, met: new Set(), waiting: new Map() };
     const looks = options.looks ?? [];
     if (looks.length > 0) {
       this.looks = async () => ({
@@ -446,6 +455,20 @@ export class ScriptedExecutor implements ExecutorAdapter {
     timer.unref();
   }
 
+  private async meet(name: string, signal: AbortSignal): Promise<void> {
+    const waiting = this.roleCalls.waiting.get(name);
+    if (waiting !== undefined) {
+      this.roleCalls.waiting.delete(name);
+      waiting();
+      return;
+    }
+    await new Promise<void>((met, failed) => {
+      const alone = setTimeout(() => failed(new Error(`No other call came to "${name}".`)), 10_000);
+      signal.addEventListener('abort', () => { clearTimeout(alone); met(); }, { once: true });
+      this.roleCalls.waiting.set(name, () => { clearTimeout(alone); met(); });
+    });
+  }
+
   // One call of a judging role. `tools` is what the service gave that role: the
   // arbiter has no `read`, and only the judge has `run`.
   private async role(request: RoleRequest, tools: Partial<JudgeTools>, signal: AbortSignal): Promise<unknown> {
@@ -460,6 +483,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
       const n = numbered(entry);
       tools.reportUsage?.({ ...(n as object), ...readUsageFacts(n) } as never);
     }
+    if (typeof step.meets === 'string') await this.meet(step.meets, signal);
     // What the tools gave, in words: a test reads it from the notes and the evidence.
     const { seen, runs: ran } = await exerciseAgent(step, tools);
     if (Array.isArray(step.run)) {

@@ -8,7 +8,11 @@ import { acceptedTogether, acceptedWords, afterBothLooks, judgedReviews, type Ca
 import { reviewStop } from '../../src/engine/ladder.ts';
 import { agreementOf, SHIPPED_CASES, type ShippedCase } from '../../src/engine/shipped-cases.ts';
 import type { Evaluator, Standing } from '../../src/engine/trials.ts';
-import { lookTwice, type Looker, type Looks, type LooksInput } from '../../src/engine/two-looks.ts';
+import { OneAtATime } from '../../src/core/one-at-a-time.ts';
+import { Calls } from '../../src/engine/calls.ts';
+import { CALL_ENDED_RUN, CALL_WITHOUT_TIME, inTurn, type Turn } from '../../src/engine/command-turn.ts';
+import { callsAsMade, limitRow } from '../../src/engine/limit-wait.ts';
+import { heldAmong, lookTwice, togetherOf, type Looker, type Looks, type LooksInput } from '../../src/engine/two-looks.ts';
 import type { RoleCallRow } from '../../src/store/roles.ts';
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
 
@@ -29,14 +33,21 @@ const CLEAN: Standing = { kind: 'clean', trial };
 const OTHER: Standing = { kind: 'other_model', why: 'small looked, and mid answered in the trial.' };
 const MISSED: Standing = { kind: 'not_clean', trial: { ...trial, outcome: 'miss', reason: 'it passed a known fault' } };
 
+interface How {
+  together?: boolean;
+  // Runs once a call has begun and before it answers.
+  under?: (call: string) => Promise<void> | void;
+}
+
 // Play a review: `ways[0]` is the first look, the others are the ways of the second. Every call is told as "look:model".
-async function play(workOrder: WorkOrder, ways: Way[], before: CriterionReview[] | null = null, failed: string | null = null): Promise<{ looks: Looks; asked: string[]; criteria: JudgeCriterion[][] }> {
+async function play(workOrder: WorkOrder, ways: Way[], before: CriterionReview[] | null = null, failed: string | null = null, how: How = {}): Promise<{ looks: Looks; asked: string[]; criteria: JudgeCriterion[][] }> {
   const asked: string[] = [];
   const criteria: JudgeCriterion[][] = [];
   const said = new Map(ways.map((w) => [w.model, [...w.says]]));
   const wayOf = (who: Looker): Way => ways.find((w) => w.model === who.adapter.model) as Way;
   const looker = (w: Way): Looker => ({ adapter: { name: 'fake', version: '1', capabilities: [], model: w.model } as unknown as Evaluator, effort: null, weaker: () => w.weak === true });
   const input: LooksInput = {
+    together: how.together ?? true,
     workOrder,
     checked: workOrder.criteria.map((c) => (c.check.kind === 'human' ? open(c.id) : c.id === failed ? fails(c.id) : passes(c.id))),
     hides: false,
@@ -47,6 +58,8 @@ async function play(workOrder: WorkOrder, ways: Way[], before: CriterionReview[]
     ask: async (look, who, list) => {
       asked.push(`${look}:${who.adapter.model}`);
       criteria.push(list);
+      const number = asked.length;
+      await how.under?.(`${look}:${who.adapter.model}`);
       const next = said.get(who.adapter.model ?? '')?.shift();
       assert.ok(next, `${who.adapter.model} was asked once too often`);
       const usage = [{ callId: 'c', phase: 'evaluation', source: 's', inputTokens: 1, outputTokens: 1, totalTokens: 2, models: [{ model: wayOf(who).answers ?? who.adapter.model, outputTokens: 1 }] }];
@@ -55,13 +68,13 @@ async function play(workOrder: WorkOrder, ways: Way[], before: CriterionReview[]
         typeof next === 'object' && 'response' in next
           ? { usage: [], ...next.response }
           : { kind: 'verdicts', usage, verdicts: list.map((c) => ({ criterionId: c.criterionId, verdict, runs: ['r'], note: `${verdict} by ${who.adapter.model}` })), ...(typeof next === 'object' ? { findings: [{ criterionId: list[0]?.criterionId, path: next.beside, what: 'broken' }] } : {}) };
-      return { callId: `${asked.length}`, response } as unknown as RoleCallRow;
+      return { callId: `${number}`, number, startedAt: T, looksRun: 'lks', response } as unknown as RoleCallRow;
     },
     reviews: (_call, response, who) => {
       const run: CallRun = { runId: 'r', outcome: 'completed', result: { runId: 'r', exitCode: 0, signal: null, timedOut: false, durationMs: 1, outputBytes: 0, outputDigest: 'd', outputTail: '' } };
       return judgedReviews((response as Extract<JudgeResponse, { kind: 'verdicts' }>).verdicts, [run], { actor: `evaluator:fake:${who.adapter.model}`, version: 'v', now: T }, { findings: response.findings ?? [], candidate: ['a.txt', 'b.txt'] }).reviews;
     },
-    refused: () => ({ callId: 'refused', response: { kind: 'unavailable', reason: 'quota', detail: 'limit', passes: { until: null }, usage: [] } }) as unknown as RoleCallRow,
+    refused: () => ({ callId: 'refused', number: 99, response: { kind: 'unavailable', reason: 'quota', detail: 'limit', passes: { until: null }, usage: [] } }) as unknown as RoleCallRow,
   };
   return { looks: await lookTwice(input), asked, criteria };
 }
@@ -73,6 +86,7 @@ const looked = (l: Looks): Extract<Looks, { kind: 'looked' }> => {
 const results = (l: Looks): Record<string, string> => Object.fromEntries(looked(l).criteria.map((c) => [c.criterionId, c.result]));
 const WORK = agreed([byProgram, judged('J')]);
 const LIMIT = { response: { kind: 'unavailable', reason: 'quota', detail: 'limit', passes: { until: null } } };
+const until = (time: string | null, usage: unknown[] = []): Said => ({ response: { ...LIMIT.response, passes: { until: time }, usage } });
 const NOT_OFFERED = { response: { kind: 'error', message: 'no such model', retryable: false, notOffered: true } };
 const FAILED = { response: { kind: 'error', message: 'broke off', retryable: true } };
 
@@ -223,4 +237,120 @@ test('a model that is not to be had, a weaker one or one with a bad trial gives 
     const { looks } = await play(WORK, ways);
     assert.deepEqual([looked(looks).asks, looked(looks).conclusion.verdict], [true, 'escalate']);
   }
+});
+
+test('both looks are under way at the same time, or one after the other where something speaks against it; one that raises is heard of once both have ended', async () => {
+  const good: Way[] = [{ model: 'mid', says: ['pass'] }, { model: 'big', says: ['pass'] }];
+  // Each waits for the other to have begun: only two at once can end.
+  const meeting = (): How => {
+    const here = new Map<string, () => void>();
+    const other = new Map(['1:mid', '2:big'].map((call) => [call, new Promise<void>((go) => here.set(call, go))]));
+    return { under: (call) => (here.get(call)?.(), other.get(call === '1:mid' ? '2:big' : '1:mid')) };
+  };
+  assert.deepEqual(results((await play(WORK, good, null, null, meeting())).looks), { A: 'pass', J: 'pass' });
+
+  const steps: string[] = [];
+  const noting: How = { together: false, under: async (call) => { steps.push(`${call} began`); await Promise.resolve(); steps.push(`${call} ended`); } };
+  await play(WORK, good, null, null, noting);
+  assert.deepEqual(steps, ['1:mid began', '1:mid ended', '2:big began', '2:big ended']);
+
+  let ended = false;
+  const raising: How = { under: async (call) => { if (call === '1:mid') throw new Error('The service is stopping.'); await new Promise((go) => setTimeout(go, 20)); ended = true; } };
+  await assert.rejects(play(WORK, good, null, null, raising), /The service is stopping/);
+  assert.equal(ended, true, 'the other look had ended');
+
+  const free = { tokensLimited: false, opensPage: false, oneCall: false };
+  assert.equal(togetherOf(free, 'linux') && togetherOf(free, 'darwin'), true);
+  assert.equal(togetherOf({ ...free, tokensLimited: true }, 'linux'), false, 'both would see the same rest');
+  assert.equal(togetherOf({ ...free, oneCall: true }, 'linux'), false, 'the login serves one call at a time');
+  assert.deepEqual([togetherOf({ ...free, opensPage: true }, 'linux'), togetherOf({ ...free, opensPage: true }, 'darwin')], [true, false], 'on a Mac the pages would share the ports');
+});
+
+test('a limit that meets either of two looks at once makes the order wait, and they count as one try; a login refused or held is seen whichever look met it', async () => {
+  const waits = (l: Looks): Extract<Looks, { kind: 'waits' }> => { assert.equal(l.kind, 'waits'); return l as Extract<Looks, { kind: 'waits' }>; };
+  const passes = (l: Looks): unknown => { const { response } = waits(l).on; return response?.kind === 'unavailable' ? response.passes : null; };
+  const wrote = (outputTokens: number): unknown[] => [{ callId: `u${outputTokens}`, phase: 'evaluation', source: 's', inputTokens: 1, outputTokens }];
+  const both = (first: Said, second: Said, together = true): Promise<{ looks: Looks; asked: string[] }> => play(WORK, [{ model: 'mid', says: [first] }, { model: 'big', says: [second] }], null, null, { together });
+  const early = '2026-12-23T01:00:00.000Z';
+  const later = '2026-12-23T05:00:00.000Z';
+
+  for (const [first, second, on, time, cutOffs] of [
+    [until(early), 'pass', '1', early, 0],
+    ['pass', until(early, wrote(5)), '2', early, 1],
+    [until(early), until(later, wrote(5)), '1', later, 1],
+    [until(later), until(early), '1', later, 0],
+    [until(null), until(early), '1', early, 0],
+    [until(null), until(null), '1', null, 0],
+  ] as [Said, Said, string, string | null, number][]) {
+    const { looks } = await both(first, second);
+    assert.deepEqual([waits(looks).calls.length, waits(looks).on.callId, passes(looks)], [2, on, { until: time }], 'both calls are on record, and one of them names the wait');
+    // The review is made anew after the wait, and met again: two tries in a row, not four.
+    const again = waits(looks).calls.map((c) => ({ ...c, callId: `b${c.callId}`, looksRun: 'lks2', number: c.number + 2 }));
+    const row = limitRow(callsAsMade([], [...waits(looks).calls, ...again]), []);
+    assert.deepEqual([row?.refusals, row?.first, row?.cutOffs], [2, on, 2 * cutOffs]);
+  }
+  assert.deepEqual((await both(until(null), 'pass', false)).asked, ['1:mid'], 'one after the other, the first spares the second');
+
+  // A model of its own limit is one that is not to be had: another way was taken, so the order waits for nothing of it and it is no try.
+  const its: Said = { response: { ...LIMIT.response, passes: { until: later }, notOffered: true } };
+  const ways = (first: Said): Way[] => [{ model: 'mid', says: [first] }, { model: 'big', says: [its] }, { model: 'more', says: ['pass'] }];
+  assert.deepEqual(passes((await play(WORK, ways(until(early)))).looks), { until: early }, 'the end of the limit that the order waits for');
+  for (const how of [{ together: true }, { together: false }]) {
+    const done = looked((await play(WORK, ways('pass'), null, null, how)).looks);
+    assert.deepEqual([done.calls.length, limitRow(callsAsMade([], done.calls), [])], [3, null]);
+    const next = { ...(done.calls[0] as RoleCallRow), callId: 'n', number: 9, looksRun: 'lks3', response: { ...LIMIT.response, passes: { until: early }, usage: [] } } as unknown as RoleCallRow;
+    assert.equal(limitRow(callsAsMade([], [...done.calls, next]), [])?.refusals, 1);
+    // Where no way was left, the review went on without the look: neither a refusal nor the end of one.
+    const lost = done.calls.filter((c) => c.callId === '2');
+    assert.equal(limitRow(callsAsMade([], [{ ...next, callId: 'b', number: 0, looksRun: 'lks0' }, ...lost, next]), [])?.refusals, 2);
+  }
+
+  // A look that was refused for its login is asked again, which renews it first, whatever the other does.
+  const LOGIN = { response: { kind: 'unavailable', reason: 'login', detail: 'signed out' } };
+  for (const ways of [[{ model: 'mid', says: [LOGIN, 'pass'] }, { model: 'big', says: ['pass'] }], [{ model: 'mid', says: ['pass'] }, { model: 'big', says: [LOGIN, 'pass'] }]] as Way[][]) {
+    assert.deepEqual(results((await play(WORK, ways)).looks), { A: 'pass', J: 'pass' });
+  }
+  const HELD = { response: { kind: 'unavailable', reason: 'login', detail: 'held', hold: true } };
+  for (const [ways, held] of [[[{ model: 'mid', says: [HELD, HELD] }, { model: 'big', says: [FAILED, FAILED] }], '1'], [[{ model: 'mid', says: [FAILED, FAILED] }, { model: 'big', says: [HELD, HELD] }], '2']] as [Way[], string][]) {
+    const l = looked((await play(WORK, ways)).looks);
+    assert.deepEqual([l.asks, heldAmong(l.calls)?.callId], [true, held]);
+  }
+});
+
+test('what stops an order stops every call it has under way, and a call that ends takes only itself away', () => {
+  const calls = new Calls();
+  const [first, second, other] = [calls.begin('ord_1'), calls.begin('ord_1'), calls.begin('ord_2')];
+  calls.end('ord_1', first);
+  assert.deepEqual([calls.underWay('ord_1', first), calls.underWay('ord_1', second)], [false, true]);
+  const third = calls.begin('ord_1');
+  calls.stop('ord_1');
+  assert.deepEqual([first, second, third, other].map((c) => c.signal.aborted), [false, true, true, false]);
+  calls.stopAll();
+  assert.equal(other.signal.aborted, true);
+  calls.end('ord_2', other);
+  assert.equal(calls.only('ord_2'), undefined);
+});
+
+test('the commands of the two looks run one after another, and what a call has left holds for its wait and its command together', async () => {
+  const line = new OneAtATime();
+  const turn: Turn = (work, givenUp) => line.within('ord_1', work, givenUp);
+  const live = new AbortController().signal;
+  const steps: string[] = [];
+  let release = (): void => {};
+  const first = inTurn(turn, { timeoutMs: 50_000, leftMs: 90_000, ended: live }, async (ms) => { steps.push('first began'); await new Promise<void>((go) => (release = go)); steps.push('first ended'); return ms; });
+  await Promise.resolve();
+  const never = async (): Promise<never> => { throw new Error('it ran'); };
+  const second = inTurn(turn, { timeoutMs: 50_000, leftMs: 40_000, ended: live }, async (ms) => { steps.push('second began'); return ms; });
+  const late = inTurn(turn, { timeoutMs: 50_000, leftMs: 5, ended: live }, never);
+  const stopped = new AbortController();
+  const gone = inTurn(turn, { timeoutMs: 50_000, leftMs: 40_000, ended: stopped.signal }, never);
+  stopped.abort();
+  await assert.rejects(gone, { message: CALL_ENDED_RUN });
+  await assert.rejects(late, { message: CALL_WITHOUT_TIME });
+  release();
+  assert.equal(await first, 50_000, "the owner's limit of the command, where the call has more left");
+  const given = await second;
+  assert.ok(given > 30_000 && given <= 40_000, `never more than the call had left: ${given}`);
+  assert.deepEqual(steps, ['first began', 'first ended', 'second began']);
+  await assert.rejects(inTurn(turn, { timeoutMs: 1, ended: live }, async () => { throw new Error('as it is'); }), /as it is/);
 });

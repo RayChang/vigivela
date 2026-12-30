@@ -1,15 +1,15 @@
 // Judging a result that nobody is asked about: the evaluator looks as at every
 // review, and the same agent looks once more, with a stronger model where it
-// has one. Both look whatever a check or the first look found, so that the
-// worker gets everything at once; the second is not told what the first found.
-// Who is asked, in which order, and what becomes of a look that fails. The
-// engine makes the calls (`ask`).
+// has one. Both look whatever a check or the other look found, so that the
+// worker gets everything at once, and neither is told what the other found:
+// so they are made at the same time where nothing speaks against it. Who is
+// asked, and what becomes of a look that fails. The engine makes the calls (`ask`).
 import type { CriterionReview, Review, ReviewLook, WorkOrder } from '../core/contracts.ts';
 import { writersOf } from '../executor/looks.ts';
 import type { JudgeCriterion, JudgeResponse } from '../executor/roles.ts';
 import type { RoleCallRow } from '../store/roles.ts';
 import { afterBothLooks, evaluatorCriteria, halfSeen, judgeFailureSentence, secondLookCriteria, type JudgmentConclusion } from './judging.ts';
-import { passingOf } from './limit-wait.ts';
+import { passingOf, refusalOf } from './limit-wait.ts';
 import { evaluatorActor, type Evaluator, type Standing } from './trials.ts';
 
 export interface Looker {
@@ -20,6 +20,8 @@ export interface Looker {
 }
 
 export interface LooksInput {
+  // Whether both are made at the same time (togetherOf).
+  together: boolean;
   workOrder: WorkOrder;
   // What the checks that need no judgment gave. Some may have failed; none is `unverified`.
   checked: readonly CriterionReview[];
@@ -42,7 +44,7 @@ export interface LooksInput {
 export type Looks =
   // The order was decided while a call ran.
   | { kind: 'overtaken'; calls: RoleCallRow[] }
-  // The limit of the subscription: the order waits for its end, and the review is made anew.
+  // The limit of the subscription met a look: the order waits for its end, and the review is made anew.
   | { kind: 'waits'; calls: RoleCallRow[]; on: RoleCallRow }
   | {
       kind: 'looked';
@@ -64,11 +66,32 @@ interface Done {
   unfit: boolean;
 }
 
+// Whether the two looks at a result are made at the same time.
+export function togetherOf(order: {
+  // What is left of the tokens is counted before each call: two at once would both see the same rest.
+  tokensLimited: boolean;
+  // The evaluator may open the project's page. Its server keeps the port the project names until the look ends, and on a
+  // Mac all processes share the machine's ports; on Linux each wall has its own.
+  opensPage: boolean;
+  // The agent's login serves one call at a time.
+  oneCall: boolean;
+}, platform: NodeJS.Platform = process.platform): boolean {
+  return !order.tokensLimited && !order.oneCall && !(order.opensPage && platform === 'darwin');
+}
+
+// The call that the hold on Vigivela's own login stopped, where it stopped either look.
+export const heldAmong = (calls: readonly RoleCallRow[]): RoleCallRow | undefined => calls.find((c) => c.response?.kind === 'unavailable' && c.response.hold === true);
+
 export async function lookTwice(input: LooksInput): Promise<Looks> {
   const calls: RoleCallRow[] = [];
 
-  // One look: the first of `ways` that has a clean trial and answers.
-  const look = async (number: 1 | 2, ways: readonly Looker[], asked: JudgeCriterion[]): Promise<Done | Extract<Looks, { kind: 'overtaken' | 'waits' }>> => {
+  // One look: the first of `ways` that has a clean trial and answers. A word in place of it: the order was decided
+  // meanwhile, or the limit of the subscription met it.
+  const look = async (number: 1 | 2, ways: readonly Looker[], asked: JudgeCriterion[]): Promise<Done | 'overtaken' | 'waits'> => {
+    const limited = (call: RoleCallRow): 'waits' => {
+      if (!calls.includes(call)) calls.push(call);
+      return 'waits';
+    };
     let last: { who: Looker | null; model: string | null; why: string; call: RoleCallRow | null; unfit?: boolean } = { who: null, model: null, why: 'The agent has no model to look with.', call: null };
     // Null where its trial is clean; the refused call where the limit stopped the trial.
     const fit = async (who: Looker, answered: readonly string[]): Promise<{ why: string; unfit: boolean } | RoleCallRow | null> => {
@@ -82,14 +105,14 @@ export async function lookTwice(input: LooksInput): Promise<Looks> {
     ways: for (const who of ways) {
       const unfit = await fit(who, []);
       if (unfit !== null) {
-        if ('callId' in unfit) return { kind: 'waits', calls: [...calls, unfit], on: unfit };
+        if ('callId' in unfit) return limited(unfit);
         last = { who, model: null, call: last.call, ...unfit };
         continue;
       }
       // A call that fails is made once more.
       for (let tries = 0; tries < 2; tries++) {
         const call = await input.ask(number, who, asked);
-        if (call === null) return { kind: 'overtaken', calls };
+        if (call === null) return 'overtaken';
         if (typeof call === 'string') {
           last = { who, model: null, why: call, call: last.call };
           break ways;
@@ -105,13 +128,13 @@ export async function lookTwice(input: LooksInput): Promise<Looks> {
             const unsettled = reviews.filter((r) => r.result === 'pending').map((r) => r.criterionId);
             return { look: { look: number, evaluator: evaluatorActor(who.adapter, who.effort), model, why: null, ...(unsettled.length > 0 ? { unsettled } : {}) }, call, reviews, unfit: false };
           }
-          if ('callId' in not) return { kind: 'waits', calls: [...calls, not], on: not };
+          if ('callId' in not) return limited(not);
           last = { who, model, call, ...not };
           continue ways;
         }
         last = { who, model, why: response ? judgeFailureSentence(response) : 'The evaluator gave no usable answer.', call };
         if (response?.notOffered) continue ways;
-        if (passingOf(response) !== null) return { kind: 'waits', calls, on: call };
+        if (passingOf(response) !== null) return limited(call);
       }
       break;
     }
@@ -119,10 +142,26 @@ export async function lookTwice(input: LooksInput): Promise<Looks> {
   };
 
   const own = evaluatorCriteria(input.workOrder);
-  const first = own.length > 0 ? await look(1, [input.first], own) : null;
-  if (first && 'kind' in first) return first;
-  const second = await look(2, await input.second(), secondLookCriteria(input.workOrder, input.checked, input.hides));
-  if ('kind' in second) return second;
+  const firstLook = async (): Promise<Done | 'overtaken' | 'waits' | null> => (own.length > 0 ? look(1, [input.first], own) : null);
+  const secondLook = async (): Promise<Done | 'overtaken' | 'waits'> => look(2, await input.second(), secondLookCriteria(input.workOrder, input.checked, input.hides));
+  let first: Awaited<ReturnType<typeof firstLook>>;
+  let second: Awaited<ReturnType<typeof secondLook>>;
+  if (input.together) {
+    const both = [firstLook(), secondLook()] as const;
+    // Both have ended before one that raised is heard of, so that no call is left behind.
+    await Promise.allSettled(both);
+    [first, second] = await Promise.all(both);
+  } else {
+    first = await firstLook();
+    // One that brings nothing for the order spares the other.
+    second = typeof first === 'string' ? first : await secondLook();
+  }
+  if (first === 'overtaken' || second === 'overtaken') return { kind: 'overtaken', calls };
+  if (first === 'waits' || second === 'waits') {
+    const on = refusalOf(calls);
+    if (on === null) throw new Error('A look waits for the end of a limit, and none of its calls was refused.');
+    return { kind: 'waits', calls, on };
+  }
 
   const made = [first, second].flatMap((d) => (d?.reviews ? [d] : []));
   const criteria = afterBothLooks(input.checked, first?.reviews ?? [], second.reviews ?? [], input.workOrder, input.before);

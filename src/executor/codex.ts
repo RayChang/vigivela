@@ -2,6 +2,7 @@
 // broker, and the official client's startup is provided by trusted service code.
 import type { Budget, UsageEntry, UsagePhase } from '../core/contracts.ts';
 import type { AgentChild, AgentSpawnOptions, AgentTools } from './agent-tools.ts';
+import { callSeconds } from './adapter.ts';
 import type { CallRecorder, ExecutorAdapter, ExecutorRequest, ExecutorResponse, ExecutorTools, Looks, TryoutResponse, TryoutTools } from './adapter.ts';
 import { CHOICES, INTAKE_ASKS, INTAKE_SCHEMA, OUTPUT_SHOWN, WORK_SCHEMA, ROLE_SCHEMAS, failureKindIn, keptRequest, parserAnswer, roleBrief, roleSystem, toResponse, type RoleToolWords } from './brief.ts';
 import { relaxed, strict } from './codex-schema.ts';
@@ -53,6 +54,8 @@ type CallResult = { answer: Record<string, unknown>; seen: TurnObservation } | {
 export class CodexExecutor implements ExecutorAdapter {
   readonly name = CODEX_CLI;
   readonly agentTools = true;
+  // A call holds Vigivela's login of Codex until it ends (CodexAccount.launch).
+  readonly oneCall = true;
   readonly writes = 'work_copy';
   readonly capabilities = CAPABILITIES;
   readonly chosenBudget: Budget;
@@ -168,8 +171,8 @@ export class CodexExecutor implements ExecutorAdapter {
     }
   }
 
-  private async role(request: RoleRequest, tools: RoleTools | ArbiterTools, signal: AbortSignal): Promise<RoleResponse> {
-    const result = await this.call(tools.agent, { instructions: roleSystem(request, roleWords), brief: roleBrief(request, roleWords), schema: ROLE_SCHEMAS[request.purpose] }, { text: roleBrief(keptRequest(request), roleWords), record: tools.record }, signal);
+  private async role(request: RoleRequest, tools: RoleTools | ArbiterTools, signal: AbortSignal, seconds?: number): Promise<RoleResponse> {
+    const result = await this.call(tools.agent, { instructions: roleSystem(request, roleWords), brief: roleBrief(request, roleWords), schema: ROLE_SCHEMAS[request.purpose] }, { text: roleBrief(keptRequest(request), roleWords), record: tools.record }, signal, seconds);
     const usage = this.usage(result.seen, CODEX_CLI + ':' + request.purpose + ':' + request.roleCallId, PHASE_OF[request.purpose]);
     if ('failure' in result) return { ...result.failure, usage };
     if (failureKindIn(result.answer)) return { kind: 'error', message: 'Codex returned an invalid role answer.', retryable: false, usage };
@@ -180,7 +183,7 @@ export class CodexExecutor implements ExecutorAdapter {
     return await this.role(request, tools, signal) as NegotiateResponse;
   }
   async judge(request: JudgeRequest, tools: JudgeTools, signal: AbortSignal): Promise<JudgeResponse> {
-    return await this.role(request, tools, signal) as JudgeResponse;
+    return await this.role(request, tools, signal, callSeconds(this.settings.callTimeoutSeconds, tools)) as JudgeResponse;
   }
   async arbitrate(request: ArbitrateRequest, tools: ArbiterTools, signal: AbortSignal): Promise<ArbitrateResponse> {
     return await this.role(request, tools, signal) as ArbitrateResponse;

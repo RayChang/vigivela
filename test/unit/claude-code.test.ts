@@ -1561,6 +1561,22 @@ test('a role run that was started and stopped, or gave no result, leaves one ent
   }
 });
 
+test('a look that shares its time with the other one has twice the time, for all its runs together, and says at each command what is left', async () => {
+  const commands = result({ structured_output: { kind: 'commands', commands: [{ criterionId: 'A', argv: ['true'] }] } });
+  const passed = result({ structured_output: { kind: 'verdicts', verdicts: [{ criterionId: 'A', verdict: 'pass', runs: ['run_1'], note: 'Good.' }] } });
+  const lefts: (number | undefined)[] = [];
+  const judge = async (exits: Parameters<typeof sequence>[0], callTimeoutSeconds: number, twiceTheTime: boolean): Promise<string> => {
+    const tools = { ...sequence(exits).tools, reportUsage: () => {}, run: async (_argv: unknown, o: { leftSeconds?: number }) => { lefts.push(o.leftSeconds); return { runId: 'run_1', exitCode: 0, signal: null, timedOut: false, outputTail: '' }; }, ...(twiceTheTime ? { twiceTheTime } : {}) };
+    const response = await new ClaudeCodeExecutor({ ...SETTINGS, callTimeoutSeconds }, async () => READY).judge(JUDGE, tools as never, new AbortController().signal);
+    return response.kind === 'error' ? response.message : response.kind;
+  };
+  assert.match(await judge([never], 0.1, false), /did not finish within 0\.1 second\(s\)/);
+  assert.match(await judge([never], 0.1, true), /did not finish within 0\.2 second\(s\)/);
+  assert.equal(await judge([commands, passed], 30, true), 'verdicts');
+  assert.equal(await judge([commands, passed], 30, false), 'verdicts');
+  assert.ok((lefts[0] ?? 0) > 30 && (lefts[0] ?? 0) <= 60 && (lefts[1] ?? 0) > 0 && (lefts[1] ?? 0) <= 30, String(lefts));
+});
+
 test('each run of a judgment that was started and stopped, or gave no result, leaves one entry with its own run number; the first run\'s entry is kept beside the second\'s', async () => {
   const commands = result({ structured_output: { kind: 'commands', commands: [] }, num_turns: 2 });
   for (const way of WAYS) {

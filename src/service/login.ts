@@ -26,6 +26,7 @@ import { VigivelaError } from '../core/errors.ts';
 import { newId } from '../core/ids.ts';
 import { retryBySignIn, type ExchangeAct, type SignInRetries } from '../engine/login-retries.ts';
 import type { Turns } from '../engine/turns.ts';
+import { MOST_TIMES_THE_LIMIT } from '../executor/adapter.ts';
 import { privateCodexAuth } from '../executor/codex-login.ts';
 import type { ClaudeCodeHost } from '../executor/claude-code.ts';
 import { transaction, type Database } from '../store/database.ts';
@@ -139,15 +140,16 @@ function differencesInStore(db: Database, payer: string, agent: LoginAgent): Log
   return payerDifferences(payer, projects, own, agent);
 }
 
-// The longest time one call of Claude Code may take under any agreement on this machine: the projects' choices and the
-// machine's default (the setting `--call-timeout`). A running call ends by then, so a wanted exchange waits no longer.
+// The longest time one call of an agent may take under any agreement on this machine: the projects' choices and the
+// machine's default (the setting `--call-timeout`), doubled, since some calls are given twice the time
+// (src/executor/adapter.ts). A running call ends by then, so a wanted exchange waits no longer.
 export function longestCallSeconds(db: Database, agent: LoginAgent = CLAUDE_CODE): number {
   const seconds = latestChoicesOfProjects(db)
     .filter((c) => c.executor === agent)
     .map((c) => c.settings?.callTimeoutSeconds ?? DEFAULT_CALL_TIMEOUT_SECONDS);
   const machine = latestMachineSettings(db);
   if (machine?.executor === agent) seconds.push(machine.settings?.callTimeoutSeconds ?? DEFAULT_CALL_TIMEOUT_SECONDS);
-  return seconds.length === 0 ? DEFAULT_CALL_TIMEOUT_SECONDS : Math.max(...seconds);
+  return MOST_TIMES_THE_LIMIT * (seconds.length === 0 ? DEFAULT_CALL_TIMEOUT_SECONDS : Math.max(...seconds));
 }
 
 // --- The repair of the files at the service's start ------------------------------------------------------
