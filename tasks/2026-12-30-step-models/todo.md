@@ -11,8 +11,8 @@ Asked for by the user on 2026-12-30 ("開始設計各步驟用不同模型"). Th
 - [x] The same verifier again, after the changes: FAIL with five smaller ones, then PASS on those (parts A, B and D)
 - [x] Part C, from the two sources the user named: the article on choosing a Claude model and their `dispatch` skill
 - [x] The verifier on part C, twice: seven findings, then five, all worked in. The last five were not given to it again; `measure/looks.ts` checks the claim that mattered
-- [ ] The user's word on the four points at the end of the design
-- [ ] The measurement of part D, after a look at the plan's quota
+- [ ] The user's word on the three points at the end of the design
+- [x] The measurement of part D: dropped with the lighter first look, after `/cove`
 - [ ] Sentences for the specification, on the user's word
 - [ ] Build, after `feature/worker-makes-files` is on `develop`
 
@@ -73,3 +73,28 @@ FAIL, five findings, each checked in the code and worked in. Not read by the ver
 - C. A lighter model that crashed or ran out of time would have been asked again. Any failure moves the work to the usual model now.
 - D. The lighter try used up a token limit. Such an order is usual.
 - E. A change proposed during the work keeps the kind.
+
+## Verified at the user's word (`/cove`, 2026-12-30)
+
+Eight questions went to readers who saw only the question, and the design to a verifier who had not seen it. Every number of `measure/` was worked out again and is the same.
+
+Outside sources:
+
+- Confirmed: Sonnet 5.6 costs half of Opus 5.6 in every column; both think at `medium` by default in Claude Code, so `high` is one step more; what the article recommends for most work, for Sonnet, and in which order to go on when a result is not good enough; the four Codex tiers.
+- Corrected: the article does say to keep judgment calls and code edits on the main model. Fable named on a subscription can bill beyond the plan without a question. The same model asked twice does find more, by studies.
+- Added: what two calls at once do to the login and to the prompt cache.
+
+The code (FAIL, nine findings, all seen in the code):
+
+1. Only a second look's adapter keeps its model on record and forbids another. Rule 1 now.
+2. A look could have run out of time while it waited for the other's commands. Twice the limit now.
+3. How the end of the lighter try is known, what ends it, and that the service goes on by itself, was not said. A closed list and an event now.
+4, 8. Went with the lighter first look, which is no longer in the design.
+5. "Your Sonnet limit" is a limit and a missing model. The second wins.
+6. `measure/looks.ts` covered Claude Code only. It has Codex, the model API and an unknown name now, and works out the lists instead of having them typed in.
+7. The shared login was not named.
+9. Small ones: the later of two times, `status`, the tests of slice 1.
+
+**Dropped by it:** the model for the first look and the measurement on the plan's quota (part D). Reasons under "Not taken".
+
+The same verifier read the new text once more: earlier findings settled, no serious one left, two of medium weight and three small ones, all seen in the code and worked in, and not read by it again. A look refused as `login` has a second try already. The switch would have let the service retry in projects whose rules do not let it; it gives no such right now. A call that never began leaves the try open; a condition to stop that the agreement does not have ends it; `notOffered` wins over every reason.
