@@ -13,7 +13,7 @@ updated: 2026-12-30
 
 A requester can open the same order from the CLI, on a page in the browser ([[decisions/dashboard]]) or from a conversation with their coding agent ([[decisions/agent-order-skill]]). Orders are placed from the CLI or a conversation, not on the page. Work can proceed while the machine, inference channel, and tools are available. If it needs a person or a host, the order records why it is waiting. Deliverables vary by project and may include a data file, diagnosis, or code change. [PRD, sections 1–3](../../raw/sources/vigivela-PRD.md)
 
-> **Status: Outdated** (2026-12-30) — was: the CLI or a coding agent plugin, with a web interface deferred beyond the first release; now: the CLI, a page since 0.8.0 and a skill since 0.4.0. A plugin is planned for 0.10.0 and not built.
+> **Status: Outdated** (2026-12-30) — was: the CLI or a coding agent plugin, with a web interface deferred beyond the first release; now: the CLI, a page since 0.8.0 and a skill since 0.4.0. A plugin is planned for 0.11.0 and not built.
 
 **The aim** (the user, 2026-12-23): a person is asked as little as possible. Vigivela makes a coding agent better together with it and is no rival of one. What is measured is how many orders end with nobody asked, and how many of those were right (`vigivela numbers`).
 

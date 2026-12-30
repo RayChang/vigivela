@@ -37,7 +37,7 @@ The design was agreed with the user on 2026-12-14 (`tasks/2026-12-14-machine-set
 
 ## Not done
 
-- An installer and starting the service with the machine (both planned for 0.9.0, `tasks/open-items.md`).
+- An installer and starting the service with the machine (both planned for 0.10.0, `tasks/open-items.md`).
   > **Status: Outdated** (2026-12-30) — was: this list also held other executors than Claude Code and the model API, and the login of Claude Code on a Mac; now: Codex CLI is the third since 0.2.0, and setup signs in to a login of Vigivela's own on a Mac too ([[decisions/claude-code-executor]]).
 - A read-only request for the payer: setup learns it from a change that does not say it, which is refused and writes nothing (pinned by a drill).
 

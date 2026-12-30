@@ -4,7 +4,7 @@
 
 ## root
 
-- [[overview|Vigivela knowledge base overview]] — What Vigivela is as of 0.8.3: how an order runs from the request to the merge, what keeps it honest without a person, and which page tells each part.
+- [[overview|Vigivela knowledge base overview]] — What Vigivela is as of 0.9.0: how an order runs from the request to the merge, what keeps it honest without a person, and which page tells each part.
 
 ## product
 
@@ -44,6 +44,7 @@
 - [[decisions/orders-under-way|What reaches an order that is under way]] — A check accepted later is added beside the agreement, one that writes runs in a copy, packages are compared with the lock file, and a busy service is waited for.
 - [[decisions/order-delivery|From an order to a request that the owner merges]] — Each order has a worktree and a branch, is sent with plain git, and is seen as merged by its content; secrets and pipelines are looked at before anything leaves.
 - [[decisions/delivering-by-itself|Delivering with nobody asked]] — One switch; what makes it bearable is a second look at every order, evaluators that passed a trial, and saying plainly what was not confirmed.
+- [[decisions/step-models|A model and an effort for each step]] — More effort each time work comes back and another model only last; what the owner turns on for clear and large orders; both looks at once.
 - [[decisions/order-series|Orders that belong together]] — Orders say what they depend on and come out as one line of commits and one request; why no directory is shared and no merge commit is made.
 - [[decisions/agent-order-skill|Placing orders from a conversation]] — `vigivela skill` lets Claude Code and Codex CLI place orders at the user's word; orders are in English, and no worker sees the skill.
 - [[decisions/owner-notices|Telling the owner that an order waits]] — A command that ends when an order waits serves everybody; a program the owner names is run once for each wait, told only fixed sentences, and can change nothing.

@@ -4,6 +4,9 @@
 
 ---
 
+## [2026-12-31] capture | A model and an effort for each step
+- Page created: [[decisions/step-models]]. Updated: [[decisions/judging-roles]] (an open question resolved), [[decisions/delivering-by-itself]] (both looks at once), `overview.md` (as of 0.9.0), planned versions in [[decisions/machine-setup]], [[decisions/agent-order-skill]], [[decisions/autonomous-delivery]], [[product/product-scope]].
+
 ## [2026-12-30] capture | What the first real project showed after 0.8.4
 - [[lessons/mac-wall]]: three entries (a trial without the hidden state directory, linked worktrees and Turborepo's cache, a test directory named `.cache`).
 

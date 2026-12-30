@@ -12,7 +12,7 @@ updated: 2026-12-30
 
 # Placing orders from a conversation
 
-Built as 0.4.0, in place of a plugin: a skill is what both agents read from a project, and it needs no marketplace. A plugin that carries the same text is planned (`tasks/open-items.md`, 0.10.0).
+Built as 0.4.0, in place of a plugin: a skill is what both agents read from a project, and it needs no marketplace. A plugin that carries the same text is planned (`tasks/open-items.md`, 0.11.0).
 
 ## It acts only when the user says so
 

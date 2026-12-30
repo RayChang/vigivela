@@ -7,7 +7,7 @@ aliases: [second look, two looks, deliversByItself, shipped cases]
 status: seedling
 sources: [tasks/2026-12-23-order-to-request/design.md, tasks/2026-12-23-order-to-request/live/results.md, tasks/2026-12-23-evaluator-wider-question/todo.md, tasks/2026-12-23-older-faults/todo.md, tasks/2026-12-23-evaluator-command-output/todo.md, tasks/2026-12-26-second-chances/todo.md]
 created: 2026-12-30
-updated: 2026-12-30
+updated: 2026-12-31
 ---
 
 # Delivering with nobody asked
@@ -22,7 +22,7 @@ The switch counts only for an order with a branch of its own. A verifier found t
 
 ## A second look at every order
 
-Where a criterion needs a judgment, the evaluator looks as at every review. Then the same agent looks once more, at every order, also at one that programs alone check, and whatever a check or the first look found, so that the worker gets everything at once. It is not told that it is the second look, nor what the first found (`src/engine/two-looks.ts`). Files that were judged already are not judged again when only a check came in beside them.
+Where a criterion needs a judgment, the evaluator looks as at every review. The same agent looks once more, since 0.9.0 at the same time where it can ([[decisions/step-models]]), at every order, also at one that programs alone check, and whatever a check or the first look found, so that the worker gets everything at once. It is not told that it is the second look, nor what the first found (`src/engine/two-looks.ts`). Files that were judged already are not judged again when only a check came in beside them.
 
 Its model is one tier above the one that did the work; where there is none, the same model with more effort; never a weaker one (`src/executor/looks.ts`). The model is read from what the agent reports, as Claude Code may switch by itself. On a subscription Fable is not taken unless the owner names it, because it may bill beyond the plan without asking; with a key it may be.
 

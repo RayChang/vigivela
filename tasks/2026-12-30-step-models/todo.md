@@ -30,8 +30,8 @@ Asked for by the user on 2026-12-30 ("開始設計各步驟用不同模型"). Th
 - [x] Slice 4, clear orders by a lighter model: built by the main session, 2026-12-31
 - [x] Slice 5, the stronger model: built by a `dispatch-implementer`, 2026-12-31; the verifier's third look: PASS on `d364707`
 - [x] Both whole suites after the last slice, and the budgets of the test files, 2026-12-31 (Results)
-- [ ] The user's word on the merge into `develop` and on the release
-- [ ] The number of the version: the specification says 0.9.0 until the user has named one
+- [x] The user's word on the merge into `develop`, the release as 0.9.0 and the update of both machines ("approve", 2026-12-31)
+- [x] The number of the version: 0.9.0
 
 ## Acceptance of the design
 

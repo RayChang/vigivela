@@ -6,12 +6,12 @@ tags: [overview, synthesis]
 status: developing
 sources: [docs/vigivela-PRD.md, docs/vigivela-implementation-spec.md, tasks/open-items.md, vigivela-PRD.md, show-me-vigivela.html, SESSION-HANDOFF.md]
 created: 2026-12-11
-updated: 2026-12-30
+updated: 2026-12-31
 ---
 
 # Vigivela knowledge base overview
 
-Vigivela turns a request in everyday language into a work order, has a coding agent do the work, checks the result itself and hands over something to merge. A service in the background carries it on after the conversation is closed. The state below is that of version 0.8.3 (2026-12-30); what holds in detail is in `docs/vigivela-implementation-spec.md`.
+Vigivela turns a request in everyday language into a work order, has a coding agent do the work, checks the result itself and hands over something to merge. A service in the background carries it on after the conversation is closed. The state below is that of version 0.9.0 (2026-12-31); what holds in detail is in `docs/vigivela-implementation-spec.md`.
 
 ## The idea
 
@@ -21,7 +21,7 @@ A person sets the goal and the rules before the work and looks at the result aft
 
 1. **Placed** from the command line or out of a conversation with a coding agent ([[decisions/agent-order-skill]]). Orders of one feature say what they depend on, and the rest run at the same time ([[decisions/order-series]]).
 2. **Drafted**: goal, files, criteria that can be checked. An evaluator may object before the work starts ([[decisions/judging-roles]]). The accepted checks that apply to what the order delivers join its draft ([[decisions/command-checks]]); Vigivela finds them itself ([[decisions/finding-checks]]).
-3. **Worked** by Claude Code, Codex CLI or the model API ([[integrations/execution-routes]]), in a directory of its own and behind a wall ([[decisions/sandbox-runtime-wall]]). The worker may have the checks run on the way ([[decisions/worker-runs-checks]]).
+3. **Worked** by Claude Code, Codex CLI or the model API ([[integrations/execution-routes]]), in a directory of its own and behind a wall ([[decisions/sandbox-runtime-wall]]). The worker may have the checks run on the way ([[decisions/worker-runs-checks]]), and is asked for more effort each time the work comes back ([[decisions/step-models]]).
 4. **Reviewed** by the service: the checks, then the evaluator, and where nobody is asked a second look at every order ([[decisions/delivering-by-itself]]). A fault goes back to the worker.
 5. **Handed over** as a branch or a request at the remote, which the owner merges; Vigivela never does so by itself ([[decisions/order-delivery]]). A project may also have results written straight into its directory; there the order ends once the result is accepted.
 
@@ -41,7 +41,7 @@ The lesson pages hold what went wrong and what now catches it. The widest ones: 
 
 ## Not built
 
-An installer, a plugin that carries the skill, a model for each role, and learning from closed orders, each with the version it is planned for in `tasks/open-items.md`. Work that comes from anywhere but a person is in no version yet.
+An installer, a plugin that carries the skill, and learning from closed orders, each with the version it is planned for in `tasks/open-items.md`. Work that comes from anywhere but a person is in no version yet.
 
 ## Where the documents live
 

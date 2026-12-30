@@ -4,7 +4,7 @@ Vigivela is a CLI tool for managing work within a project. You submit a request,
 
 A local background service keeps track of each order after you leave. It clarifies the request into criteria you agree to, has a coding agent do the work behind a sandbox wall, checks the result against the order, and keeps a report of what was checked, which criteria passed and what remains open.
 
-This is version 0.8.5: it runs fully with Claude Code or Codex CLI signed in on a subscription, on Linux and on macOS. See the [release notes](https://github.com/RayChang/vigivela/releases/tag/v0.8.5); the first version was [0.1.0](https://github.com/RayChang/vigivela/releases/tag/v0.1.0).
+This is version 0.9.0: it runs fully with Claude Code or Codex CLI signed in on a subscription, on Linux and on macOS. See the [release notes](https://github.com/RayChang/vigivela/releases/tag/v0.9.0); the first version was [0.1.0](https://github.com/RayChang/vigivela/releases/tag/v0.1.0).
 
 ## How it works
 
@@ -19,7 +19,8 @@ This is version 0.8.5: it runs fully with Claude Code or Codex CLI signed in on 
 
 At `vigivela init` you can say yes to one question: may Vigivela start, check and deliver by itself? From then on you place an order, answer what is unclear, and meet it again as a finished result.
 
-- **Two looks at every result.** After the first evaluator, a second one looks: a stronger model where your plan has one, else the same with more effort. What the checks and both of them find goes back to the worker in one go.
+- **Two looks at every result.** Two evaluators look at it, and neither is told what the other found. The second is a stronger model where your plan has one, else the same with more effort. What the checks and both of them find goes back to the worker in one go.
+- **More effort where it is needed.** Work starts at medium effort and is asked for more each time it comes back. You can also let a lighter model try clear orders first, a stronger one do large orders and take over at the end, and name a model for the planning. These are off until you turn them on, in the project's settings on the page or with `vigivela config executor`.
 - **What cannot be confirmed is said.** A point that needs your eyes or a device does not stop the order. It is delivered as not confirmed, with how to try it.
 - **What is known to fail is never delivered.** Then, and where a login ended, more money would be spent, or something protected would change, the order stops and asks you.
 - **The merge is always yours.** It says that you took the result in. Whether it is right you find out by trying it (`vigivela open`), and a fault you find later is counted (`vigivela fault`, `vigivela numbers`).
@@ -224,7 +225,6 @@ Vigivela is at 0.x: its commands and records may still change between versions. 
 
 Not in this version, and planned:
 
-- A model of its own for each role, within one coding agent.
 - A plugin for Claude Code and one for Codex CLI. (Orders from a conversation are there already: `vigivela skill`.)
 - An installer and released programs.
 - Learning from closed orders.
