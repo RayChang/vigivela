@@ -154,6 +154,24 @@ test('native startup accepts skill changes and only disabled remote control', as
   assert.equal(active.sent.length, 1);
 });
 
+test('a call for the work is made at the effort of its step, and the levels of the list never hold ultra', async () => {
+  let reads = 0;
+  const offered = [{ model: 'gpt-6.2-sol', efforts: ['low', 'high', 'max', 'ultra'], standard: 'low' }];
+  const executor = new CodexExecutor({ model: 'gpt-6.2-sol', billingSource: payer, callTimeoutSeconds: 5 } as ConstructorParameters<typeof CodexExecutor>[0], (() => Promise.reject(new Error('unused'))) as never, undefined, async () => (reads++, offered));
+  assert.deepEqual([await executor.workEfforts([]), await executor.workEfforts([])], [['high', 'max'], ['high', 'max']]);
+  assert.equal(reads, 1, 'the list is read once: reading it waits for a call that is under way');
+  // The turn of a call for the work is made at its step's effort, with the double of the time at the top.
+  const made: unknown[][] = [];
+  (executor as unknown as { call(...args: unknown[]): Promise<object> }).call = async (...args) => {
+    made.push([args[4], args[5]]);
+    return { failure: { kind: 'error', message: 'x', retryable: false }, seen: emptyObservation() };
+  };
+  await executor.run({ purpose: 'intake', originalRequest: 'x', answers: [], context: [], checks: [], projectId: 'p', orderId: 'o', revision: 1, attempt: 1, workOrder: null, claim: null, permittedTools: [], remainingLimits: null, priorReview: null, returnReason: null, priorResolution: null, objections: [], overriddenStopConditions: [] } as never, { effort: 'max', twiceTheTime: true } as never, new AbortController().signal);
+  assert.deepEqual(made, [[2 * (executor as unknown as { settings: { callTimeoutSeconds: number } }).settings.callTimeoutSeconds, 'max']]);
+  const unread = new CodexExecutor({ model: null, billingSource: payer } as ConstructorParameters<typeof CodexExecutor>[0], (() => Promise.reject(new Error('unused'))) as never, undefined, () => Promise.reject(new Error('no list')));
+  assert.deepEqual(await unread.workEfforts(['gpt-6.2-sol']), ['medium', 'high', 'xhigh', 'max']);
+});
+
 test('a Codex call keeps the input of its first turn once its client started, each context document in place of its path and digest', async () => {
   const content = 'Never use tabs. DOCWORD-72\n';
   const doc: ContextDocument = { kind: 'instructions', path: 'AGENTS.md', digest: digestOf(content), content };

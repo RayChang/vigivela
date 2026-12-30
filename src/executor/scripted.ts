@@ -7,8 +7,10 @@
 //     "writes"?: "work_copy",   -- like an agent that edits files itself: every execution call
 //                                 gets a copy of the project, and steps use "edits"
 //     "model"?: "<name>",       -- the model records name a role by
+//     "efforts"?: ["medium", ...], -- the levels the model has; without it, all of them
 //     "record"?: "<file>",      -- append every request the executor is given to this file, one
-//                                 JSON object { "purpose", "request" } a line
+//                                 JSON object { "purpose", "request" } a line; a call for the work also carries the
+//                                 "effort" it was asked with and "twiceTheTime"
 //     "trace"?: "<file>",       -- append what the tools of each judging call answered to this file, one
 //                                 JSON object { "purpose", "call", "originalRequest", "seen": [text, ...] } a line
 //     "roles"?: ["judge", ...], -- the judging roles the executor plays; by default those some
@@ -127,6 +129,7 @@
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, chmodSync, linkSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { WORK_EFFORTS, type WorkEffort } from '../core/contracts.ts';
 import { VigivelaError } from '../core/errors.ts';
 import { resolveForWrite } from '../core/workspace.ts';
 import type { ExecutorAdapter, ExecutorPurpose, ExecutorRequest, ExecutorResponse, ExecutorTools } from './adapter.ts';
@@ -157,6 +160,7 @@ interface ScriptOptions {
   agentTools?: true;
   writes: 'mediated' | 'work_copy';
   model: string | null;
+  efforts: readonly WorkEffort[];
   record: string | null;
   trace: string | null;
   roles: readonly RolePurpose[];
@@ -275,6 +279,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
   readonly writes: 'mediated' | 'work_copy';
   readonly agentTools?: true;
   readonly model?: string;
+  workEfforts?: () => Promise<readonly WorkEffort[]>;
   // The judging roles: each is there only when the script has the executor play it.
   readonly negotiate?: ExecutorAdapter['negotiate'];
   readonly judge?: ExecutorAdapter['judge'];
@@ -296,6 +301,8 @@ export class ScriptedExecutor implements ExecutorAdapter {
     this.writes = options.writes ?? 'mediated';
     if (options.agentTools === true) this.agentTools = true;
     if (options.model) this.model = options.model;
+    const efforts = options.efforts;
+    if (efforts) this.workEfforts = () => Promise.resolve(efforts);
     this.recordTo = options.record ?? null;
     this.traceTo = options.trace ?? null;
     this.look = options.look ?? null;
@@ -358,6 +365,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
       writes: parsed.writes === 'work_copy' ? 'work_copy' : 'mediated',
       ...(parsed.agentTools === true ? { agentTools: true } : {}),
       model: typeof parsed.model === 'string' ? parsed.model : null,
+      ...(Array.isArray(parsed.efforts) ? { efforts: WORK_EFFORTS.filter((level) => (parsed.efforts as unknown[]).includes(level)) } : {}),
       record: typeof parsed.record === 'string' ? parsed.record : null,
       trace: typeof parsed.trace === 'string' ? parsed.trace : null,
       ...(roles === undefined ? {} : { roles }),
@@ -372,8 +380,8 @@ export class ScriptedExecutor implements ExecutorAdapter {
   }
 
   // Keep what the executor was given, for a test that reads it afterwards.
-  private record(purpose: string, request: unknown): void {
-    if (this.recordTo !== null) appendFileSync(this.recordTo, `${JSON.stringify({ purpose, request })}\n`);
+  private record(purpose: string, request: unknown, asked: { effort?: WorkEffort; twiceTheTime?: boolean } = {}): void {
+    if (this.recordTo !== null) appendFileSync(this.recordTo, `${JSON.stringify({ purpose, request, ...asked })}\n`);
   }
 
   private async pickRole(request: RoleRequest, tools: Partial<JudgeTools>): Promise<Step | string> {
@@ -638,7 +646,7 @@ export class ScriptedExecutor implements ExecutorAdapter {
   }
 
   async run(request: ExecutorRequest, tools: ExecutorTools, signal: AbortSignal): Promise<ExecutorResponse> {
-    this.record(request.purpose, request);
+    this.record(request.purpose, request, { effort: tools.effort, twiceTheTime: tools.twiceTheTime });
     const step = this.pick(request);
     if (typeof step === 'string') return { kind: 'error', message: `Scripted executor: ${step}.`, retryable: false, usage: [] };
     // The service validates the full response shape; the script is test data.

@@ -22,13 +22,14 @@ import { VigivelaError } from '../core/errors.ts';
 import { accountFingerprint, accountKeyPathOf, stateDirOf } from '../core/paths.ts';
 import { runSeconds } from '../engine/judging.ts';
 import { findProgram, WallRefusal } from '../engine/wall.ts';
-import { callSeconds, parseExecutorResponse, rejectedAnswer } from './adapter.ts';
+import type { WorkEffort } from '../core/contracts.ts';
+import { callSeconds, parseExecutorResponse, rejectedAnswer, takesLonger } from './adapter.ts';
 import type { ChildInput } from './process.ts';
 import type { CallRecorder, RejectedAnswer, ExecutorAdapter, ExecutorChild, ExecutorRequest, ExecutorResponse, ExecutorTools, Looks, RenewalAnswer, RenewalReading, RenewRequest, RenewResult, SpawnOptions, TryoutResponse, TryoutTokens, TryoutTools } from './adapter.ts';
 import type { UsePage } from './page-tools.ts';
 import { answerTo, checkTool, controlOptions, openingLines, pageTools, TOOL_LIMIT_VARIABLE, toolsTaken, type ServedTool } from './claude-control.ts';
 import { NO_OWN_LOGIN } from './claude-login.ts';
-import { claudeTable, lookChoices, weakerThanWork, type LookWish } from './looks.ts';
+import { claudeTable, claudeWorkEfforts, lookChoices, weakerThanWork, type LookWish } from './looks.ts';
 import { masked, maskedError } from './masking.ts';
 import { count as factCount, readModels, type UsageFacts } from './usage-facts.ts';
 import {
@@ -159,6 +160,8 @@ export const CLAUDE_CODE_CORRECTION_TURNS = 4;
 const CORRECTION_LIMIT_MS = 300_000;
 const roleOptions = (turns: number): string[] => ['--setting-sources', 'user', '--strict-mcp-config', '--max-turns', String(turns)];
 const ROLE_OPTIONS = roleOptions(CLAUDE_CODE_ROLE_TURNS);
+// The effort of a call for the work, where one is asked for.
+const effortOptions = (tools: { readonly effort?: string }): string[] => (tools.effort === undefined ? [] : ['--effort', tools.effort]);
 
 // What a try-out says to the program, and the most turns it may take: one, with no tools. It asks for one fixed
 // word and nothing else: a request for notes, reasoning or an explanation was refused by the program's default
@@ -785,9 +788,9 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     const stop = await this.renewBefore(renew, ready);
     if (stop !== null) return { kind: 'unavailable', reason: stop.reason, detail: stop.detail, usage: [], ...(stop.hold ? { hold: true as const } : {}) };
     const schema = intake ? INTAKE_SCHEMA : WORK_SCHEMA;
-    const argv = this.argvFor(ready.program, intake ? CLAUDE_CODE_TOOLS.intake : CLAUDE_CODE_TOOLS.execute, schema);
+    const argv = this.argvFor(ready.program, intake ? CLAUDE_CODE_TOOLS.intake : CLAUDE_CODE_TOOLS.execute, schema, effortOptions(tools));
     // One deadline for the whole call, from the start of its first run.
-    const clock = callClock(this.settings.callTimeoutSeconds);
+    const clock = callClock(callSeconds(this.settings.callTimeoutSeconds, tools));
     const prompt = intake ? intakePrompt : workPrompt;
     const spawn: ExecutorTools['spawn'] = (a, o) => tools.spawn(a, o);
     const inputOf = (asked: ExecutorRequest): Input => ({ text: prompt(asked), kept: prompt(keptRequest(asked)), record: tools.record });
@@ -836,7 +839,7 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     if ('kind' in ready) return withFirst(ready);
     const stop = await this.renewBefore(renew, ready);
     if (stop !== null) return withFirst({ kind: 'unavailable', reason: stop.reason, detail: stop.detail, usage: [], ...(stop.hold ? { hold: true as const } : {}) });
-    const argv = this.argvFor(ready.program, [], schema, roleOptions(CLAUDE_CODE_CORRECTION_TURNS));
+    const argv = this.argvFor(ready.program, [], schema, [...effortOptions(tools), ...roleOptions(CLAUDE_CODE_CORRECTION_TURNS)]);
     const input = { text: correctionPrompt(request, refusal.answer, refusal.reason), kept: correctionPrompt(keptRequest(request), refusal.answer, refusal.reason), record: tools.record };
     const started = await this.start((a, o) => tools.spawn(a, o), argv, input, ready.program, signal, clock, CORRECTION_LIMIT_MS);
     const correctionId = `${CLAUDE_CODE}:${request.purpose}:r${request.revision}:${request.attempt}:correction`;
@@ -921,7 +924,8 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
   // this adapter never runs one itself), then the program is given what came of them and judges. The time limit
   // covers all of it. The service validates the verdicts and counts a `pass` only for a run of this call.
   async judge(request: JudgeRequest, tools: JudgeTools, signal: AbortSignal): Promise<JudgeResponse> {
-    const clock = callClock(callSeconds(this.settings.callTimeoutSeconds, tools));
+    // A look at a top level has twice the time too, also in its trial; no call has more than that.
+    const clock = callClock(callSeconds(this.settings.callTimeoutSeconds, { twiceTheTime: tools.twiceTheTime === true || takesLonger(this.settings.named?.effort) }));
     const { left } = clock;
     const usage: UsageEntry[] = [];
     const renew = this.renewOf(tools);
@@ -1009,6 +1013,10 @@ export class ClaudeCodeExecutor implements ExecutorAdapter {
     const model = this.settings.planningModel;
     if (!model || model === this.settings.model) return null;
     return (this.planning ??= new ClaudeCodeExecutor({ ...this.settings, model, planningModel: null, named: { effort: null } }, this.probe, this.clock, this.env));
+  }
+
+  workEfforts(models: readonly string[]): Promise<readonly WorkEffort[]> {
+    return Promise.resolve(claudeWorkEfforts(this.settings.model, models));
   }
 
   // A second look is the same program asked for another model or more effort: an adapter of its own, with nothing else changed.

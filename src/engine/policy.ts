@@ -6,7 +6,7 @@
 // What neither decides is a person's too: no model is asked in this version.
 import { posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import type { AdmissionRule, Budget, WorkOrder, WorkOrderField } from '../core/contracts.ts';
+import type { AdmissionRule, Budget, PolicyRules, WorkOrder, WorkOrderField } from '../core/contracts.ts';
 import { covers } from '../project/checks-file.ts';
 import { touchesConfig, within } from '../project/policy-file.ts';
 import { givenUpWords, ownCriteria } from './earlier.ts';
@@ -52,6 +52,16 @@ export interface SpendFacts {
   spent: number;
   // Orders the system started by itself in the last 24 hours.
   startedToday: number;
+}
+
+// The attempts an order gets under these rules where the owner named no number: enough to go the whole way where the rules
+// let an order take every step, and never more than a rule that admits orders allows.
+const USUAL_ATTEMPTS = 3;
+const ATTEMPTS_TO_THE_LAST_STEP = 6;
+export function attemptsOf(settings: { budget: Pick<Budget, 'maxAttempts'>; attemptsNamed?: false }, rules: Pick<PolicyRules, 'limits' | 'admission'> | null): number {
+  if (settings.attemptsNamed !== false) return settings.budget.maxAttempts;
+  const usual = rules?.limits.noProgress === 'last_step' ? ATTEMPTS_TO_THE_LAST_STEP : USUAL_ATTEMPTS;
+  return rules && rules.admission.length > 0 ? Math.min(usual, Math.max(...rules.admission.map((r) => r.maxAttempts))) : usual;
 }
 
 const list = (items: readonly string[], max = 4): string => (items.length > max ? `${items.slice(0, max).join(', ')} and ${items.length - max} more` : items.join(', '));

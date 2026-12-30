@@ -158,7 +158,7 @@ export function Settings({ projectId, words, language }: { projectId: string; wo
               </section>
             )}
             <PageCommand {...row} />
-            <Who {...row} none={plan.none}><Limits plan={plan} now={settings.executor} changed={changed} pick={pick} own={own} language={language} /></Who>
+            <Who {...row} none={plan.none}><Limits reach={settings.policy.reach} plan={plan} now={settings.executor} changed={changed} pick={pick} own={own} language={language} /></Who>
             <Alone {...row} trial={plan.changes.includes('alone')}>
               {plan.held && <><p className="warn">{own.held}</p><Command text={`cd ${quoted(root)} && vigivela policy`} words={words} /></>}
             </Alone>
@@ -180,7 +180,7 @@ export function Settings({ projectId, words, language }: { projectId: string; wo
   );
 }
 
-function Limits({ plan, now, changed, pick, own, language }: { plan: SettingsPlan; now: ProjectSettings['executor']; changed: Changed; pick: (more: Partial<Changed>) => void; own: SettingsWords; language: Language }): ReactNode {
+function Limits({ reach, plan, now, changed, pick, own, language }: { reach: ProjectSettings['policy']['reach']; plan: SettingsPlan; now: ProjectSettings['executor']; changed: Changed; pick: (more: Partial<Changed>) => void; own: SettingsWords; language: Language }): ReactNode {
   const { payerNow, tokens } = plan;
   if (plan.agent === null) return null;
   return (
@@ -201,6 +201,7 @@ function Limits({ plan, now, changed, pick, own, language }: { plan: SettingsPla
           </label>
         ))}
       </div>
+      {reach && <p className="dim">{own.reach(reach)}</p>}
       <p className="dim">{own.looks}</p>
       {tokens !== null && <p className="dim">{own.tokens(tokensSaid(tokens, language))}</p>}
     </>

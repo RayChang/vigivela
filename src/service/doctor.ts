@@ -11,7 +11,7 @@ import { SCHEMA_VERSION, type DoctorFinding, type DoctorView, type ExecutorChoic
 import { VigivelaError } from '../core/errors.ts';
 import { USAGE_CREDITS_NOTE, USAGE_CREDITS_REMEDY, type ListParams, type LoginShowResult } from '../core/protocol.ts';
 import { VERSION } from '../core/version.ts';
-import { capitalized, notifyProgram, pageRemedy, staleWords } from '../core/words.ts';
+import { capitalized, howFarWords, notifyProgram, pageRemedy, staleWords } from '../core/words.ts';
 import { INSTALL_BROWSER } from '../engine/browser.ts';
 import { testsHere } from '../engine/tests-here.ts';
 import { findProgram } from '../engine/wall.ts';
@@ -23,14 +23,13 @@ import { locksIn, staleIn } from '../project/packages.ts';
 import { POLICY_FILE } from '../project/policy-file.ts';
 import { lastChecksNotGiven } from '../store/engine.ts';
 import { activeHold } from '../store/login-holds.ts';
-import { latestExecutorChoice } from '../store/executors.ts';
 import { lastChangeOf, latestMachineSettings } from '../store/machine.ts';
 import { lastNoticeSince } from '../store/notices.ts';
 import type { ProjectRow } from '../store/projects.ts';
 import { lastTry } from '../store/checks.ts';
 import { somethingToFind } from './checks-found.ts';
-import { checksView, policyView, requireProject, type ServiceContext } from './handlers.ts';
-import { choiceProblems, choiceView, withoutWallOff, type Connections } from './executors.ts';
+import { checksView, policyView, projectChoice, requireProject, type ServiceContext } from './handlers.ts';
+import { choiceProblems, withoutWallOff, type Connections } from './executors.ts';
 
 // A finding about the machine by its name, so that the page can say it in its owner's language (src/web/words.ts).
 const named = (code: MachineFinding, facts: Record<string, string>, finding: DoctorFinding): DoctorFinding => ({ ...finding, code, facts });
@@ -161,6 +160,8 @@ function projectFindings(ctx: ServiceContext, project: ProjectRow, choice: Execu
   } else if (!policy.upToDate) {
     findings.push(found('policy', POLICY_FILE, 'attention', 'The policy changed since it was accepted; the accepted copy is still the one in force.', 'See what changed and how to accept it: vigivela policy.'));
   } else findings.push(ok('policy', POLICY_FILE, 'The policy is the one that was accepted.'));
+  // A note: fewer steps than there are is the owner's choice.
+  if (policy.reach) findings.push(ok('policy', POLICY_FILE, howFarWords(policy.reach)));
   return { findings, executorOk, testsRun };
 }
 
@@ -263,7 +264,7 @@ export async function handleDoctorShow(ctx: ServiceContext, params: ListParams):
   const findings: DoctorFinding[] = [named('service_runs', { version: VERSION }, ok('service', null, `The service runs (version ${VERSION}).`)), wallFinding(ctx)];
   // Outside a project the model API has no key to name, so Claude Code is the one that must work; in one, project_executor decides.
   const claude = claudeFinding(ctx, connections, project !== null);
-  const choice = project === null ? null : choiceView(latestExecutorChoice(ctx.db, project.projectId));
+  const choice = project === null ? null : projectChoice(ctx.db, project.projectId);
   findings.push(claude.finding, modelApiFinding(connections, choice?.executor === MODEL_API), noticeFinding(ctx), dashboardFinding(ctx));
   if (connections.codex) {
     const codex = connections.codex;

@@ -168,7 +168,7 @@ export function executorSent(look: AddingLook, plan: Plan): Record<string, unkno
   const { executor, billingSource } = agent.connection;
   const def = look.machineDefault;
   if (def?.executor !== executor) return { executor, billing: billingSource };
-  return { executor, billing: def.billingSource, model: def.model, credential: def.credential, maxTokens: def.budget.maxTokens, maxAttempts: def.budget.maxAttempts, callTimeoutSeconds: def.callTimeoutSeconds };
+  return { executor, billing: def.billingSource, model: def.model, credential: def.credential, maxTokens: def.budget.maxTokens, maxAttempts: def.attemptsNamed === false ? null : def.budget.maxAttempts, callTimeoutSeconds: def.callTimeoutSeconds };
 }
 
 // The parameters of `policy.accept`; none where each order asks, as that is so without rules.

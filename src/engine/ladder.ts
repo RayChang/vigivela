@@ -101,12 +101,14 @@ const failures = (review: Review): string[] => review.criteria.filter((c) => c.r
 // Whether a failed review stops the work loop. `reviews` are the reviews of the
 // order, across its revisions, oldest first, the failed one last. The count is
 // never reset: after a person's retry the next failed review stops it again.
-export function reviewStop(reviews: readonly Review[], limits: LadderLimits): { kind: Extract<BlockKind, 'no_progress' | 'rounds'>; detail: string } | null {
+// `higherStep`: the next attempt would be asked at a higher level than this one.
+export function reviewStop(reviews: readonly Review[], limits: LadderLimits, higherStep = false): { kind: Extract<BlockKind, 'no_progress' | 'rounds'>; detail: string } | null {
   const last = reviews.at(-1);
   const before = reviews.at(-2);
   if (!last) return null;
   // The same criteria failed twice in a row under the same agreement, so no criterion newly passes.
-  if (before && before.revision === last.revision) {
+  // Where the rules say so, a higher step is not more of the same and is taken first.
+  if (before && before.revision === last.revision && !(limits.noProgress === 'last_step' && higherStep)) {
     const failed = failures(last);
     if (failed.length > 0 && failed.join('\n') === failures(before).join('\n')) {
       return { kind: 'no_progress', detail: `Two reviews in a row failed the same criteria (${failed.join(', ')}): the last attempt made no progress.` };

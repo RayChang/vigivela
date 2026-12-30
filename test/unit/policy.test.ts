@@ -58,7 +58,7 @@ test('a policy file with nothing but its version gives the system nothing: every
     ceilings: null,
     limits: DEFAULT_LIMITS,
   });
-  assert.deepEqual(DEFAULT_LIMITS, { refusalsInARow: 3, refusalsPerAttempt: 20, reviewRounds: 3, resumeAttempts: 6, resumeMaxWaitHours: 24, resumeFirstDelaySeconds: 30, negotiationRounds: 0, resolutionRuns: 0, resolutionShare: 0.2, budgetExtension: null });
+  assert.deepEqual(DEFAULT_LIMITS, { refusalsInARow: 3, refusalsPerAttempt: 20, reviewRounds: 3, noProgress: 'stop', resumeAttempts: 6, resumeMaxWaitHours: 24, resumeFirstDelaySeconds: 30, negotiationRounds: 0, resolutionRuns: 0, resolutionShare: 0.2, budgetExtension: null });
 });
 
 test('a policy file is read field by field: paths are normalized, a cap left out has its default, and what is not understood is refused', () => {
@@ -121,6 +121,7 @@ test('a policy file is read field by field: paths are normalized, a cap left out
     [{ schemaVersion: 1, change: { maxWidenings: -1 } }, /change\.maxWidenings must be a whole number of at least 0/],
     [{ schemaVersion: 1, change: { widenWithin: ['.vigivela'] } }, /change\.widenWithin\[0\] lies in \.vigivela/],
     [{ schemaVersion: 1, limits: 3 }, /"limits" must be an object/],
+    [{ schemaVersion: 1, limits: { noProgress: 'never' } }, /limits\.noProgress must be "stop" or "last_step"/],
     [{ schemaVersion: 1, deliversByItself: 'yes' }, /"deliversByItself" must be true or false/],
     [{ schemaVersion: 1, deliversByItself: true }, /"deliversByItself" needs gates\.accept "auto", acceptance\.evaluatorMayRun true, limits\.negotiationRounds of at least 1/],
     [{ ...BY_ITSELF, limits: {} }, /"deliversByItself" needs limits\.negotiationRounds of at least 1:/],
@@ -160,21 +161,21 @@ test('the basic policy is a valid policy of this version, read from the text its
   // The limits it sets, and the defaults it leaves out of its text.
   assert.equal(rules.limits.negotiationRounds, 2);
   assert.equal(rules.limits.resolutionRuns, 2);
-  assert.deepEqual(rules.limits, { ...DEFAULT_LIMITS, negotiationRounds: 2, resolutionRuns: 2 });
+  assert.deepEqual(rules.limits, { ...DEFAULT_LIMITS, negotiationRounds: 2, resolutionRuns: 2, reviewRounds: 5, noProgress: 'last_step' });
   assert.equal(rules.limits.resolutionShare, 0.2);
   assert.equal(rules.limits.budgetExtension, null);
   assert.equal(rules.acceptance.auditSample, 0);
   for (const left of ['resolutionShare', 'auditSample', 'budgetExtension']) assert.equal(BASIC_POLICY.text.includes(left), false, `${left} is left at its default and so not written`);
   // No token limit, until there is enough data to judge one by (the user, 2026-12-19 and 2026-12-20): its admission
   // rule and its ceilings name none, and the ceiling of orders a day stays.
-  assert.deepEqual(rules.admission, [{ id: 'inside-the-project', writes: ['.'], capabilities: ['workspace.write'], maxTokens: null, maxAttempts: 4 }]);
+  assert.deepEqual(rules.admission, [{ id: 'inside-the-project', writes: ['.'], capabilities: ['workspace.write'], maxTokens: null, maxAttempts: 6 }]);
   assert.deepEqual(rules.ceilings, { orderTokens: null, dailyTokens: null, ordersPerDay: 20 });
   assert.doesNotMatch(BASIC_POLICY.text, /Tokens/, 'no token limit is written in its text');
 });
 
 test('a project whose orders have a branch each is offered the same rules with nobody asked, and every other project the ones it had', () => {
   assert.deepEqual(basicPoliciesFor('directory'), [BASIC_POLICY]);
-  assert.equal(BASIC_POLICY.digest, 'sha256:b8039d6f0688927d43ddf92238b7283a12f927d75dc0f046a0cc6dfd80c22105', 'an owner who accepted it is not asked again');
+  assert.equal(BASIC_POLICY.digest, 'sha256:1c4fd64462f437c88616937b5d141ab8b4aa6c3eb8af848c83258724aebe6cd2', 'an owner who accepted it is not asked again');
   for (const way of ['branch', 'request'] as const) assert.deepEqual(basicPoliciesFor(way), [BY_ITSELF_POLICY, BASIC_POLICY], 'who does not want that can accept the other');
   // Nobody is there to ask for a file the order did not name, so it may gain one wherever it could have named one at the start.
   const change = { widenWithin: ['.'], widenBeside: false, maxWidenings: 3, maxRequests: 6, arbiter: true };
@@ -780,7 +781,7 @@ test('rules stored by an earlier version are read with the new fields at their d
   transaction(db, () => insertPolicySet(db, 'set_old', PROJECT, { source: 'file', path: '.vigivela/policy.json', digest: 'sha256:old', rules: old, acceptedBy: 'person:test', acceptedAt: T(1) }));
   assert.deepEqual(latestPolicySet(db, PROJECT)?.rules.limits, { ...DEFAULT_LIMITS, reviewRounds: 5 });
   assert.deepEqual(completeRules(old).limits, { ...DEFAULT_LIMITS, reviewRounds: 5 });
-  assert.deepEqual(BASIC_POLICY.rules.limits, { ...DEFAULT_LIMITS, negotiationRounds: 2, resolutionRuns: 2 });
+  assert.deepEqual(BASIC_POLICY.rules.limits, { ...DEFAULT_LIMITS, negotiationRounds: 2, resolutionRuns: 2, reviewRounds: 5, noProgress: 'last_step' });
 });
 
 // --- The extension of a used-up budget -----------------------------------------------------

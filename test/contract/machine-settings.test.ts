@@ -91,13 +91,14 @@ test('the default executor is a record of this shape, and its credential is a re
   const set = await serviceRpc<MachineSettingsView>(d.sb, 'machine.change', { requester: 'ann', defaultExecutor: { executor: 'claude-code', billing: BILLING, model: 'a-model', maxTokens: 1000, maxAttempts: 2, callTimeoutSeconds: 300 } });
   assert.equal(set.status, 200, JSON.stringify(set.body));
   const chosen = set.body.defaultExecutor;
-  assert.deepEqual(keys(chosen ?? {}), ['billingSource', 'budget', 'callTimeoutSeconds', 'credential', 'executor', 'model', 'setAt', 'setBy', 'tried']);
+  assert.deepEqual(keys(chosen ?? {}), ['attemptsNamed', 'billingSource', 'budget', 'callTimeoutSeconds', 'credential', 'executor', 'model', 'setAt', 'setBy', 'tried']);
   assert.deepEqual(chosen && { ...chosen, setAt: 'x' }, {
     executor: 'claude-code',
     model: 'a-model',
     billingSource: BILLING,
     credential: null,
     budget: { maxTokens: 1000, maxAttempts: 2 },
+    attemptsNamed: true,
     callTimeoutSeconds: 300,
     setBy: 'person:ann',
     setAt: 'x',

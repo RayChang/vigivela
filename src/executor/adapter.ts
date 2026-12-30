@@ -44,6 +44,7 @@ import type {
   ResolveResponse,
   RoleTools,
 } from './roles.ts';
+import type { WorkEffort } from '../core/contracts.ts';
 import type { LookChoice, LookWish } from './looks.ts';
 import { readUsageFacts } from './usage-facts.ts';
 
@@ -360,6 +361,10 @@ export interface SpawnOptions {
 
 // Service-mediated actions available to the executor during a call.
 export interface ExecutorTools {
+  // How hard the model is asked to think at a call for the work; absent where no level is asked for.
+  readonly effort?: WorkEffort;
+  // The call may take twice the time limit of a call, as a judging one may (JudgeTools.twiceTheTime).
+  readonly twiceTheTime?: boolean;
   agent?: AgentTools;
   // What an intake call may use of the order's tokens; null or absent where nothing limits it. It stands here and not in the
   // request, which says what is asked. A work call's is in its request (`remainingLimits`).
@@ -421,6 +426,8 @@ export interface Looks {
 // A call that is given twice the time (see JudgeTools.twiceTheTime). No call gets more than that.
 export const MOST_TIMES_THE_LIMIT = 2;
 export const callSeconds = (limit: number, call: { readonly twiceTheTime?: boolean }): number => (call.twiceTheTime === true ? limit * MOST_TIMES_THE_LIMIT : limit);
+// The top levels of effort take longer than the time limit of a call was set for.
+export const takesLonger = (effort: string | null | undefined): boolean => effort === 'xhigh' || effort === 'max';
 
 export interface ExecutorAdapter {
   readonly name: string;
@@ -460,6 +467,9 @@ export interface ExecutorAdapter {
   judge?(request: JudgeRequest, tools: JudgeTools, signal: AbortSignal): Promise<JudgeResponse>;
   // How the agent looks at a result a second time, from the models that did the work. Without it, it looks again as it is.
   looks?(wish: LookWish): Promise<Looks>;
+  // The levels of effort the usual model has, of those the work is asked with. `models`: those the order's calls reported,
+  // read where the owner named none. Without it, all of them.
+  workEfforts?(models: readonly string[]): Promise<readonly WorkEffort[]>;
   // The same agent asked for the model the owner named for the planning, which no other may take the place of; null
   // where they named none, or the one that does the work.
   planner?(): ExecutorAdapter | null;

@@ -740,6 +740,9 @@ test('a stop condition the executor reports stops the order for a person; a retr
     r?.autonomy?.blocks.map((b) => [b.kind, b.ending, b.command, b.rung]),
     [['stop_condition', 'person', 'retry', 4]],
   );
+  // No result came back, so the attempt after it is asked at the step of the one before.
+  const efforts = queryDb<{ effort: string }>(d.sb, "SELECT effort FROM attempts WHERE order_id = ? AND purpose = 'execute' ORDER BY number", once);
+  assert.deepEqual(efforts.map((a) => a.effort), ['medium', 'medium']);
 
   // Reported again in the round the person granted: not a new stop, a failed call.
   const twice = await approved(d, 'Stop twice');

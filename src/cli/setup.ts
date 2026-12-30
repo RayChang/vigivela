@@ -93,10 +93,12 @@ export function payer(billing: string): string {
   return `use of a key (${billing})`;
 }
 
-export function limitsLine(d: Pick<MachineDefaultExecutor, 'budget' | 'callTimeoutSeconds'>): string {
+export function limitsLine(d: Pick<MachineDefaultExecutor, 'budget' | 'attemptsNamed' | 'callTimeoutSeconds'>): string {
   const minutes = d.callTimeoutSeconds % 60 === 0 ? `${d.callTimeoutSeconds / 60} minutes` : `${d.callTimeoutSeconds} seconds`;
   const tokens = d.budget.maxTokens === null ? 'no token limit' : `${d.budget.maxTokens} tokens`;
-  return `up to ${d.budget.maxAttempts} attempts, ${minutes} a call, ${tokens}`;
+  // How many an order gets without a number of the owner's is the project's rules to say.
+  const attempts = d.attemptsNamed === false ? "as many attempts as the project's rules give it" : `up to ${d.budget.maxAttempts} attempts`;
+  return `${attempts}, ${minutes} a call, ${tokens}`;
 }
 
 const candidateOf = (d: MachineDefaultExecutor): Candidate => ({
@@ -105,7 +107,7 @@ const candidateOf = (d: MachineDefaultExecutor): Candidate => ({
   model: d.model,
   credential: d.credential,
   maxTokens: d.budget.maxTokens,
-  maxAttempts: d.budget.maxAttempts,
+  maxAttempts: d.attemptsNamed === false ? null : d.budget.maxAttempts,
   callTimeoutSeconds: d.callTimeoutSeconds,
 });
 
@@ -682,7 +684,7 @@ async function recordDefault(root: string, def: MachineDefaultExecutor, own: Con
     ...(planningModel ? { planningModel } : {}),
     credential: def.credential,
     maxTokens: def.budget.maxTokens,
-    maxAttempts: def.budget.maxAttempts,
+    maxAttempts: def.attemptsNamed === false ? null : def.budget.maxAttempts,
     callTimeoutSeconds: def.callTimeoutSeconds,
     requester: currentUser(),
   });

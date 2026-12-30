@@ -1,3 +1,5 @@
+import { WORK_EFFORTS, type HowFar } from '../../core/contracts.ts';
+import { forMore } from '../../core/words.ts';
 // The words of the page of a project's settings (src/web/settings/), and those of the page that adds one where they say
 // something else here.
 import type { Language } from '../words.ts';
@@ -26,7 +28,14 @@ const en = {
   beyondPlan: 'Fable can cost money beyond your plan. The AI does not ask first, and Vigivela cannot tell when it happens.',
   looks: 'Where results are handed over without asking you, each one is looked at twice: first by the model under “Model”, then by the one your rules name. If they name none, or one that is weaker than the model that did the work or cannot be used, a stronger one takes its place; where there is none stronger, the same one, thinking harder.',
   attempts: 'Attempts per order',
-  attemptsHint: '1 to 100. Empty: 3',
+  attemptsHint: '1 to 100. Empty: 3, or 6 where your rules let an order go all the way',
+  reach: (reach: HowFar) => {
+    const { attempts, rounds, effort, mayStopEarlier } = reach;
+    const level = { medium: 'stays at that level', high: 'gets to hard thinking', xhigh: 'gets to very hard thinking', max: 'gets to thinking as hard as it can' }[effort];
+    const need = forMore(reach);
+    const more = [...(need.rules ? ['accept rules that let it go all the way (in a terminal: vigivela policy)'] : []), ...(need.attempts ? [`allow at least ${WORK_EFFORTS.length} attempts`] : [])];
+    return `With ${attempts} attempts${rounds === null ? '' : ` and ${rounds} rounds of review`}, the AI starts at a medium level and thinks harder each time the work comes back. That way it ${level}.${mayStopEarlier ? ' It can stop before that, when two reviews in a row find the same things wrong.' : ''}${more.length === 0 ? '' : ` To get further: ${more.join(', and ')}.`}`;
+  },
   minutes: 'Minutes per call',
   minutesHint: 'Up to 1440. Empty: 30',
   wrong: { model: 'Letters, digits and . _ : - [ ] only', planningModel: 'Letters, digits and . _ : - [ ] only', attempts: 'A whole number from 1 to 100', minutes: 'A number up to 1440' },
@@ -102,7 +111,14 @@ const zh: typeof en = {
   beyondPlan: 'Fable 可能在訂閱方案之外另外收費。AI 不會先問你，Vigivela 也無法知道什麼時候發生。',
   looks: '不必先問你就交付的時候，每個成果會審查兩次。第一次用「模型」那一格的模型，第二次用你的規則指定的模型。規則沒有指定，或指定的比做事的模型弱、用不了，就改用更強的；沒有更強的，就用同一個模型，讓它想得更仔細。',
   attempts: '每張訂單最多試幾次',
-  attemptsHint: '1 到 100，留空是 3 次',
+  attemptsHint: '1 到 100，留空是 3 次；規則讓訂單一路做到底時是 6 次',
+  reach: (reach) => {
+    const { attempts, rounds, effort, mayStopEarlier } = reach;
+    const level = { medium: '中等', high: '高', xhigh: '超高', max: '最高' }[effort];
+    const need = forMore(reach);
+    const more = [...(need.rules ? ['接受能讓訂單一路做到底的規則（在終端機執行 vigivela policy）'] : []), ...(need.attempts ? [`讓每張訂單至少可以試 ${WORK_EFFORTS.length} 次`] : [])];
+    return `每張訂單可以試 ${attempts} 次${rounds === null ? '' : `、審查 ${rounds} 次`}：AI 先用中等的力道做，每被退回一次就想得更深一層，最多到「${level}」。${mayStopEarlier ? '如果連續兩次審查都指出同樣的問題，也可能更早停下來。' : ''}${more.length === 0 ? '' : `想走得更遠：${more.join('，並')}。`}`;
+  },
   minutes: 'AI 每次最多做幾分鐘',
   minutesHint: '最多 1440，留空是 30 分鐘',
   wrong: { model: '只能用英文字母、數字和 . _ : - [ ]', planningModel: '只能用英文字母、數字和 . _ : - [ ]', attempts: '請填 1 到 100 的整數', minutes: '請填 1440 以內的數字' },

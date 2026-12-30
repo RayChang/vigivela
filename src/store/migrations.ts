@@ -1743,6 +1743,15 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE role_calls ADD COLUMN looks_run TEXT;
     `,
   },
+  {
+    // The step of an attempt at the work: whose model was meant and the effort it was asked with. Null on every other
+    // call and on those made before.
+    version: 42,
+    sql: `
+      ALTER TABLE attempts ADD COLUMN meant_for TEXT;
+      ALTER TABLE attempts ADD COLUMN effort TEXT;
+    `,
+  },
 ];
 
 export const LATEST_MIGRATION: number = MIGRATIONS.at(-1)?.version ?? 0;

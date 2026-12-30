@@ -26,7 +26,7 @@ Asked for by the user on 2026-12-30 ("開始設計各步驟用不同模型"). Th
 - [x] The user's word on `dispatch.md` (the same message)
 - [x] Slice 1, both looks at once: built by the main session, 2026-12-30; Codex keeps one look after the other (design, "The login")
 - [x] Slice 2, a model for the planning: built by a `dispatch-implementer`, 2026-12-30
-- [ ] Slice 3, more effort first
+- [x] Slice 3, more effort first: built by a `dispatch-implementer`, 2026-12-30
 - [ ] Slice 4, clear orders by a lighter model
 - [ ] Slice 5, the stronger model
 - [ ] Both whole suites, once, after the last slice; the budgets of the test files
@@ -147,3 +147,15 @@ FAIL, one serious finding, three of medium weight and two small ones. The seriou
 - A planning model that is the usual one is as none: then nothing is of its own.
 - Not walked in a browser: the line of the report on the order's page (`vigivela report` is tested with it).
 - The verifier again: PASS, with one small point worked in (a draft refused after it had begun is named as the owner named it, not as the program reported it) and one left: who changes the agent or the usual model while a call of the planning is under way may read that the former one was not to be had.
+
+## Slice 3, more effort first (2026-12-30)
+
+- The step of the next attempt is worked out in `src/engine/steps.ts` from the attempts on record and written with the claim (migration 42: `attempts.meant_for`, `attempts.effort`). An attempt from before counts as medium.
+- **An order that fails the same points at `max` stops at that review**, the fourth where the model has every level, not the fifth: no higher step is left, and the resolver is asked while attempts are left. The sentence says it.
+- A number of attempts that the owner did not name is on record as such (`attemptsNamed: false`), so that it can follow the rules; a change of the agreement keeps the number the draft got.
+- A second look that the owner named at the work's own model is asked at the effort it was named with, not raised.
+- What `vigivela policy`, `doctor` and the page say of how far an order gets counts every level. A model without some of them reaches its last one sooner; the sentence does not say that.
+- `vigivela setup` no longer says "up to 3 attempts" where no number was named: the project's rules say how many.
+- `drill-basic-policy-roles` is about what stops an order, so its scripted model has one level of effort.
+- **Verifier: FAIL, eight findings, none serious; six worked in.** The list of Codex's models is read once, since reading it waits for a call that is under way, and one order's review would have waited for another order's call. The work's own model is asked for a look as it is again, where that is no less than it worked with and the higher level is not offered. A return at the request for delivery is shown to raise the effort (`drill-order-branch`). An attempt without an effort on record leaves the step where it was. A person's return that meets used-up attempts counts as one. The sentence says that a choice made before this version keeps the number it shows, since nothing on record tells whether it was named.
+- Left as they are: under rules of the project's own with several numbers of attempts and `last_step`, an order gets the highest of them, and one that a lower rule covers asks a person; and the sentence on how far an order gets (above).

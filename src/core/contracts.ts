@@ -1026,6 +1026,20 @@ export interface ReferredDecision {
 
 // --- The owner's rules -----------------------------------------------------------
 
+// The levels of effort the work is asked with, lowest first.
+export const WORK_EFFORTS = ['medium', 'high', 'xhigh', 'max'] as const;
+export type WorkEffort = (typeof WORK_EFFORTS)[number];
+
+// How far an order gets with the numbers in force (engine/steps.ts).
+export interface HowFar {
+  attempts: number;
+  // Null where no rules cap the rounds of review.
+  rounds: number | null;
+  effort: WorkEffort;
+  // It can stop before that, where two reviews in a row fail the same points.
+  mayStopEarlier: boolean;
+}
+
 // The caps of the ladder.
 export interface PolicyLimits {
   // Refused writes in a row, and in one call, after which the service ends the call.
@@ -1033,6 +1047,9 @@ export interface PolicyLimits {
   refusalsPerAttempt: number;
   // Reviews of one order, across its revisions.
   reviewRounds: number;
+  // What two reviews in a row that fail the same points do: they stop the work, or they stop it only once no higher step
+  // is left to take.
+  noProgress: 'stop' | 'last_step';
   // Calls the service retries by itself for one order, and how long it waits for them in all.
   resumeAttempts: number;
   resumeMaxWaitHours: number;
@@ -1145,6 +1162,8 @@ export interface PolicyView {
   basic: { path: string; digest: string; rules: PolicyRules };
   // Where the basic policy delivers by itself: the one to accept instead by an owner who wants to be asked.
   asking?: { path: string; digest: string; rules: PolicyRules };
+  // How far an order gets with the choice of executor and the rules in force.
+  reach?: HowFar;
   // True when the accepted policy is the file in the project, or, with no
   // file, a basic policy of this version, or when there is neither a file
   // nor an accepted policy.
@@ -1190,6 +1209,8 @@ export interface ExecutorChoice {
   credential: string | null;
   // The limits proposed for each order. An executor has no say in them.
   budget: Budget;
+  // False where the owner named no number: `budget.maxAttempts` is then what the rules in force would give an order now.
+  attemptsNamed: boolean;
   // How long one call may take before the service stops it.
   callTimeoutSeconds: number;
   // The tools the executor is given at each step.
@@ -1233,6 +1254,8 @@ export interface MachineDefaultExecutor {
   credential: string | null;
   // The limits proposed for each order.
   budget: Budget;
+  // False where the owner named no number: `budget.maxAttempts` is then what the rules in force would give an order now.
+  attemptsNamed: boolean;
   callTimeoutSeconds: number;
   // Who set this default and when (not who changed another part later).
   setBy: string;

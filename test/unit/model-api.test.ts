@@ -65,6 +65,7 @@ test('a request asks for the chosen model with thinking it paces itself, the ans
 
   const work = requestFor('claude-sonnet-5-5', 'execute', false);
   assert.equal(work.model, 'claude-sonnet-5-5');
+  assert.equal(requestFor('claude-sonnet-5-5', 'execute', false, undefined, 'medium').output_config?.effort, 'medium', 'the work at the effort of its step');
   assert.deepEqual(work.output_config, { effort: 'high', format: { type: 'json_schema', schema: WORK_SCHEMA } });
   assert.deepEqual(work.tools?.map((t) => ('name' in t ? t.name : null)), ['list_files', 'read_file', 'write_file', 'compare_files']);
   assert.deepEqual(MODEL_API_TOOLS, { intake: ['list_files', 'read_file'], execute: ['list_files', 'read_file', 'write_file', 'compare_files'] });
@@ -819,6 +820,21 @@ test('a refusal, text that is not one JSON object, the request cap, the call\'s 
       assert.match(answer.kind === 'error' ? answer.message : '', /have used 360 token\(s\), and 250 were left of the order's token budget/);
       assert.equal(answer.usage.length, 3);
     },
+  );
+  // The work is asked at the effort of its step, and at a top level has twice the time.
+  await withRig(
+    () => ({ hang: true }),
+    async ({ model, executor, tools }) => {
+      const request: ExecutorRequest = {
+        purpose: 'execute', attempt: 1, projectId: 'prj_1', orderId: 'ord_1', revision: 1, projectRoot: '/p', workspace: '/p', workDir: null,
+        originalRequest: 'x', workOrder: agreement(), answers: [], context: [], checks: [], claim: null, permittedTools: [],
+        remainingLimits: null, priorReview: null, returnReason: null, priorResolution: null, objections: [], overriddenStopConditions: [],
+      };
+      const answer = await executor.run(request, { ...tools, effort: 'max', twiceTheTime: true } as never, noSignal);
+      assert.match(answer.kind === 'error' ? answer.message : '', /did not give its answer within 0\.4 second\(s\)/);
+      assert.equal((model.requests[0]?.body as { output_config?: { effort?: string } } | undefined)?.output_config?.effort, 'max');
+    },
+    { callTimeoutSeconds: 0.2 },
   );
   // The call's time: a model that never finishes is ended at the limit.
   await withRig(

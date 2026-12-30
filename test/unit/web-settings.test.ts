@@ -142,6 +142,9 @@ test('the AI: the limits stay with another one, the model is its own, and each v
   assert.deepEqual(change(settings(), { attempts: '5' }).parts, [{ method: 'config.executor', changes: ['attempts'], params: { ...kept, maxAttempts: 5 } }]);
   assert.deepEqual(change(settings(), { model: 'opus', minutes: '1.5' }).parts[0]?.params, { ...kept, model: 'opus', callTimeoutSeconds: 90 });
   assert.equal(change(settings(), { attempts: ' ' }).parts[0]?.params.maxAttempts, null);
+  // A number that was not named is not shown as one, and is sent on as not named.
+  const unnamed = change(settings({ executor: { ...claude, attemptsNamed: false } }), { model: 'opus' });
+  assert.deepEqual([unnamed.plan.fields.attempts, unnamed.plan.changes, unnamed.parts[0]?.params.maxAttempts], ['', ['model'], null]);
   const other = { ...kept, executor: 'codex-cli', billing: 'subscription:pro' };
   assert.deepEqual(change(settings(), { agent: 'codex-cli' }).parts, [{ method: 'config.executor', changes: ['who'], params: other }]);
   assert.deepEqual(change(settings({ executor: { ...claude, model: 'opus' } }), { agent: 'codex-cli' }).parts, [{ method: 'config.executor', changes: ['who', 'model'], params: other }]);

@@ -2,11 +2,12 @@
 // broker, and the official client's startup is provided by trusted service code.
 import type { Budget, UsageEntry, UsagePhase } from '../core/contracts.ts';
 import type { AgentChild, AgentSpawnOptions, AgentTools } from './agent-tools.ts';
-import { callSeconds } from './adapter.ts';
+import type { WorkEffort } from '../core/contracts.ts';
+import { callSeconds, takesLonger } from './adapter.ts';
 import type { CallRecorder, ExecutorAdapter, ExecutorRequest, ExecutorResponse, ExecutorTools, Looks, TryoutResponse, TryoutTools } from './adapter.ts';
 import { CHOICES, INTAKE_ASKS, INTAKE_SCHEMA, OUTPUT_SHOWN, WORK_SCHEMA, ROLE_SCHEMAS, failureKindIn, keptRequest, parserAnswer, roleBrief, roleSystem, toResponse, type RoleToolWords } from './brief.ts';
 import { relaxed, strict } from './codex-schema.ts';
-import { codexTable, lookChoices, weakerThanWork, type LookWish, type OfferedModel } from './looks.ts';
+import { codexTable, codexWorkEfforts, lookChoices, weakerThanWork, type LookWish, type OfferedModel } from './looks.ts';
 import { intakeBrief, workBrief } from './model-api.ts';
 import { CodexFailure, CodexFault, CodexProtocol, modelList, checkAccount, emptyObservation, runTurn, type TurnObservation } from './codex-protocol.ts';
 import { PHASE_OF, type ArbiterTools, type ArbitrateRequest, type ArbitrateResponse, type JudgeRequest, type JudgeResponse, type JudgeTools, type NegotiateRequest, type NegotiateResponse, type ResolveRequest, type ResolveResponse, type RoleRequest, type RoleResponse, type RoleTools } from './roles.ts';
@@ -80,6 +81,7 @@ export class CodexExecutor implements ExecutorAdapter {
   private readonly launch: Start;
   private readonly look: (() => Promise<CodexFacts>) | undefined;
   private readonly offered: (() => Promise<OfferedModel[]>) | undefined;
+  private known: OfferedModel[] = [];
   private facts: CodexFacts = { version: null, fingerprint: null };
   // `offered` asks for the models the account has.
   constructor(settings: CodexSettings, launch: Start, look?: () => Promise<CodexFacts>, offered?: () => Promise<OfferedModel[]>) {
@@ -104,7 +106,7 @@ export class CodexExecutor implements ExecutorAdapter {
   // `kept` is the copy of the first turn's input the service keeps (each document given as context in place of its path
   // and digest), told to `record` once the client started; the agent's own messages follow as the way of the call, and
   // the broker tells it of each callback (the audit trail, slice 3).
-  private async call(agent: AgentTools | undefined, input: { instructions: string; brief: string; schema: object }, kept: { text: string; record: CallRecorder | undefined }, signal: AbortSignal, seconds = this.settings.callTimeoutSeconds): Promise<CallResult> {
+  private async call(agent: AgentTools | undefined, input: { instructions: string; brief: string; schema: object }, kept: { text: string; record: CallRecorder | undefined }, signal: AbortSignal, seconds = this.settings.callTimeoutSeconds, effort = this.settings.effort ?? null): Promise<CallResult> {
     const seen = emptyObservation();
     let child: AgentChild | null = null;
     let release: (() => void) | undefined;
@@ -140,7 +142,7 @@ export class CodexExecutor implements ExecutorAdapter {
         if (this.settings.named && this.settings.model !== null) await checkOffered(protocol, this.settings.model);
         if (cancellation.signal.aborted) throw new Error('stopped');
         const said = kept.record === undefined ? undefined : (text: string): void => kept.record?.step({ kind: 'message', text });
-        const answer = await runTurn(protocol, agent, { ...input, schema: strict(input.schema), model: this.settings.model, effort: this.settings.effort ?? null, payer: this.settings.billingSource, version: launch.version }, seen, cancellation.signal, said);
+        const answer = await runTurn(protocol, agent, { ...input, schema: strict(input.schema), model: this.settings.model, effort, payer: this.settings.billingSource, version: launch.version }, seen, cancellation.signal, said);
         active.channel.closeInput();
         const exit = await active.exited;
         if (exit.code !== 0 || cancellation.signal.aborted) throw new Error('An incomplete Codex process.');
@@ -176,7 +178,7 @@ export class CodexExecutor implements ExecutorAdapter {
   async run(request: ExecutorRequest, tools: ExecutorTools, signal: AbortSignal): Promise<ExecutorResponse> {
     const intake = request.purpose === 'intake';
     const brief = intake ? intakeBrief : workBrief;
-    const result = await this.call(tools.agent, { instructions: intake ? INTAKE : WORK, brief: brief(request), schema: intake ? INTAKE_SCHEMA : WORK_SCHEMA }, { text: brief(keptRequest(request)), record: tools.record }, signal);
+    const result = await this.call(tools.agent, { instructions: intake ? INTAKE : WORK, brief: brief(request), schema: intake ? INTAKE_SCHEMA : WORK_SCHEMA }, { text: brief(keptRequest(request)), record: tools.record }, signal, callSeconds(this.settings.callTimeoutSeconds, tools), tools.effort);
     const usage = this.usage(result.seen, CODEX_CLI + ':' + request.purpose + ':r' + request.revision + ':' + request.attempt, intake ? 'intake' : request.priorReview === null ? 'execution' : 'retry');
     if ('failure' in result) return { ...result.failure, usage };
     try {
@@ -198,7 +200,7 @@ export class CodexExecutor implements ExecutorAdapter {
     return await this.role(request, tools, signal) as NegotiateResponse;
   }
   async judge(request: JudgeRequest, tools: JudgeTools, signal: AbortSignal): Promise<JudgeResponse> {
-    return await this.role(request, tools, signal, callSeconds(this.settings.callTimeoutSeconds, tools)) as JudgeResponse;
+    return await this.role(request, tools, signal, callSeconds(this.settings.callTimeoutSeconds, { twiceTheTime: tools.twiceTheTime === true || takesLonger(this.settings.effort) })) as JudgeResponse;
   }
   async arbitrate(request: ArbitrateRequest, tools: ArbiterTools, signal: AbortSignal): Promise<ArbitrateResponse> {
     return await this.role(request, tools, signal) as ArbitrateResponse;
@@ -211,6 +213,13 @@ export class CodexExecutor implements ExecutorAdapter {
   planner(): ExecutorAdapter | null {
     const model = this.settings.planningModel;
     return model && model !== this.settings.model ? this.another(model, this.settings.effort ?? null, true) : null;
+  }
+
+  async workEfforts(models: readonly string[]): Promise<readonly WorkEffort[]> {
+    // Kept once it was read: asking for it waits for a call that is under way, and a review is not to wait for that of
+    // another order. A list that cannot be read refuses no level.
+    if (this.known.length === 0) this.known = (await this.offered?.().catch(() => [])) ?? [];
+    return codexWorkEfforts(this.settings.model, models, this.known);
   }
 
   // A second look is the same client asked for another model or more effort, from the list of the account. Only the included

@@ -59,7 +59,7 @@ import type {
 } from '../core/contracts.ts';
 import { goalIn } from '../core/order-form.ts';
 import type { HealthResult } from '../core/protocol.ts';
-import { briefRows, changeWords, executorName, isReady, languageName, placeWord, requestLabel, requestWord, staleWords, statusRow, testsWords, notToBeHadWords, waitsForOwner } from '../core/words.ts';
+import { briefRows, changeWords, executorName, isReady, languageName, placeWord, requestLabel, requestWord, staleWords, statusRow, testsWords, notToBeHadWords, waitsForOwner, howFarWords } from '../core/words.ts';
 
 // Text without the characters that steer a terminal or turn the order in which a line is read. An agent, a file of the
 // project and a server that answers can write some: whatever is shown to a person goes through here, so that they read what is there.
@@ -664,6 +664,8 @@ export function policyView(v: PolicyView): string {
   } else {
     lines.push('No policy is accepted: every gate is a person\'s.');
   }
+  // A service of an earlier version does not say it.
+  if (v.reach) lines.push(howFarWords(v.reach));
   for (const hold of v.holds ?? []) {
     lines.push(`The ${hold.gate} gate is held at person since ${hold.heldAt}: ${hold.reason} Accepting a policy again lifts it.`);
   }

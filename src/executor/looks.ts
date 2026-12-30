@@ -2,7 +2,7 @@
 // the model that did the work, else the same model with more effort, else the
 // same again, and never a weaker one. The tables of models and their efforts are
 // from the agents' own documents (read 2026-12-23).
-import type { UsageEntry } from '../core/contracts.ts';
+import { WORK_EFFORTS, type UsageEntry, type WorkEffort } from '../core/contracts.ts';
 
 // named: the owner named it (acceptance.secondLookModel).
 export type LookStep = 'named' | 'above' | 'more_effort' | 'same';
@@ -19,6 +19,8 @@ export interface LookWish {
   // The models the work's calls reported; empty where none did.
   work: readonly string[];
   named: string | null;
+  // The effort each attempt at the work was asked with, and the models it reported; none where it reported none.
+  asked?: readonly { models: readonly string[]; effort: string }[];
 }
 
 // The models of one agent as far as a look has to tell them apart.
@@ -27,12 +29,30 @@ export interface ModelTable {
   tier(model: string): number | null;
   // The effort after the one the model works with by itself; null where it has none.
   moreEffort(model: string): string | null;
+  // The levels of effort it has, lowest first.
+  levels(model: string): readonly string[];
   // The model of a tier, as the agent is asked for it; null where there is none, or where it is not taken without the owner's word.
   at(tier: number): string | null;
 }
 
 const strongest = (models: readonly string[], table: ModelTable): string | null =>
   models.reduce<string | null>((best, model) => ((table.tier(model) ?? -1) > (best === null ? -1 : (table.tier(best) ?? -1)) ? model : best), null);
+
+// What the work's own model is asked at when it looks: one level above the highest effort it worked with in the order, never
+// less than it would be asked anyway, and at most the last. So after work at the last it looks as hard as it worked, no
+// harder. Null where nothing tells what it worked at, or it has no level. `asItIs`: asked with no effort named it looks no less hard
+// than it worked either.
+function keptUp(work: string, table: ModelTable, asked: LookWish['asked']): { effort: string; step: LookStep; asItIs: boolean } | null {
+  const rank = (effort: string): number => ALL_EFFORTS.indexOf(effort);
+  const high = Math.max(-1, ...(asked ?? []).filter((a) => a.models.length === 0 || a.models.includes(work)).map((a) => rank(a.effort)));
+  if (high < 0) return null;
+  const levels = table.levels(work).filter((level) => rank(level) >= 0).sort((a, b) => rank(a) - rank(b));
+  const above = levels.find((level) => rank(level) > high) ?? levels.at(-1);
+  if (above === undefined) return null;
+  const anyway = table.moreEffort(work);
+  const effort = anyway !== null && rank(anyway) > rank(above) ? anyway : above;
+  return { effort, step: rank(effort) > high ? 'more_effort' : 'same', asItIs: anyway !== null && rank(anyway) > high };
+}
 
 // The looks to try, in order: the next is taken where the agent does not offer the one before.
 export function lookChoices(wish: LookWish, table: ModelTable): LookChoice[] {
@@ -48,9 +68,10 @@ export function lookChoices(wish: LookWish, table: ModelTable): LookChoice[] {
   }
   const above = tier === null ? null : table.at(tier + 1);
   if (above !== null) add({ model: above, effort: null, step: 'above' });
-  const more = work === null ? null : table.moreEffort(work);
-  if (more !== null) add({ model: work, effort: more, step: 'more_effort' });
-  add({ model: work, effort: null, step: 'same' });
+  const raised = work === null ? null : keptUp(work, table, wish.asked);
+  const more = raised ?? { effort: work === null ? null : table.moreEffort(work), step: 'more_effort' as const, asItIs: true };
+  if (more.effort !== null) add({ model: work, effort: more.effort, step: more.step });
+  if (more.asItIs) add({ model: work, effort: null, step: 'same' });
   return choices;
 }
 
@@ -130,12 +151,21 @@ export const claudeTable = (options: { mayFable: boolean; ids?: Partial<Record<C
     const efforts = claudeEfforts(model);
     return efforts ? nextEffort(efforts.levels, options.effort ?? efforts.standard) : null;
   },
+  levels: (model) => claudeEfforts(model)?.levels ?? [],
   at: (tier) => {
     const family = CLAUDE[tier];
     if (family === undefined || (family === 'fable' && !options.mayFable)) return null;
     return options.ids ? (options.ids[family] ?? null) : family;
   },
 });
+
+// The levels a Claude model can be asked to work with. All of them where nothing tells which model it is.
+export function claudeWorkEfforts(model: string | null, reported: readonly string[] = []): readonly WorkEffort[] {
+  const usual = model ?? strongest(reported, claudeTable({ mayFable: false }));
+  if (usual === null || claudeModel(usual) === null) return WORK_EFFORTS;
+  const levels = claudeEfforts(usual)?.levels ?? [];
+  return WORK_EFFORTS.filter((level) => levels.includes(level));
+}
 
 // Whether a choice can bill beyond the plan: a subscription pays for Claude Code and the owner names a model of the Fable
 // family, which Claude Code takes from usage credits without asking in a call that is not interactive.
@@ -165,11 +195,22 @@ const newer = (a: string, b: string): number => {
   return 0;
 };
 
+// The efforts of a model in the account's list, without those that are never asked for: they hand the work out to several agents.
+const codexLevels = (model: string, offered: readonly OfferedModel[]): string[] => (offered.find((o) => o.model === model)?.efforts ?? []).filter((e) => e !== 'ultra' && e !== 'persistent');
+
+// The levels a Codex model can be asked to work with: what the account's list says, else all of them.
+export function codexWorkEfforts(model: string | null, reported: readonly string[], offered: readonly OfferedModel[]): readonly WorkEffort[] {
+  const usual = model ?? strongest(reported, codexTable(offered));
+  const levels = usual === null ? [] : codexLevels(usual, offered);
+  return levels.length === 0 ? WORK_EFFORTS : WORK_EFFORTS.filter((level) => levels.includes(level));
+}
+
 export const codexTable = (offered: readonly OfferedModel[]): ModelTable => ({
   tier: codexTier,
   moreEffort: (model) => {
     const found = offered.find((o) => o.model === model);
-    return found?.standard ? nextEffort(found.efforts, found.standard) : null;
+    return found?.standard ? nextEffort(codexLevels(model, offered), found.standard) : null;
   },
+  levels: (model) => codexLevels(model, offered),
   at: (tier) => offered.map((o) => o.model).filter((m) => codexTier(m) === tier).sort(newer)[0] ?? null,
 });

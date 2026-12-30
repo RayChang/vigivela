@@ -1,4 +1,5 @@
 // Words a person reads for what the records hold: the service's sentences and the command line use the same ones.
+import { WORK_EFFORTS, type HowFar, type WorkEffort } from './contracts.ts';
 import type { Brief, ChangedScript, DashboardView, HostingService, OrderView, ProjectRemote, StalePackages, ModelNotToBeHad, TestsOfResult } from './contracts.ts';
 
 // An executor by the name a person knows it by. Where a person is to type the name, it stays as it is stored.
@@ -109,3 +110,25 @@ export const pageRemedy = ({ status, from }: Pick<DashboardView, 'status' | 'fro
   from === 'environment'
     ? 'VIGIVELA_DASHBOARD in the environment the service was started with says so: change it there, then vigivela service stop; the next command starts it.'
     : `To ${status === 'off' ? 'turn it on' : 'give it another port'}: vigivela config dashboard port <number>.`;
+
+const EFFORT_WORDS: Record<WorkEffort, string> = { medium: 'medium', high: 'high', xhigh: 'extra high', max: 'max' };
+
+// What an owner can do where an order does not get as far as it could: accept rules that give it the rounds and do not
+// stop it early, name a higher number of attempts.
+export const forMore = ({ attempts, rounds, mayStopEarlier }: HowFar): { rules: boolean; attempts: boolean } => ({
+  rules: (rounds !== null && rounds < WORK_EFFORTS.length) || mayStopEarlier,
+  attempts: attempts < WORK_EFFORTS.length,
+});
+
+// How far an order gets with the numbers in force, and what to do for more.
+export function howFarWords(reach: HowFar): string {
+  const { attempts, rounds, effort, mayStopEarlier } = reach;
+  const counted = `${attempts} attempt(s)${rounds === null ? '' : ` and ${rounds} round(s) of review`}`;
+  const early = mayStopEarlier ? ', and it can stop before that where two reviews in a row fail the same points' : '';
+  const need = forMore(reach);
+  const more = [
+    ...(need.rules ? ['accept rules that let it take every step (vigivela policy)'] : []),
+    ...(need.attempts ? [`name a higher number of attempts (vigivela config executor <name> --max-attempts ${WORK_EFFORTS.length} or more)`] : []),
+  ];
+  return `With ${counted}, an order gets up to ${EFFORT_WORDS[effort]} effort${early}.${more.length === 0 ? '' : ` For more: ${more.join(', and ')}.`}`;
+}

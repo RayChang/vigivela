@@ -1,6 +1,7 @@
 // Storage for the order engine: events, questions, revisions, executor
 // attempts and usage. Callers run these inside a transaction when several
 // writes must land together.
+import type { WorkEffort, WorkStep } from '../engine/steps.ts';
 import type { ProcessRecord } from '../executor/process.ts';
 import { count, readEnd, readModels } from '../executor/usage-facts.ts';
 import type {
@@ -416,6 +417,10 @@ export interface AttemptRow {
   // Why the agent could not be given the tool that runs the project's checks while it works; null where it was, and where
   // there was no check to run.
   checksNotGiven: string | null;
+  // The step of an attempt at the work: whose model was meant and the effort it was asked with. Null on every other call,
+  // on one made before there were steps, and the effort also where the model has no level to be asked for.
+  meantFor: WorkStep['whose'] | null;
+  effort: WorkEffort | null;
 }
 
 // The writes refused during one call of an executor that writes through the
@@ -455,6 +460,8 @@ interface RawAttempt {
   import: string | null;
   refusals: string | null;
   checks_not_given: string | null;
+  meant_for: string | null;
+  effort: string | null;
 }
 
 function toAttempt(r: RawAttempt): AttemptRow {
@@ -478,6 +485,8 @@ function toAttempt(r: RawAttempt): AttemptRow {
     import: r.import ? (JSON.parse(r.import) as ImportRecord) : null,
     refusals: r.refusals ? (JSON.parse(r.refusals) as AttemptRefusals) : null,
     checksNotGiven: r.checks_not_given,
+    meantFor: r.meant_for as WorkStep['whose'] | null,
+    effort: r.effort as WorkEffort | null,
   };
 }
 
@@ -494,7 +503,7 @@ export interface AttemptCircumstances {
 
 export function insertAttempt(
   db: Database,
-  a: Omit<AttemptRow, 'endedAt' | 'outcome' | 'response' | 'appliedAt' | 'process' | 'processEndedAt' | 'import' | 'refusals' | 'checksNotGiven'>,
+  a: Omit<AttemptRow, 'endedAt' | 'outcome' | 'response' | 'appliedAt' | 'process' | 'processEndedAt' | 'import' | 'refusals' | 'checksNotGiven' | 'meantFor' | 'effort'>,
   circumstances: AttemptCircumstances | null = null,
 ): void {
   db.query(
@@ -521,6 +530,11 @@ export function insertAttempt(
 
 export function recordAttemptCircumstances(db: Database, attemptId: string, circumstances: AttemptCircumstances): void {
   db.query('UPDATE attempts SET walls = ?, model = ?, account_fingerprint = ? WHERE attempt_id = ?').run(circumstances.walls, circumstances.model, circumstances.accountFingerprint, attemptId);
+}
+
+// The step a claim's attempt is made at, written with what it runs under, before the call.
+export function recordAttemptStep(db: Database, attemptId: string, meantFor: WorkStep['whose'], effort: WorkEffort | null): void {
+  db.query('UPDATE attempts SET meant_for = ?, effort = ? WHERE attempt_id = ?').run(meantFor, effort, attemptId);
 }
 
 // The models the program reported for the call, in its order, in place of the one the settings named.

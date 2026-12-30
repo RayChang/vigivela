@@ -90,7 +90,7 @@ test.skipIf(!canTalk)('(1) a working wall and a signed-in Claude Code: setup ask
   assert.match(done.stdout, /^ {2}sandbox {5}in force \(sandbox runtime\)\r?$/m);
   assert.match(done.stdout, /^ {2}AI {10}Claude Code\r?$/m);
   assert.match(done.stdout, /^ {2}paid by {5}your subscription \(max\)\r?$/m);
-  assert.match(done.stdout, /^ {2}each order {2}up to 3 attempts, 30 minutes a call, no token limit \(vigivela config changes them\)\r?$/m);
+  assert.match(done.stdout, /^ {2}each order {2}as many attempts as the project's rules give it, 30 minutes a call, no token limit \(vigivela config changes them\)\r?$/m);
   assert.match(done.stdout, /Next, in a project: vigivela init/);
   assert.equal(questions(done.stdout), 2, 'two questions');
   const view = await show(m.sb);
@@ -119,6 +119,9 @@ test.skipIf(!canTalk)('(1) a working wall and a signed-in Claude Code: setup ask
   assert.match(inited.stdout, /in Claude Code or Codex CLI: vigivela skill\r?\n$/);
   const d = { sb: m.sb, project };
   assert.equal((await config(d)).executor?.billingSource, BILLING);
+  // The machine's default names no number of attempts, and is handed on as one that names none.
+  const chosen = (await config(d)).executor;
+  assert.deepEqual([chosen?.budget.maxAttempts, chosen?.attemptsNamed], [3, false]);
 
   // The next order is worked at once.
   const orderId = await submit(d, 'Write a greeting file');

@@ -16,12 +16,10 @@ import { CHECKS_FILE } from '../project/checks-file.ts';
 import { withTried } from '../project/found-checks.ts';
 import { basicPoliciesFor, readPolicyFile } from '../project/policy-file.ts';
 import { deliveryOf } from '../store/deliveries.ts';
-import { latestExecutorChoice } from '../store/executors.ts';
 import type { Act } from '../store/journal.ts';
 import { listProjects, type ProjectRow } from '../store/projects.ts';
 import { stillThere } from '../store/removals.ts';
-import { choiceView } from './executors.ts';
-import { checksView, handleChecksAccept, handleInit, handleMachineShow, policyView, type ServiceContext } from './handlers.ts';
+import { checksView, handleChecksAccept, handleInit, handleMachineShow, policyView, projectChoice, type ServiceContext } from './handlers.ts';
 
 // --- The folders ------------------------------------------------------------------
 
@@ -191,7 +189,7 @@ export async function settingsOf(ctx: ServiceContext, project: ProjectRow, mainL
   const look = await lookAtFolder(ctx, { path: project.root, mainLine });
   return {
     look,
-    executor: choiceView(latestExecutorChoice(ctx.db, project.projectId)),
+    executor: projectChoice(ctx.db, project.projectId),
     delivery: deliveryOf(ctx.db, project.projectId),
     policy: policyView(ctx, project),
     checks: checksView(ctx.db, project),

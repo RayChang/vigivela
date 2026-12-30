@@ -651,7 +651,10 @@ test('a worker with checks is given a tool for them over the program\'s own inpu
   const { argv, options } = program.started[0]!;
   assert.deepEqual([flag(argv, '--input-format'), flag(argv, '--allowedTools'), flag(argv, '--tools')], ['stream-json', 'mcp__vigivela__run_check', 'Read,Glob,Grep,Edit,Write']);
   assert.ok(argv.includes('--strict-mcp-config'), 'no server but the service\'s');
-  assert.deepEqual([options?.environment, options?.inherit?.includes('MCP_TOOL_TIMEOUT')], [{ MCP_TOOL_TIMEOUT: '60000' }, true], 'the program waits for a check as long as the call may last');
+  // What is left of the call when the program starts: some of it may have passed.
+  const waits = Number(options?.environment?.MCP_TOOL_TIMEOUT);
+  assert.ok(waits > 30_000 && waits <= 60_000, `the program waits for a check as long as the call may last, not ${waits} ms`);
+  assert.deepEqual([Object.keys(options?.environment ?? {}), options?.inherit?.includes('MCP_TOOL_TIMEOUT')], [['MCP_TOOL_TIMEOUT'], true]);
   const [open, user] = String(options?.stdin).trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
   assert.deepEqual([open?.type, user?.type, (user?.message as { content: string }).content], ['control_request', 'user', workPrompt(work)]);
   // What was answered, by the request it answers.
@@ -818,6 +821,23 @@ test('the agent is not started when it is missing, logged out, paid for by anoth
   assert.deepEqual([reasonOf(walled.response), walled.response.kind === 'unavailable' && walled.response.detail], ['confinement', 'the wall gives no network']);
   // Any other failure to start is not the wall's: it is raised, and the service records a failed call.
   await assert.rejects(run(READY, new Error('The call was stopped; no process can start.')), /The call was stopped/);
+});
+
+test('a call for the work is asked for the effort of its step, its correction run too, and at a top level has twice the time', async () => {
+  const executor = new ClaudeCodeExecutor(SETTINGS, async () => READY);
+  const { tools, started } = sequence([result({ structured_output: changeWith('check:web-unit') }), result({ structured_output: changeWith('web-unit') })]);
+  await executor.run(workRequest(), { ...tools, effort: 'high' }, new AbortController().signal);
+  assert.deepEqual(started.map((s) => flag(s.argv, '--effort')), ['high', 'high']);
+  const slow = fakeTools(never);
+  const timed = await new ClaudeCodeExecutor({ ...SETTINGS, callTimeoutSeconds: 0.05 }, async () => READY).run(request({ purpose: 'execute', workOrder: ORDER }), { ...slow.tools, effort: 'max', twiceTheTime: true }, new AbortController().signal);
+  assert.match(timed.kind === 'error' ? timed.message : '', /did not finish within 0\.1 second\(s\)/);
+  assert.deepEqual(await executor.workEfforts(['claude-opus-4-6']), ['medium', 'high', 'max']);
+  // A look at a top level has the double too, and one that had it already gets no more.
+  const looks = await new ClaudeCodeExecutor({ ...SETTINGS, callTimeoutSeconds: 0.05 }, async () => READY).looks({ work: ['claude-opus-5-6'], named: null, asked: [{ models: [], effort: 'max' }] });
+  for (const twice of [false, true]) {
+    const judged = await looks.list[0]?.adapter.judge?.({ purpose: 'judge', roleCallId: 'rcl_1', originalRequest: 'x', workOrder: ORDER, answers: [], criteria: [], artifacts: [], evidence: [], context: [], mayRun: false } as never, { ...fakeTools(never).tools, ...(twice ? { twiceTheTime: true } : {}) } as never, new AbortController().signal);
+    assert.match(judged?.kind === 'error' ? judged.message : JSON.stringify(judged), /within 0\.1 second\(s\)/);
+  }
 });
 
 test('a call that takes too long is stopped, and a call the service stopped says so', async () => {

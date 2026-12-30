@@ -3,7 +3,7 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import type { UsageEntry } from '../../src/core/contracts.ts';
-import { answeredBy, billedBeyondPlan, claudeTable, codexTable, lookChoices, modelsOfWork, sameWriters, weakerThanWork, writersOf, type LookWish, type ModelTable } from '../../src/executor/looks.ts';
+import { answeredBy, billedBeyondPlan, claudeTable, claudeWorkEfforts, codexTable, codexWorkEfforts, lookChoices, modelsOfWork, sameWriters, weakerThanWork, writersOf, type LookWish, type ModelTable } from '../../src/executor/looks.ts';
 
 const shown = (wish: Partial<LookWish>, table: ModelTable): string[] => lookChoices({ work: [], named: null, ...wish }, table).map((c) => `${c.step}: ${c.model ?? 'default'}${c.effort ? ` ${c.effort}` : ''}`);
 
@@ -29,6 +29,33 @@ test('the model the owner names goes first, never one below the work, and at the
   assert.equal(shown({ work: ['claude-opus-5-6'], named: 'sonnet' }, plan)[0], 'more_effort: claude-opus-5-6 high', 'a weaker one is left out');
   assert.deepEqual(shown({ named: 'opus' }, plan), ['named: opus', 'same: default'], 'nothing known of the work');
   assert.deepEqual(shown({}, plan), ['same: default']);
+});
+
+test("the work's own model looks one level above the highest effort it worked with, never less than it would, and at most max", () => {
+  const plan = claudeTable({ mayFable: false });
+  const worked = (...efforts: string[]): Partial<LookWish> => ({ work: ['claude-opus-5-6'], asked: efforts.map((effort) => ({ models: ['claude-opus-5-6'], effort })) });
+  // It is asked as it is where that is no less than it worked with, and never where it is.
+  for (const [efforts, looks] of [[['medium'], ['more_effort: claude-opus-5-6 high', 'same: claude-opus-5-6']], [['medium', 'high'], ['more_effort: claude-opus-5-6 xhigh']], [['xhigh', 'medium'], ['more_effort: claude-opus-5-6 max']], [['max'], ['same: claude-opus-5-6 max']]] as const) {
+    assert.deepEqual(shown(worked(...efforts), plan), looks, String(efforts));
+  }
+  // Where a model is asked more than medium anyway, not less than that.
+  assert.deepEqual(shown({ work: ['claude-opus-5-1'], asked: [{ models: [], effort: 'medium' }] }, plan), ['more_effort: claude-opus-5-1 xhigh', 'same: claude-opus-5-1']);
+  // An attempt of another model says nothing of this one, and the tier above is asked as it was.
+  assert.deepEqual(shown({ work: ['claude-sonnet-5-6'], asked: [{ models: ['claude-opus-5-6'], effort: 'max' }] }, plan), ['above: opus', 'more_effort: claude-sonnet-5-6 high', 'same: claude-sonnet-5-6']);
+  // A level the model does not have is passed over, and ultra is never asked for.
+  assert.deepEqual(shown({ work: ['claude-opus-4-6'], asked: [{ models: [], effort: 'high' }] }, plan), ['more_effort: claude-opus-4-6 max', 'same: claude-opus-4-6']);
+  const offered = [{ model: 'gpt-6.2-sol', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], standard: 'max' }];
+  assert.deepEqual(shown({ work: ['gpt-6.2-sol'], asked: [{ models: [], effort: 'max' }] }, codexTable(offered)), ['same: gpt-6.2-sol max']);
+  assert.equal(codexTable(offered).moreEffort('gpt-6.2-sol'), null);
+});
+
+test('a model has the levels its agent says, and one that nothing is known of has all', () => {
+  assert.deepEqual(claudeWorkEfforts('claude-opus-4-6'), ['medium', 'high', 'max']);
+  assert.deepEqual(claudeWorkEfforts(null, ['claude-haiku-5-5', 'claude-opus-4-5-20251101']), [], 'the strongest that was reported');
+  assert.deepEqual(claudeWorkEfforts('another'), ['medium', 'high', 'xhigh', 'max']);
+  const offered = [{ model: 'gpt-6.2-sol', efforts: ['low', 'medium', 'high', 'ultra'], standard: 'low' }];
+  assert.deepEqual(codexWorkEfforts(null, ['gpt-6.2-sol'], offered), ['medium', 'high']);
+  assert.deepEqual(codexWorkEfforts('gpt-9', [], offered), ['medium', 'high', 'xhigh', 'max']);
 });
 
 test('Codex: the tiers are looked up in the list of the account, the newest of a tier is taken', () => {

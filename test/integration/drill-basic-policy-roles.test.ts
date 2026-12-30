@@ -99,7 +99,9 @@ type Recorded = { purpose: string; request: Record<string, unknown> };
 async function recording(scenarios: unknown[]): Promise<{ executorScript: Record<string, unknown>; requests: () => Recorded[] }> {
   const file = join(await makeTempDir('vgv-requests-'), 'requests.jsonl');
   return {
-    executorScript: { ...script(scenarios), record: file },
+    // A model with one level of effort: the new basic text then has no higher step left, and two reviews in a row that fail
+    // the same points stop the work, which is the block these drills ask the roles about.
+    executorScript: { ...script(scenarios), record: file, efforts: ['medium'] },
     requests: () =>
       existsSync(file)
         ? readFileSync(file, 'utf8')
@@ -834,7 +836,8 @@ test('criterion 6: with the new basic policy accepted and no wall in force an or
 
 // --- Criterion 5 with the stand-in of Claude Code -------------------------------------------------------------------
 
-const SETTINGS = ['--max-attempts', '3', '--max-tokens', '100000'];
+// The model has one level of effort, so that two reviews in a row that fail the same points stop the work (see recording).
+const SETTINGS = ['--max-attempts', '3', '--max-tokens', '100000', '--model', 'claude-haiku-4-5'];
 const MATCH = 'Basic Claude flow';
 
 const claudeCriteria = (instructions: string, more: Record<string, unknown>[] = []): Record<string, unknown>[] => [

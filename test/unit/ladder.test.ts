@@ -9,7 +9,11 @@ import type { BlockKind, CriterionReview, PendingDecision, Review } from '../../
 import type { OrderId, ProjectId } from '../../src/core/ids.ts';
 import { addBlockStep, endBlocks, facts, isWorkLoop, openBlock, supersedeWorkLoop, type BlockInput } from '../../src/engine/blocks.ts';
 import { acceptMode, acceptStanding, briefFor, DEFAULT_LIMITS, gateMode, isBlockKind, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, withoutPlace, type CanaryFacts } from '../../src/engine/ladder.ts';
-import { BY_ITSELF_POLICY, parsePolicyValue } from '../../src/project/policy-file.ts';
+import { takesLonger } from '../../src/executor/adapter.ts';
+import { howFarWords } from '../../src/core/words.ts';
+import { attemptsOf } from '../../src/engine/policy.ts';
+import { howFar, nextStep, WORK_EFFORTS, type WorkEffort } from '../../src/engine/steps.ts';
+import { BY_ITSELF_POLICY, parsePolicy, parsePolicyValue } from '../../src/project/policy-file.ts';
 import { blockRecord, getBlock, listBlocks, listOpenBlocks, listPendingResumes, setBlockResume } from '../../src/store/blocks.ts';
 import { openDatabase, transaction, type Database } from '../../src/store/database.ts';
 import { insertOrder } from '../../src/store/orders.ts';
@@ -139,6 +143,65 @@ test('a failed review stops the work loop at the cap on reviews, and earlier whe
   assert.equal(reviewStop([beside('a.ts'), beside('a.ts')], limits)?.kind, 'no_progress');
   // The count is never reset: past the cap every further failed review stops the loop.
   assert.equal(reviewStop([ab, b, ab, b], limits)?.kind, 'rounds');
+});
+
+test('work that comes back is asked one level higher, and nothing else moves the step', () => {
+  const asked = (...efforts: (WorkEffort | null)[]): { effort: WorkEffort | null }[] => efforts.map((effort) => ({ effort }));
+  const next = (attempts: (WorkEffort | null)[], cameBack: boolean, levels: readonly WorkEffort[] = WORK_EFFORTS): string | null => nextStep(asked(...attempts), cameBack, levels)?.effort ?? null;
+  assert.deepEqual(nextStep([], false, WORK_EFFORTS), { whose: 'usual', effort: 'medium' });
+  assert.deepEqual([next(['medium'], true), next(['medium', 'high'], true), next(['xhigh'], true), next(['max'], true)], ['high', 'xhigh', 'max', 'max']);
+  // Every other reason for another attempt: the step of the last one again, so it never goes down either.
+  assert.deepEqual([next(['medium'], false), next(['medium', 'xhigh'], false)], ['medium', 'xhigh']);
+  // An attempt with no effort on record says nothing of the step.
+  assert.deepEqual([next([null], true), next(['high', null], false), next(['high', null], true)], ['high', 'high', 'xhigh']);
+  // An attempt from before there were steps counts as medium.
+  assert.deepEqual([next([null], false), next([null], true)], ['medium', 'high']);
+  // A level the model does not have is passed over; at the last one it has, it stays; one without levels is asked for none.
+  assert.equal(next(['high'], true, ['medium', 'high', 'max']), 'max');
+  assert.equal(next(['max'], false, ['medium', 'high']), 'high');
+  assert.equal(next([], false, []), null);
+  assert.deepEqual(['medium', 'high', 'xhigh', 'max', undefined].map(takesLonger), [false, false, true, true, false]);
+});
+
+test('where the rules say last_step, the same failures stop the work only with no higher step left, and the cap on rounds still counts', () => {
+  const limits = { ...DEFAULT_LIMITS, reviewRounds: 3, noProgress: 'last_step' as const };
+  const same = review(1, { A: 'fail' });
+  assert.equal(reviewStop([same, same], limits, true), null);
+  assert.equal(reviewStop([same, same], limits, false)?.kind, 'no_progress');
+  assert.equal(reviewStop([same, same, same], limits, true)?.kind, 'rounds');
+  assert.equal(reviewStop([same, same], { ...limits, noProgress: 'stop' }, true)?.kind, 'no_progress', 'as the rules of before have it');
+});
+
+// The policy that ships with a branch for each order, as the version before shipped it: an owner who accepted it keeps it.
+const EARLIER_BY_ITSELF = `{
+  "schemaVersion": 1,
+  "deliversByItself": true,
+  "gates": { "start": "auto", "change": "auto", "resume": "auto", "unblock": "auto", "clarify": "auto", "accept": "auto" },
+  "admission": [
+    { "id": "inside-the-project", "writes": ["."], "capabilities": ["workspace.write"], "maxAttempts": 4 }
+  ],
+  "change": { "widenWithin": ["."], "maxWidenings": 3, "maxRequests": 6, "arbiter": true },
+  "acceptance": { "evaluatorMayJudge": true, "evaluatorMayRun": true },
+  "limits": { "negotiationRounds": 2, "resolutionRuns": 2 },
+  "ceilings": { "ordersPerDay": 20 }
+}
+`;
+
+test('a policy accepted earlier means what it meant, and an order with no number of attempts gets them by the rules in force', () => {
+  const earlier = parsePolicy(EARLIER_BY_ITSELF);
+  assert.deepEqual([earlier.limits.reviewRounds, earlier.limits.noProgress, earlier.admission[0]?.maxAttempts], [3, 'stop', 4]);
+  assert.deepEqual([BY_ITSELF_POLICY.rules.limits.reviewRounds, BY_ITSELF_POLICY.rules.limits.noProgress, BY_ITSELF_POLICY.rules.admission[0]?.maxAttempts], [5, 'last_step', 6]);
+  const unnamed = { budget: { maxAttempts: 3 }, attemptsNamed: false as const };
+  assert.deepEqual([attemptsOf(unnamed, null), attemptsOf(unnamed, earlier), attemptsOf(unnamed, BY_ITSELF_POLICY.rules)], [3, 3, 6]);
+  assert.equal(attemptsOf(unnamed, { ...BY_ITSELF_POLICY.rules, admission: earlier.admission }), 4, 'no more than a rule that admits orders allows');
+  assert.equal(attemptsOf({ budget: { maxAttempts: 3 } }, BY_ITSELF_POLICY.rules), 3, 'a number on record was named');
+});
+
+test('how far an order gets follows from the fewer of its attempts and rounds, and says what gives more', () => {
+  assert.deepEqual([1, 2, 3, 4, 9].map((n) => howFar(n, null, false).effort), ['medium', 'high', 'xhigh', 'max', 'max']);
+  assert.deepEqual(howFar(6, 3, true), { attempts: 6, rounds: 3, effort: 'xhigh', mayStopEarlier: true });
+  assert.equal(howFarWords(howFar(6, 5, false)), 'With 6 attempt(s) and 5 round(s) of review, an order gets up to max effort.');
+  assert.match(howFarWords(howFar(3, 3, true)), /up to extra high effort, and it can stop before that .* For more: accept rules that let it take every step \(vigivela policy\), and name a higher number of attempts/);
 });
 
 test('the service retries after a wait that doubles, up to a number of retries and a total wait', () => {

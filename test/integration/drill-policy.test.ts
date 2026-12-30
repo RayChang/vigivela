@@ -220,9 +220,10 @@ test('a policy is refused when a gate is in auto without ceilings, or when it na
   assert.equal(accepted.accepted?.source, 'file');
   assert.match(accepted.accepted?.acceptedBy ?? '', /^person:/);
   assert.deepEqual(accepted.accepted?.rules.gates, { clarify: 'person', start: 'auto', change: 'auto', accept: 'person', unblock: 'person', resume: 'person' });
-  assert.deepEqual(Object.keys(accepted).sort(), ['accepted', 'basic', 'file', 'path', 'projectId', 'schemaVersion', 'shadow', 'upToDate', 'wallInForce']);
+  assert.deepEqual(Object.keys(accepted).sort(), ['accepted', 'basic', 'file', 'path', 'projectId', 'reach', 'schemaVersion', 'shadow', 'upToDate', 'wallInForce']);
   // As `vigivela policy --json` returns it with no hold in force: `holds` is absent (it is present only while a hold is).
-  assert.deepEqual(Object.keys(await policy(d)).sort(), ['accepted', 'basic', 'file', 'path', 'projectId', 'schemaVersion', 'shadow', 'upToDate', 'wallInForce']);
+  assert.deepEqual(Object.keys(await policy(d)).sort(), ['accepted', 'basic', 'file', 'path', 'projectId', 'reach', 'schemaVersion', 'shadow', 'upToDate', 'wallInForce']);
+  assert.deepEqual(Object.keys((await policy(d)).reach ?? {}).sort(), ['attempts', 'effort', 'mayStopEarlier', 'rounds']);
   assert.deepEqual(Object.keys(accepted.accepted ?? {}).sort(), ['acceptedAt', 'acceptedBy', 'digest', 'path', 'rules', 'source']);
   assert.deepEqual(Object.keys(accepted.accepted?.rules ?? {}).sort(), ['acceptance', 'admission', 'ceilings', 'change', 'deliversByItself', 'gates', 'limits']);
   assert.deepEqual(Object.keys(accepted.accepted?.rules.acceptance ?? {}).sort(), ['auditSample', 'evaluatorMayJudge', 'evaluatorMayRun', 'secondLookModel']);
@@ -230,6 +231,7 @@ test('a policy is refused when a gate is in auto without ceilings, or when it na
   assert.deepEqual(Object.keys(accepted.accepted?.rules.limits ?? {}).sort(), [
     'budgetExtension',
     'negotiationRounds',
+    'noProgress',
     'refusalsInARow',
     'refusalsPerAttempt',
     'resolutionRuns',
@@ -658,7 +660,7 @@ test('a project with no policy file accepts the basic policy of Vigivela with on
   assert.match(shown.basic.digest, /^sha256:[0-9a-f]{64}$/);
   assert.deepEqual(shown.basic.rules.gates, { clarify: 'shadow', start: 'shadow', change: 'auto', accept: 'shadow', unblock: 'shadow', resume: 'auto' });
   // No token limit, until there is enough data to judge one by (the user, 2026-12-19 and 2026-12-20).
-  assert.deepEqual(shown.basic.rules.admission, [{ id: 'inside-the-project', writes: ['.'], capabilities: ['workspace.write'], maxTokens: null, maxAttempts: 4 }]);
+  assert.deepEqual(shown.basic.rules.admission, [{ id: 'inside-the-project', writes: ['.'], capabilities: ['workspace.write'], maxTokens: null, maxAttempts: 6 }]);
   assert.deepEqual(shown.basic.rules.change, { widenWithin: [], widenBeside: true, maxWidenings: 3, maxRequests: 6, arbiter: true });
   assert.deepEqual(shown.basic.rules.acceptance, { evaluatorMayJudge: true, evaluatorMayRun: true, auditSample: 0, secondLookModel: null });
   assert.equal(shown.basic.rules.limits.negotiationRounds, 2);
@@ -685,6 +687,8 @@ test('a project with no policy file accepts the basic policy of Vigivela with on
   assert.equal(basic.accepted?.digest, shown.basic.digest);
   assert.equal(basic.upToDate, true);
   assert.match((await runCli(d.sb, d.project, ['policy'])).stdout, /the basic policy stays in force until you accept a policy file/);
+  // With no AI chosen, and so no number named, the project is told how far an order gets under the rules in force.
+  assert.match((await runCli(d.sb, d.project, ['doctor'])).stdout, /With 6 attempt\(s\) and 5 round\(s\) of review, an order gets up to max effort\./);
 
   // Under it a person still starts an order (shadow), and the order widens beside what it delivers by itself.
   const orderId = await submit(d, 'Write the source file');

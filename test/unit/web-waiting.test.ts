@@ -117,6 +117,7 @@ test('an AI is offered where it is ready, the one agreed on first, and one chose
   assert.ok(codex && claude);
   assert.deepEqual(choiceSent(claude, was), { executor: 'claude-code', billing: 'subscription:max' });
   assert.deepEqual([choiceSent(codex, was).model, choiceSent(codex, was).maxAttempts], ['m', 4]);
+  assert.equal(choiceSent(codex, { ...(was as object), attemptsNamed: false } as never).maxAttempts, null, 'a number that was not named is sent as not named');
   assert.equal(choiceSent(codex, { ...(was as object), planningModel: 'p' } as never).planningModel, 'p', 'the planning keeps its model with the same AI');
 });
 

@@ -1,6 +1,7 @@
 // RPC handlers. Each one runs synchronously from start to finish, so two
 // requests never interleave inside a handler; writes also run in a transaction
 // so a crash leaves either the whole change or none of it.
+import type { ExecutorChoice } from '../core/contracts.ts';
 import type { LoginExchanger, LogoutRunner } from './login.ts';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -116,6 +117,8 @@ import { getTryout } from '../store/tryouts.ts';
 import { readOrderCalls } from '../store/calls.ts';
 import { listEntries, sameWall, type Act, type ServiceSink } from '../store/journal.ts';
 import type { Interface } from '../core/protocol.ts';
+import { howFar } from '../engine/steps.ts';
+import { attemptsOf } from '../engine/policy.ts';
 import { choiceProblems, choiceView, DEFAULT_CALL_TIMEOUT_SECONDS, DEFAULT_MAX_ATTEMPTS, withoutWallOff, type Connections, type ExecutorRegistry } from './executors.ts';
 
 export interface ServiceContext {
@@ -161,11 +164,14 @@ export interface NoticeKeeper {
   leaveOut(name: string): void;
 }
 
+// The project's choice of executor, with the attempts its accepted rules would give where the owner named no number.
+export const projectChoice = (db: Database, projectId: string): ExecutorChoice | null => choiceView(latestExecutorChoice(db, projectId), latestPolicySet(db, projectId)?.rules ?? null);
+
 // What an order's status is read with.
 export type StatusContext = Pick<ServiceContext, 'db' | 'engine' | 'now'>;
 
 function projectRecord(db: Database, row: ProjectRow, sources: SourceSet): ProjectRecord {
-  const choice = choiceView(latestExecutorChoice(db, row.projectId));
+  const choice = projectChoice(db, row.projectId);
   return {
     schemaVersion: SCHEMA_VERSION,
     projectId: row.projectId,
@@ -194,7 +200,11 @@ export function policyView(ctx: ServiceContext, project: ProjectRow): PolicyView
   if (file.status === 'ok') upToDate = accepted?.source === 'file' && accepted.digest === file.digest;
   else if (file.status === 'missing') upToDate = accepted === null || (accepted.source === 'basic' && (accepted.digest === basic.digest || accepted.digest === asking?.digest));
   else upToDate = false;
+  // How far an order gets: by the project's choice of executor, or by what one with no number of attempts would give.
+  const settings = latestExecutorChoice(ctx.db, project.projectId)?.settings ?? { budget: { maxAttempts: DEFAULT_MAX_ATTEMPTS }, attemptsNamed: false as const };
+  const rules = accepted?.rules ?? null;
   return {
+    reach: howFar(attemptsOf(settings, rules), rules?.limits.reviewRounds ?? null, rules?.limits.noProgress === 'stop'),
     schemaVersion: SCHEMA_VERSION,
     projectId: project.projectId,
     path: POLICY_FILE,
@@ -1249,7 +1259,7 @@ export function handleAuditsDone(ctx: ServiceContext, params: AuditsDoneParams, 
 
 // What stands between the chosen executor and the project's orders, in words.
 export function configView(ctx: ServiceContext, project: ProjectRow, connections: Connections): ConfigView {
-  const choice = choiceView(latestExecutorChoice(ctx.db, project.projectId));
+  const choice = projectChoice(ctx.db, project.projectId);
   const notes: string[] = [];
   const fixed = ctx.executors.fixed;
   if (fixed) notes.push(`The service runs with the test executor "${fixed.name}", which works the orders of every project; a chosen executor is not used.`);
@@ -1311,6 +1321,8 @@ export async function agreedChoice(
 ): Promise<{ executor: string; settings: ChoiceSettings }> {
   const limits = {
     budget: { maxTokens: params.maxTokens, maxAttempts: params.maxAttempts ?? DEFAULT_MAX_ATTEMPTS },
+    // A number that was not named is settled by the rules in force when a draft gets its budget.
+    ...(params.maxAttempts === null ? { attemptsNamed: false as const } : {}),
     callTimeoutSeconds: params.callTimeoutSeconds ?? DEFAULT_CALL_TIMEOUT_SECONDS,
     ...(params.planningModel ? { planningModel: params.planningModel } : {}),
   };
@@ -1465,7 +1477,8 @@ export function machineSettingsView(ctx: ServiceContext): MachineSettingsView {
             model: latest.settings.model,
             billingSource: latest.settings.billingSource,
             credential: latest.settings.credential ?? null,
-            budget: latest.settings.budget,
+            budget: { ...latest.settings.budget, maxAttempts: attemptsOf(latest.settings, null) },
+            attemptsNamed: latest.settings.attemptsNamed !== false,
             callTimeoutSeconds: latest.settings.callTimeoutSeconds,
             setBy: (executorSet ?? latest).changedBy,
             setAt: (executorSet ?? latest).changedAt,

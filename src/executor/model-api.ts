@@ -18,8 +18,9 @@ import { VigivelaError } from '../core/errors.ts';
 import { normalizeRelativePath } from '../core/workspace.ts';
 import { ViewRefusal } from '../engine/projectview.ts';
 import { findProgram, WallRefusal } from '../engine/wall.ts';
-import { callSeconds, rejectedAnswer } from './adapter.ts';
-import { claudeTable, lookChoices, weakerThanWork, type LookWish } from './looks.ts';
+import type { WorkEffort } from '../core/contracts.ts';
+import { callSeconds, rejectedAnswer, takesLonger } from './adapter.ts';
+import { claudeTable, claudeWorkEfforts, lookChoices, weakerThanWork, type LookWish } from './looks.ts';
 import { maskedError } from './masking.ts';
 import { neverConnected, OWN_CONNECTION, pause, type Wait } from './repeats.ts';
 import { readModels } from './usage-facts.ts';
@@ -276,7 +277,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
       const written: string[] = [];
       const checks = !intake && tools.runCheck ? request.runnable : undefined;
       const offered: readonly string[] = intake ? MODEL_API_TOOLS.intake : [...MODEL_API_TOOLS.execute, ...(checks ? [RUN_CHECK] : [])];
-      const params = requestFor(this.model, intake ? 'intake' : 'execute', c.own, checks);
+      const params = requestFor(this.model, intake ? 'intake' : 'execute', c.own, checks, tools.effort);
       const brief = intake ? intakeBrief : workBrief;
       const plan: Plan<ExecutorResponse> = {
         counted: request,
@@ -301,7 +302,11 @@ export class ModelApiExecutor implements ExecutorAdapter {
         },
       };
       return this.converse(c, plan);
-    });
+    }, callSeconds(this.settings.callTimeoutSeconds, tools));
+  }
+
+  workEfforts(): Promise<readonly WorkEffort[]> {
+    return Promise.resolve(claudeWorkEfforts(this.model));
   }
 
   // The four judging roles. Each is a call of its own with its own tools, on the
@@ -313,7 +318,7 @@ export class ModelApiExecutor implements ExecutorAdapter {
   }
 
   judge(request: JudgeRequest, tools: JudgeTools, signal: AbortSignal): Promise<JudgeResponse> {
-    return this.play(request, tools, signal, request.page ? MAX_PAGE_REQUESTS : MAX_ROLE_REQUESTS, tools.tokensLeft ?? null, callSeconds(this.settings.callTimeoutSeconds, tools)) as Promise<JudgeResponse>;
+    return this.play(request, tools, signal, request.page ? MAX_PAGE_REQUESTS : MAX_ROLE_REQUESTS, tools.tokensLeft ?? null, callSeconds(this.settings.callTimeoutSeconds, { twiceTheTime: tools.twiceTheTime === true || takesLonger(this.settings.effort) })) as Promise<JudgeResponse>;
   }
 
   // The arbiter is asked once and reads and runs nothing.
@@ -755,12 +760,12 @@ function toolsFor(offered: readonly string[], eager: boolean): Anthropic.Beta.Be
 
 // What every request of a call has in common. `own` says that the provider's
 // own address is called, which knows the provider's newest parameters.
-export function requestFor(model: string, purpose: 'intake' | 'execute', own: boolean, checks?: RunnableChecks): Omit<Anthropic.Beta.MessageCreateParamsNonStreaming, 'messages'> {
+export function requestFor(model: string, purpose: 'intake' | 'execute', own: boolean, checks?: RunnableChecks, effort: Effort = DEFAULT_EFFORT): Omit<Anthropic.Beta.MessageCreateParamsNonStreaming, 'messages'> {
   return {
     model,
     max_tokens: MAX_OUTPUT_TOKENS,
     thinking: { type: 'adaptive' },
-    output_config: { effort: DEFAULT_EFFORT, format: { type: 'json_schema', schema: purpose === 'intake' ? INTAKE_SCHEMA : WORK_SCHEMA } },
+    output_config: { effort, format: { type: 'json_schema', schema: purpose === 'intake' ? INTAKE_SCHEMA : WORK_SCHEMA } },
     // The conversation so far is the same at every request of a call: it is read from the cache.
     cache_control: { type: 'ephemeral' },
     system: purpose === 'intake' ? INTAKE_SYSTEM : WORK_SYSTEM,

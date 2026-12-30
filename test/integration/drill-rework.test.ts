@@ -184,6 +184,9 @@ test('a person returns a human-judged criterion with a reason, and approves the 
   assert.equal(r.interventions.corrections, 1);
   assert.equal(r.interventions.reworks, 1);
   assert.equal(r.interventions.approvals, 2, 'the revision approval and the acceptance of B');
+  // What a person sent back is asked one level higher.
+  const efforts = queryDb<{ effort: string }>(d.sb, "SELECT effort FROM attempts WHERE order_id = ? AND purpose = 'execute' ORDER BY number", orderId);
+  assert.deepEqual(efforts.map((a) => a.effort), ['medium', 'high']);
   assert.equal((await status(d, orderId)).state, 'closed');
 });
 

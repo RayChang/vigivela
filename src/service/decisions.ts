@@ -404,7 +404,7 @@ const DECISIONS: Record<DecisionMethod, Decide> = {
     }
     const limits = remainingLimits(ctx.db, row.orderId, grant);
     if (limits.exhausted) {
-      return blockOrder(ctx.db, row, { kind: 'limit_reached', actor, reason: `Returned: ${reason} ${limits.exhausted}`, step: 'execute', commands: limitCommands(limits), block: limitsBlock(limits, pending.criteria), payload: { replaced } }, now);
+      return blockOrder(ctx.db, row, { kind: 'limit_reached', actor, reason: `Returned: ${reason} ${limits.exhausted}`, step: 'execute', commands: limitCommands(limits), block: limitsBlock(limits, pending.criteria), payload: { replaced, returned: true } }, now);
     }
     return transition(
       ctx.db,

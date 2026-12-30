@@ -105,6 +105,7 @@ test('the machine’s default AI is proposed with what was set for it; one that 
   const plan = planOf(seen, { ...NOTHING_PICKED, agent: 'codex-cli' });
   assert.equal(plan.agent?.connection.executor, 'model-api');
   assert.deepEqual(executorSent(seen, plan), { executor: 'model-api', billing: 'api_key:KEY', model: 'm', credential: 'env:KEY', maxTokens: null, maxAttempts: 2, callTimeoutSeconds: 60 });
+  assert.equal(executorSent({ ...seen, machineDefault: { ...(def as object), attemptsNamed: false } as never }, plan)?.maxAttempts, null, 'a number that was not named');
   assert.deepEqual(plan.agents.map((a) => [a.connection.executor, a.selectable, a.command]), [['claude-code', true, null], ['codex-cli', false, 'vigivela setup'], ['model-api', true, null]]);
   // Without a default the model API, which needs the place of a key, is not listed.
   assert.deepEqual(planOf(look(), NOTHING_PICKED).agents.map((a) => a.connection.executor), ['claude-code', 'codex-cli']);

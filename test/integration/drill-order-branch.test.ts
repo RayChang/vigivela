@@ -249,6 +249,7 @@ test('a result sent back is worked on again on its branch; where it and the main
   const again = await until(d, orderId, 'the second result', (s) => s.pendingDecision?.kind === 'take_in' && s.stateVersion > first.stateVersion);
   const branch = `vigivela/${orderId}`;
   assert.equal(git(d.project, 'rev-list', '--count', `main..${branch}`), '2', 'each accepted result is a commit');
+  assert.deepEqual(queryDb(d.sb, "SELECT effort FROM attempts WHERE order_id = ? AND purpose = 'execute' ORDER BY rowid", orderId), [{ effort: 'medium' }, { effort: 'high' }], 'sent back at the request for delivery, it is asked for more');
   // A check hides a file that is committed: the worker is not offered that check, and no run of another prints the file, from
   // the project or from its history.
   assert.deepEqual(asked(requests, 'execute')[0]?.runnable, { checks: [{ name: 'listed', expected: 'git knows the file', ofOrder: false }], withoutGit: false, withoutHidden: true });

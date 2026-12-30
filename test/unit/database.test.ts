@@ -373,14 +373,14 @@ test('a version 10 database keeps every usage record and system decision when th
 test('a newer database is refused and left unchanged', async () => {
   const path = await dbPath();
   const seed = new Database(path);
-  seed.run('PRAGMA user_version = 42');
+  seed.run('PRAGMA user_version = 43');
   seed.close();
   assert.throws(
     () => openDatabase(path),
     (error: unknown) => error instanceof VigivelaError && error.code === 'unsupported_database_version',
   );
   const check = new Database(path, { readonly: true });
-  assert.equal(userVersion(check), 42);
+  assert.equal(userVersion(check), 43);
   assert.deepEqual(check.query('PRAGMA journal_mode').get(), { journal_mode: 'delete' });
   check.close();
 });

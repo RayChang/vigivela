@@ -84,7 +84,7 @@ interface Set {
   planningModel: string | null;
   credential: string | null;
   billingSource: string | null;
-  limits: Pick<ExecutorChoice, 'budget' | 'callTimeoutSeconds'> | null;
+  limits: Pick<ExecutorChoice, 'budget' | 'attemptsNamed' | 'callTimeoutSeconds'> | null;
 }
 function setFor(name: string, now: ExecutorChoice | null, def: MachineDefaultExecutor | null): Set {
   const its = now?.executor === name ? now : def?.executor === name ? def : null;
@@ -92,7 +92,7 @@ function setFor(name: string, now: ExecutorChoice | null, def: MachineDefaultExe
   const planningModel = now?.executor === name ? (now.planningModel ?? null) : null;
   return { model: its?.model ?? null, planningModel, credential: its?.credential ?? null, billingSource: its?.billingSource ?? null, limits: now ?? its };
 }
-const said = (model: string | null, planningModel: string | null, limits: Set['limits']): Record<Field, string> => ({ model: model ?? '', planningModel: planningModel ?? '', attempts: limits ? String(limits.budget.maxAttempts) : '', minutes: limits ? minutesOf(limits.callTimeoutSeconds) : '' });
+const said = (model: string | null, planningModel: string | null, limits: Set['limits']): Record<Field, string> => ({ model: model ?? '', planningModel: planningModel ?? '', attempts: limits && limits.attemptsNamed !== false ? String(limits.budget.maxAttempts) : '', minutes: limits ? minutesOf(limits.callTimeoutSeconds) : '' });
 
 export function settingsPlan(settings: ProjectSettings, changed: Changed, line: string | null): SettingsPlan {
   const { look, delivery: now, executor, policy } = settings;
@@ -304,7 +304,7 @@ function executorSent(settings: ProjectSettings, plan: SettingsPlan, changed: Ch
     model: fields.model.trim() || null,
     ...(fields.planningModel.trim() ? { planningModel: fields.planningModel.trim() } : {}),
     maxTokens: plan.tokens,
-    maxAttempts: numberOf('attempts', 1, set.limits?.budget.maxAttempts ?? null),
+    maxAttempts: numberOf('attempts', 1, set.limits && set.limits.attemptsNamed !== false ? set.limits.budget.maxAttempts : null),
     callTimeoutSeconds: numberOf('minutes', 60, set.limits?.callTimeoutSeconds ?? null),
   };
 }

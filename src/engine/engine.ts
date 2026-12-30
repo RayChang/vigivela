@@ -47,7 +47,9 @@ import type {
 import type { Waits, WaitingCause } from '../core/causes.ts';
 import { CANARY_VARIANTS, RENEWAL_EVENT_KIND, SCHEMA_VERSION, WORK_ORDER_FIELDS } from '../core/contracts.ts';
 import { isRunning, startChild, stopGroup, type ProcessRecord, type StartedChild } from '../executor/process.ts';
-import { modelsOfWork } from '../executor/looks.ts';
+import { takesLonger } from '../executor/adapter.ts';
+import { modelsOfWork, type LookWish } from '../executor/looks.ts';
+import { higherThan, nextStep, WORK_EFFORTS, type WorkEffort, type WorkStep as EffortStep } from './steps.ts';
 import { VigivelaError } from '../core/errors.ts';
 import type { OrderId, ProjectId } from '../core/ids.ts';
 import { newId } from '../core/ids.ts';
@@ -140,6 +142,7 @@ import {
   recordAttemptProcess,
   recordAttemptCircumstances,
   attemptModel,
+  recordAttemptStep,
   recordAttemptModel,
   recordAttemptRefusals,
   recordChecksNotGiven,
@@ -196,7 +199,7 @@ import { callsAsMade, lacksModel, limitPlan, limitRow, limitSentence, limitWaitO
 import { takeOverChecks } from './later-checks.ts';
 import { titled, titledIn } from './request-text.ts';
 import { acceptStanding, gateMode, mayResume, NO_RULES, personsBecause, resolverCaps, resumePlan, reviewStop, type Rules, type RulesSource, type UnavailableCause, withoutPlace } from './ladder.ts';
-import { additionsOf, admissionVerdict, agreedSentence, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
+import { additionsOf, admissionVerdict, agreedSentence, attemptsOf, changeVerdict, extensionVerdict, negotiatedVerdict, type DraftFacts, type GateVerdict, type Negotiation, type SpendFacts } from './policy.ts';
 import { arbiterConclusion, type ArbiterConclusion, arbiterNotPlayed, arbiterRequest, ARBITER_NO_TOKENS } from './arbiter.ts';
 import { carryOver, objectionText, withAgreement } from './negotiation.ts';
 import { changedIn, holdsScripts, runsByName, scriptsNow, scriptsPoint, SCRIPTS_POINT } from './changed-scripts.ts';
@@ -2105,6 +2108,14 @@ export class Engine {
   // a check that runs a command carries the definition the owner accepted.
   // A change of `current` keeps its context, and what is not to be touched where the proposal does not speak of it; a draft
   // holds the paths the owner wrote into the form, whatever the proposal says.
+  // Where the owner named no number of attempts, it follows from the accepted rules when a draft gets its budget, and a
+  // change of the agreement keeps it: the executor proposes the number of the choice.
+  private budgetFor(row: Pick<OrderRow, 'projectId'>, proposed: Budget, current: WorkOrder | null): Budget {
+    const settings = latestExecutorChoice(this.db, row.projectId)?.settings;
+    if (settings?.attemptsNamed !== false) return proposed;
+    return { ...proposed, maxAttempts: current?.budget?.maxAttempts ?? attemptsOf(settings, this.rules(row.projectId)) };
+  }
+
   private workOrderFrom(row: OrderRow, proposal: WorkOrderProposal, { criteria, replaces }: Pick<AgreementCriteria, 'criteria' | 'replaces'>, contextVersions: ContextVersion[], revision = row.revision, current: WorkOrder | null = null): WorkOrder {
     const doNotTouch = current ? (proposal.doNotTouch ?? current.doNotTouch ?? []) : [...new Set([...pathsNotToTouch(row.originalRequest), ...(proposal.doNotTouch ?? [])])];
     return {
@@ -2126,7 +2137,7 @@ export class Engine {
       ...(replaces.length > 0 ? { replaces } : {}),
       requiredCapabilities: proposal.requiredCapabilities,
       authorization: null,
-      budget: proposal.budget,
+      budget: this.budgetFor(row, proposal.budget, current),
       stopConditions: proposal.stopConditions,
       openQuestions: listQuestions(this.db, row.orderId, row.revision),
       impactStudy: proposal.impactStudy,
@@ -2625,6 +2636,7 @@ export class Engine {
       const { documents, versions } = this.contextFor(row.projectId, filesOf(this.db, row));
       const workers = [`${executor.name}@${process.pid}`];
       if (this.faults.has('race_second_worker')) workers.push(`${executor.name}@${process.pid}/second`);
+      const levels = await this.workLevels(row, executor);
       await Promise.all(
         workers.map(async (worker) => {
           // Let every contender see the same queued state before any of them claims.
@@ -2632,10 +2644,15 @@ export class Engine {
           let outcome: ClaimOutcome;
           try {
             outcome = transaction(this.db, () => {
+              // From the attempts before this one, so it is taken before the claim inserts it.
+              const step = this.stepFor(row, levels);
               const claimed = claimStep(this.db, { orderId: row.orderId, expectedVersion: row.stateVersion, worker, executor, contextVersions: versions }, this.now());
               // The claim inserts the attempt; what it runs under goes with it.
-              if (claimed.kind === 'claimed') recordAttemptCircumstances(this.db, claimed.attempt.attemptId, this.attemptCircumstances(executor, row.projectId));
-              return claimed;
+              if (claimed.kind !== 'claimed') return claimed;
+              recordAttemptCircumstances(this.db, claimed.attempt.attemptId, this.attemptCircumstances(executor, row.projectId));
+              const meantFor = step?.whose ?? 'usual';
+              recordAttemptStep(this.db, claimed.attempt.attemptId, meantFor, step?.effort ?? null);
+              return { ...claimed, attempt: { ...claimed.attempt, meantFor, effort: step?.effort ?? null } };
             });
           } catch (error) {
             // Another worker claimed the step first: this one runs nothing.
@@ -2736,6 +2753,7 @@ export class Engine {
       overriddenStopConditions: this.overriddenStops(row.orderId, attempt.attemptId),
     };
     const tools: ExecutorTools = {
+      ...(attempt.effort === null ? {} : { effort: attempt.effort, twiceTheTime: takesLonger(attempt.effort) }),
       publish: async (path, content) => {
         if (workDir !== null) {
           throw new VigivelaError('not_authorized', 'This executor works in a copy of the project: it edits files there, and the service brings its changes in after the call.');
@@ -2791,6 +2809,25 @@ export class Engine {
     const { base, commit, files } = returned.payload as ClashPayload;
     const patch = await this.trees.changeIn(row, base, commit, files);
     return patch === '' ? {} : { setAside: patch.length > MAX_SET_ASIDE_CHARS ? `${patch.slice(0, MAX_SET_ASIDE_CHARS)}\n[The rest is left out here.]` : patch };
+  }
+
+  // The levels the model that works the order has, of those the work is asked with.
+  private async workLevels(row: Pick<OrderRow, 'orderId' | 'projectId'>, executor: ExecutorAdapter | null = this.executorFor(row.projectId)): Promise<readonly WorkEffort[]> {
+    const models = modelsOfWork(listAttemptsAsMade(this.db, row.orderId), executor?.planner?.() != null);
+    return (await executor?.workEfforts?.(models)) ?? WORK_EFFORTS;
+  }
+
+  // The step of the next attempt at the work of an order.
+  private stepFor(row: Pick<OrderRow, 'orderId'>, levels: readonly WorkEffort[]): EffortStep | null {
+    const attempts = listOrderAttempts(this.db, row.orderId, 'execute');
+    const last = attempts.at(-1);
+    return nextStep(attempts, last !== undefined && this.cameBack(row.orderId, last), levels);
+  }
+
+  // Whether the result of an attempt was sent back: its review failed, or a person returned it.
+  private cameBack(orderId: string, attempt: AttemptRow): boolean {
+    const review = listReviews(this.db, orderId, attempt.revision).filter((r) => r.candidate === attempt.number).at(-1);
+    return review?.criteria.some((c) => c.result === 'fail') === true || listEvents(this.db, orderId).some((e) => (e.kind === 'correction' || (e.payload as { returned?: true } | null)?.returned === true) && e.actor.startsWith('person:') && e.createdAt >= attempt.startedAt);
   }
 
   // A running order without a call in flight: the service stopped during the
@@ -4084,6 +4121,8 @@ export class Engine {
     const judged = this.judgedBefore(row, revision.workOrder, artifacts);
     const twice = judged ? null : this.deliversByItself(row) ? await this.judgeTwice(row, attempt, revision.workOrder, root, artifacts, checks) : null;
     const judging = judged || twice ? null : await this.judgeReview(row, attempt, revision.workOrder, root, artifacts, checks);
+    // Whether a failure the last review had too stops the order follows from whether a higher step is left to take.
+    const levels = this.rules(row.projectId)?.limits.noProgress === 'last_step' ? await this.workLevels(row) : [];
     let again = false;
     transaction(this.db, () => {
       const current = loadOrder(this.db, row.orderId);
@@ -4215,7 +4254,9 @@ export class Engine {
         const rules = this.rules(row.projectId);
         // An attempt the owner gave the order comes with its review.
         const given = listEvents(this.db, row.orderId).reduce((sum, e) => sum + givenAttempts(e), 0);
-        const stop = rules ? reviewStop(listReviews(this.db, row.orderId), { ...rules.limits, reviewRounds: rules.limits.reviewRounds + given }) : null;
+        const next = nextStep([attempt], true, levels);
+        const higherStep = next !== null && higherThan(next.effort, attempt.effort ?? 'medium');
+        const stop = rules ? reviewStop(listReviews(this.db, row.orderId), { ...rules.limits, reviewRounds: rules.limits.reviewRounds + given }, higherStep) : null;
         if (limits.exhausted) {
           scopeBlock(`Review ${sequence} failed with these changes left out. No attempt is left to try another way.`);
           // The budget is used up. Where the owner's rules allow it, it is
@@ -4963,8 +5004,8 @@ export class Engine {
   }
 
   // The ways to look a second time at what the models `work` did, in the order they are tried.
-  private async secondLookers(evaluator: Evaluator, work: readonly string[], rules: Rules): Promise<Looker[]> {
-    const looks = await evaluator.looks?.({ work, named: rules.acceptance.secondLookModel });
+  private async secondLookers(evaluator: Evaluator, work: readonly string[], rules: Rules, asked: NonNullable<LookWish['asked']>): Promise<Looker[]> {
+    const looks = await evaluator.looks?.({ work, named: rules.acceptance.secondLookModel, asked });
     return looks ? looks.list.flatMap((l) => (l.adapter.judge ? [{ adapter: l.adapter as Evaluator, effort: l.effort, weaker: looks.weaker }] : [])) : [{ adapter: evaluator, effort: null, weaker: () => false }];
   }
 
@@ -4980,7 +5021,8 @@ export class Engine {
     const run = async (): Promise<void> => {
       const first = await this.trials.standing(evaluator, null, by);
       if (first.kind !== 'clean') return;
-      for (const who of await this.secondLookers(evaluator, first.trial.answered, rules)) {
+      // As for the first order: work begins at medium.
+      for (const who of await this.secondLookers(evaluator, first.trial.answered, rules, [{ models: [], effort: 'medium' }])) {
         if (this.halted(projectId)) return;
         if ((await this.trials.standing(who.adapter, who.effort, by)).kind !== 'not_offered') return;
       }
@@ -5032,8 +5074,11 @@ export class Engine {
       before: listReviews(this.db, row.orderId, row.revision).at(-1) ?? null,
       first: { adapter: evaluator, effort: null, weaker: () => false },
       second: async () => {
-        const work = modelsOfWork(listAttemptsAsMade(this.db, row.orderId), evaluator.planner?.() != null);
-        return this.secondLookers(evaluator, work, rules);
+        const attempts = listAttemptsAsMade(this.db, row.orderId);
+        const work = modelsOfWork(attempts, evaluator.planner?.() != null);
+        // What each attempt at the work was asked with; one with no step on record counts as medium.
+        const asked = attempts.filter((a) => a.purpose === 'execute').map((a) => ({ models: modelsOfWork([a], false), effort: a.effort ?? 'medium' }));
+        return this.secondLookers(evaluator, work, rules, asked);
       },
       standing: (who, answered) => this.trials.standing(who.adapter, who.effort, by, answered),
       ask: (look, who, asked) => this.askEvaluator({ row, attempt, workOrder, root, artifacts, checks, executor: who.adapter, asked, mayRun, look, effort: who.effort, looks }),

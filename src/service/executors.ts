@@ -4,8 +4,9 @@
 // project. Otherwise each project is worked by the executor its owner chose
 // (`vigivela config executor`), with the settings they agreed to; a project
 // whose owner chose none has no executor and its orders wait where they are.
+import { attemptsOf } from '../engine/policy.ts';
 import { VERSION as SDK_VERSION } from '@anthropic-ai/sdk/version';
-import type { ExecutorChoice, MachineConnection } from '../core/contracts.ts';
+import type { ExecutorChoice, MachineConnection, PolicyRules } from '../core/contracts.ts';
 import type { Engine, ExecutorSource } from '../engine/engine.ts';
 import type { ExecutorAdapter } from '../executor/adapter.ts';
 import { callLimitSeconds, CLAUDE_CODE, CLAUDE_CODE_HOSTS, CLAUDE_CODE_TOOLS, ClaudeCodeExecutor, type ClaudeCodeHost, type ClaudeCodeProbe } from '../executor/claude-code.ts';
@@ -170,7 +171,8 @@ export class ExecutorRegistry {
 }
 
 // The choice in force as the owner sees it; null when there is none or it was taken away.
-export function choiceView(row: ExecutorChoiceRow | undefined): ExecutorChoice | null {
+// `rules`: the accepted ones of the project, which settle the number of attempts where the owner named none.
+export function choiceView(row: ExecutorChoiceRow | undefined, rules: PolicyRules | null = null): ExecutorChoice | null {
   if (!row || row.settings === null) return null;
   const mediated = row.executor === MODEL_API;
   const tools = mediated ? MODEL_API_TOOLS : row.executor === CODEX_CLI ? CODEX_TOOLS : CLAUDE_CODE_TOOLS;
@@ -180,7 +182,8 @@ export function choiceView(row: ExecutorChoiceRow | undefined): ExecutorChoice |
     planningModel: row.settings.planningModel ?? null,
     billingSource: row.settings.billingSource,
     credential: row.settings.credential ?? null,
-    budget: row.settings.budget,
+    budget: { ...row.settings.budget, maxAttempts: attemptsOf(row.settings, rules) },
+    attemptsNamed: row.settings.attemptsNamed !== false,
     callTimeoutSeconds: row.settings.callTimeoutSeconds,
     // The worker may also have the project's accepted checks run, by name.
     permissions: { intake: [...tools.intake], execute: [...tools.execute, RUN_CHECK] },

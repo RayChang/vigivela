@@ -94,6 +94,9 @@ const concluded = (d: Drill, orderId: string): Concluded[] =>
 const personActs = (events: { kind: string; actor: string }[]): string[] => events.filter((e) => e.actor.startsWith('person:')).map((e) => e.kind);
 
 const UNBLOCK = { gates: { unblock: 'auto' }, limits: { resolutionRuns: 2 } };
+// The effort each call for the work was asked with, and whether it was given the double of the time.
+const asks = (requests: () => unknown[]): [unknown, unknown][] =>
+  (requests() as { purpose: string; effort?: string; twiceTheTime?: boolean }[]).filter((x) => x.purpose === 'execute').map((x) => [x.effort, x.twiceTheTime]);
 
 // --- An approach ---------------------------------------------------------------------
 
@@ -160,6 +163,8 @@ test('two reviews fail the same criterion, the resolver is asked, the third atte
   );
   assert.equal(request.question, null);
   assert.equal(request.originalRequest, 'Get stuck and out again');
+  // Under rules without the new words it stops where it stopped before; each result that came back is still asked one level higher.
+  assert.deepEqual(asks(requests).map(([effort]) => effort), ['medium', 'high', 'xhigh']);
   // The worker's third call was handed the approach and what the resolver found; the first two had none.
   const worked = requests().filter((x) => x.purpose === 'execute').map((x) => x.request.priorResolution);
   assert.deepEqual(worked, [null, null, { approach: 'Write the word alpha into result.txt.', evidence: ['Criterion A reads result.txt for it.', 'read result.txt: two'] }]);
@@ -173,28 +178,23 @@ test('two reviews fail the same criterion, the resolver is asked, the third atte
   assert.equal(r?.usage.knownTokens, 40);
 });
 
-test('the cap on reviews goes to the resolver too, while a run is left', async () => {
-  const d = await setup(
-    script([
-      {
-        match: 'rounds',
-        intake: [{ respond: 'proposal', proposal: proposal({ criteria: AB, budget: budget(6) }) }],
-        // Fails A and B, then B alone (progress: not "no progress"), so the cap on reviews is what stops it.
-        execute: [result('nothing\n'), result('alpha\n'), withApproach('both words', 'alpha beta\n')],
-        resolve: [{ respond: 'approach', approach: 'Write both words.' }],
-      },
-    ]),
-    { gates: { unblock: 'auto' }, limits: { resolutionRuns: 1, reviewRounds: 2 } },
-  );
+test('under rules with last_step an order is asked a level higher each time it comes back, the cap on reviews goes to the resolver for a sixth attempt, and then a person decides', async () => {
+  // The same failures three times over, which do not stop it while a level is left; then other ones, so that the cap on rounds is what does.
+  const { executorScript, requests } = await recording([
+    {
+      match: 'rounds',
+      intake: [{ respond: 'proposal', proposal: proposal({ criteria: AB, budget: budget(6) }) }],
+      execute: [result('one\n'), result('two\n'), result('three\n'), result('alpha\n'), result('five\n'), withApproach('both words', 'six\n')],
+      resolve: [{ respond: 'approach', approach: 'Write both words.' }],
+    },
+  ]);
+  const d = await setup(executorScript, { gates: { unblock: 'auto' }, limits: { resolutionRuns: 1, reviewRounds: 5, noProgress: 'last_step' } });
   const orderId = await approved(d, 'Go through the rounds');
-  const closed = await until(d, orderId, 'closure', inState('closed'));
-  assert.equal(closed.outcome, 'succeeded');
-  const r = (await report(d, orderId)).report;
-  assert.deepEqual(
-    r?.autonomy?.blocks.map((b) => [b.kind, b.ending, b.rung]),
-    [['rounds', 'recovered', 2]],
-  );
-  assert.deepEqual(personActs(r?.interventions.events ?? []), ['approval']);
+  await until(d, orderId, 'the person', pendingKind('resolve_block'));
+  assert.deepEqual(asks(requests), [['medium', false], ['high', false], ['xhigh', true], ['max', true], ['max', true], ['max', true]]);
+  assert.equal(requests().filter((x) => x.purpose === 'resolve').length, 1);
+  assert.equal((requests().find((x) => x.purpose === 'resolve')?.request as { block: { kind: string } }).block.kind, 'rounds');
+  assert.deepEqual(queryDb<{ meant_for: string; effort: string }>(d.sb, "SELECT meant_for, effort FROM attempts WHERE order_id = ? AND purpose = 'execute' ORDER BY number", orderId).map((a) => `${a.meant_for} ${a.effort}`), ['usual medium', 'usual high', 'usual xhigh', 'usual max', 'usual max', 'usual max']);
 });
 
 // --- The caps ----------------------------------------------------------------------

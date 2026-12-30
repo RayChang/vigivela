@@ -86,10 +86,10 @@ test('policy: the lines of the basic policy of this version say what it gives th
   assert.match(alone.find((l) => l.startsWith('  by itself:')) ?? '', /with nobody asked; you take the result in\. You are asked before an order starts that writes straight into the project$/);
   assert.ok(alone.includes('  audit:     the second look at every order'), alone.join('\n'));
   // No token limit, in its admission rule or its ceilings; a policy that names them reads as before.
-  assert.ok(lines.includes('  admission: inside-the-project: writes in the whole project; capabilities workspace.write; no token limit and up to 4 attempt(s)'), lines.join('\n'));
+  assert.ok(lines.includes('  admission: inside-the-project: writes in the whole project; capabilities workspace.write; no token limit and up to 6 attempt(s)'), lines.join('\n'));
   assert.ok(lines.includes('  ceilings:  20 order(s) started in 24 hours; no token ceiling'), lines.join('\n'));
   const named = policyLinesOf(rulesWith((r) => { r.admission = [{ ...r.admission[0]!, maxTokens: 400_000 }]; r.ceilings = { orderTokens: 600_000, dailyTokens: 3_000_000, ordersPerDay: 20 }; }));
-  assert.ok(named.includes('  admission: inside-the-project: writes in the whole project; capabilities workspace.write; up to 400000 tokens and 4 attempt(s)'), named.join('\n'));
+  assert.ok(named.includes('  admission: inside-the-project: writes in the whole project; capabilities workspace.write; up to 400000 tokens and 6 attempt(s)'), named.join('\n'));
   assert.ok(named.includes('  ceilings:  600000 tokens an order; 3000000 tokens and 20 order(s) started in 24 hours'), named.join('\n'));
   const dayOnly = policyLinesOf(rulesWith((r) => { r.ceilings = { orderTokens: null, dailyTokens: 3_000_000, ordersPerDay: 20 }; }));
   assert.ok(dayOnly.includes('  ceilings:  3000000 tokens and 20 order(s) started in 24 hours; no token ceiling for one order'), dayOnly.join('\n'));

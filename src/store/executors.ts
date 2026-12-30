@@ -12,6 +12,9 @@ export interface ChoiceSettings {
   // Where the key is kept, for an executor the service calls with a key.
   credential?: string;
   budget: Budget;
+  // False where the owner named no number of attempts: `budget` then holds the usual one, and the number that holds follows
+  // from the accepted rules. Absent: named, as every choice on record was.
+  attemptsNamed?: false;
   callTimeoutSeconds: number;
 }
 

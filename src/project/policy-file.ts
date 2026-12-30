@@ -40,6 +40,7 @@ export const DEFAULT_LIMITS: PolicyLimits = {
   refusalsInARow: 3,
   refusalsPerAttempt: 20,
   reviewRounds: 3,
+  noProgress: 'stop',
   resumeAttempts: 6,
   resumeMaxWaitHours: 24,
   resumeFirstDelaySeconds: 30,
@@ -245,6 +246,11 @@ function parseLimits(value: unknown): PolicyLimits {
       limits.budgetExtension = parseExtension(given);
       continue;
     }
+    if (name === 'noProgress') {
+      if (given !== 'stop' && given !== 'last_step') bad('limits.noProgress must be "stop" or "last_step"');
+      limits.noProgress = given;
+      continue;
+    }
     const key = numbers.find((k) => k === name);
     if (!key) bad(`limits has the unknown limit "${name}"`);
     if (typeof given !== 'number' || !Number.isFinite(given) || given <= 0) bad(`limits.${name} must be a number above 0`);
@@ -379,11 +385,11 @@ const BASIC_POLICY_TEXT = `{
   "schemaVersion": 1,
   "gates": { "start": "shadow", "change": "auto", "resume": "auto", "unblock": "shadow", "clarify": "shadow", "accept": "shadow" },
   "admission": [
-    { "id": "inside-the-project", "writes": ["."], "capabilities": ["workspace.write"], "maxAttempts": 4 }
+    { "id": "inside-the-project", "writes": ["."], "capabilities": ["workspace.write"], "maxAttempts": 6 }
   ],
   "change": { "widenBeside": true, "maxWidenings": 3, "maxRequests": 6, "arbiter": true },
   "acceptance": { "evaluatorMayJudge": true, "evaluatorMayRun": true },
-  "limits": { "negotiationRounds": 2, "resolutionRuns": 2 },
+  "limits": { "negotiationRounds": 2, "resolutionRuns": 2, "reviewRounds": 5, "noProgress": "last_step" },
   "ceilings": { "ordersPerDay": 20 }
 }
 `;
@@ -397,11 +403,11 @@ const BY_ITSELF_POLICY_TEXT = `{
   "deliversByItself": true,
   "gates": { "start": "auto", "change": "auto", "resume": "auto", "unblock": "auto", "clarify": "auto", "accept": "auto" },
   "admission": [
-    { "id": "inside-the-project", "writes": ["."], "capabilities": ["workspace.write"], "maxAttempts": 4 }
+    { "id": "inside-the-project", "writes": ["."], "capabilities": ["workspace.write"], "maxAttempts": 6 }
   ],
   "change": { "widenWithin": ["."], "maxWidenings": 3, "maxRequests": 6, "arbiter": true },
   "acceptance": { "evaluatorMayJudge": true, "evaluatorMayRun": true },
-  "limits": { "negotiationRounds": 2, "resolutionRuns": 2 },
+  "limits": { "negotiationRounds": 2, "resolutionRuns": 2, "reviewRounds": 5, "noProgress": "last_step" },
   "ceilings": { "ordersPerDay": 20 }
 }
 `;
