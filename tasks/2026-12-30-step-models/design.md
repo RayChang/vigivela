@@ -1,10 +1,10 @@
 # Each step its own model, the work's by the order, and both looks at once
 
-Status: **agreed by the user on 2026-12-30, all three points at the end.** Changed by them the same day: a large order is worked by a stronger model or split, and they are told ("Large orders" in part C). Item 15 of `tasks/open-items.md`. Nothing is built. Branch `docs/design-role-models`, from `develop` at `86e6a61` (0.8.3).
+Status: **agreed by the user on 2026-12-30, all three points at the end.** Changed by them the same day: a large order is worked by a stronger model or split, and they are told ("Large orders" in part C); and work that comes back gets more effort first and another model last ("More effort first" in part C). Item 15 of `tasks/open-items.md`. Nothing is built. Branch `docs/design-role-models`, from `develop` at `86e6a61` (0.8.3).
 
 The user, 2026-12-30: "開始設計各步驟用不同模型". What led to it: judging takes about four tenths of the time the models work on an order. Later that day they named two sources for choosing the model of the work, which part C rests on: Anthropic's "Which Claude model should you build with?" (<https://claude.dev/blog/which-claude-model-should-you-build-with/>, 2026-11-09, "the article" below) and the `dispatch` skill they made from it (<https://github.com/RayChang/agent-skills>, `references/tiers.md`). The same day they had the design verified (`/cove`): against the code by a reader who had not seen it, and against outside sources. What that changed is in `todo.md`.
 
-**Measured** means counted from a copy of this server's record (`measure/timing.py`, `measure/rounds.py`), from the raw verdicts of 2026-12-23 (`measure/overlap.py`), or worked out with the product's own function (`measure/looks.ts`). **Read** means seen in the code at `86e6a61`. **Not known** is said where it holds.
+**Measured** means counted from a copy of this server's record (`measure/timing.py`, `measure/rounds.py`, `measure/returns.py`), from the raw verdicts of 2026-12-23 (`measure/overlap.py`), or worked out with the product's own function (`measure/looks.ts`). **Read** means seen in the code at `86e6a61`. **Not known** is said where it holds.
 
 ## What it comes to
 
@@ -12,7 +12,7 @@ The user, 2026-12-30: "開始設計各步驟用不同模型". What led to it: ju
 |---|---|---|---|
 | A | Both looks at a result run at the same time | Shorter orders: at most 36 of 275 minutes in the orders measured | Nothing: the same two looks |
 | B | The owner may name a model for the planning, beside the work's | A stronger model where the order is decided, or less quota | Depends on what is named; the looks stay |
-| C | The work's model follows the order: clear work may go to a lighter one, and comes back to the usual one when that fails; large work may go to a stronger one, or is split | Less quota for clear orders; the model that suits it for a large one | Not known for clear orders. Each is off until the owner turns it on; no look gets weaker |
+| C | The work follows the order and how it goes: it starts at medium effort, gets more when it comes back, and another model last. Clear work may start with a lighter model, large work with a stronger one, or is split | Strength where it is needed and not before | More effort can only help. A lighter model is not known. Other models are off until the owner turns them on; no look gets weaker |
 
 **The first look gets no model of its own.** That is a step less than the item asks for, and the reasons are under "Not taken". **A model for each step mainly saves quota, and only A surely saves time.**
 
@@ -91,21 +91,40 @@ Measured: the 12 orders on this server, 2026-12-19 to 2026-12-28, all with Claud
 
 The first look's adapter, its trial (`acceptStandingOf`) and the early trials (`tryEvaluators`) stay as they are, because the first look does.
 
-**No setting for how hard a model thinks.** Item 15 names it. The article gives a default for each model, which Claude Code and Codex are left to use already (the model API always asks for `high`), and an order of steps when a result is not good enough: let the model check its own work, raise the effort by one, then take the next model up. The first is there since 0.6.0. The second look raises the effort where there is no model above. For a judge, more effort alone found nothing more (2 of 44 against 2 of 44, 2026-12-23). An owner cannot weigh such a setting, so the service uses effort where a rule says so and asks nobody.
+**No setting for how hard a model thinks.** Item 15 names it. An owner cannot weigh such a setting, so the service raises the effort of the work by itself (part C, "More effort first") and asks nobody. The calls of the planning and the looks keep the effort they have today: for a judge, more effort alone found nothing more (2 of 44 against 2 of 44, 2026-12-23).
 
 **What an owner could do with it.** Planning with Opus and the work with Sonnet. It has not been tried on real orders, so the page recommends nothing. The article calls that pair the reverse of its own advice, which keeps code edits on the main model, and says to measure it before making it a default.
 
-## C. The work's model follows the order
+## C. The work follows the order
 
 **Both sources choose the model by the kind of work,** not by the step alone, and an order is where Vigivela knows the kind. A model fixed for a project is too strong for its small orders or too weak for its hard ones, and an owner who does not read code cannot say which an order is.
 
 **Off until the owner turns it on**, per project: "Clear orders may be worked by a lighter model" (`--lighter-work`). With that alone the usual model is the most the work gets. The sources do not wholly agree here: the article recommends Sonnet for well-scoped everyday work, such as a feature built against a spec, but where a stronger model leads it says to keep code edits with that one. That is one more reason for "off".
 
+**More effort first, another model last.** The user, 2026-12-30: an order that is usual or in doubt starts at medium effort, the effort is raised step by step as the order goes, and only then the model is changed; a simple and clear one goes to a lighter model at once. That is the article's order too: a check of its own work (there since 0.6.0), one level more effort, then the next model up, at a lower effort than the smaller one had. And it is the skill's ceiling: not above `high`, since past it one more level can cost as much as the next model.
+
+| The order | First attempt | After it came back once | After it came back again |
+|---|---|---|---|
+| Usual | The usual model, `medium` | The usual model, `high` | The stronger model, `medium`, with `--stronger-work`; else as before |
+| Clear, with `--lighter-work` | The lighter model, `medium` | The usual model, `medium` | On as a usual order from there |
+| Large, with `--stronger-work` | The stronger model, `medium` | The stronger model, `high` | As before |
+
+Without its switch a clear or a large order is worked as a usual one.
+
+- **It fits what an order has:** three attempts and three rounds of review are the three steps of a usual order. No limit is raised.
+- **What moves it up is work that came back:** a failed review, or a person who sent the result back. A question, a changed agreement, a restart, a limit, an outage and an error leave it where it is: none of them says that the model thought too little.
+- **It is worked out from the record and kept nowhere else.** Each attempt keeps the model and the effort it was asked with (`attempts` gets the column `effort`, which `role_calls` has). The next attempt takes those of the last one at the work, and one step more if that one's result came back. It never goes down within an order, also not after a changed agreement or a person's retry.
+- **The stop for "no progress" waits for the last step.** Two reviews in a row that fail the same points stop the work today (`reviewStop`), because more of the same is waste. Where a stronger model is still to come, it is not more of the same: that step is taken first. This can only happen with `--stronger-work`; without it the stop comes where it comes today. The cap of rounds stays, and the resolver is asked where it is asked today.
+- **`medium` is asked by name.** For Claude Code nothing changes in the first attempt: it is the default of the models of today. The model API asks for `high` in every call and would start the work at `medium`, which is the default of Opus and Sonnet 5.6 there too; its other calls stay. A model that does not have a level is left at its own, and the step is passed over.
+- **The second look stays as it is.** Where it is the work's own model with more effort, it is at `high`, also when the work was: not weaker, as agreed on 2026-12-23, and above it lies the ceiling. The rule on weaker looks (under "Large orders") goes by the model and not by the effort.
+- **What it costs:** by the article's figure for Opus 5.5, `medium` costs about 70% of `high`, so a later attempt goes from 0.94 to about 1.35 USD, against 3.83 for one more round.
+- **How often it would act:** of 11 orders with a review, 5 passed at the first, 4 after one failed review, and 2 had no review without a failure. No review failed the very points of the one before (`measure/returns.py`). So the second step matters and the third is rare.
+
 **The draft says of what kind the work is, with its reason.** The words are the skill's tiers:
 
 | Kind | What it is | Worked by |
 |---|---|---|
-| Clear | An addition or a repair inside something that exists, the cause known, what is to be done agreed, and how one sees that it is done | One tier below the usual model: Sonnet where it is Opus, Terra where it is Sol |
+| Clear | An addition or a repair inside something that exists, the cause known, what is to be done agreed, and how one sees that it is done | One tier below the usual model at first: Sonnet where it is Opus, Terra where it is Sol |
 | Usual | Everything else, and whatever is in doubt | The usual model |
 | Large | A major refactor, a migration, a new architecture | One tier above the usual model: Fable where it is Opus, Astra where it is Sol; or split into smaller orders. See "Large orders" |
 
@@ -120,14 +139,14 @@ The first look's adapter, its trial (`acceptStandingOf`) and the early trials (`
 
 - **The owner is told where it costs nothing yet: before the order is placed.** The coding agent that writes orders by `vigivela skill` shows them to its user first. The skill tells it to say so when an order is large, to offer to write it as several that depend on each other (a series), and to say which model works it if it stays one.
 - **An order that arrives large all the same does not stop for it.** The draft names the kind and, in its reason, how the order could be split; the stronger model does the work; `status`, the page and the report say so. Where a person approves the start they read it there, and may split instead. Asking in every case would stop orders that run by themselves.
-- **A switch of its own, off until the owner turns it on:** "Large orders may be worked by a stronger model" (`--stronger-work`). It is their word for the price: Fable costs twice what Opus does for all but what is read from the cache. On a subscription it can also bill beyond the plan, and Vigivela cannot tell when that happens (`USAGE_CREDITS_NOTE`), so the command and the page say this first and name where the credits are turned off. While it is off, the reminder says that the usual model works the order. It is apart from `--lighter-work`, because whoever wants to save quota has not agreed to spend more.
+- **A switch of its own, off until the owner turns it on** (agreed by the user on 2026-12-30): "Large orders, and orders that came back twice, may be worked by a stronger model" (`--stronger-work`). It is their word for the price: Fable costs twice what Opus does for all but what is read from the cache. On a subscription it can also bill beyond the plan, and Vigivela cannot tell when that happens (`USAGE_CREDITS_NOTE`), so the command and the page say this first and name where the credits are turned off. While it is off, the reminder says that the usual model works the order. It is apart from `--lighter-work`, because whoever wants to save quota has not agreed to spend more.
 - **The switch lifts the guard on Fable for the work, and for nothing else.** On a subscription the table of models gives no tier above Opus without the owner's word (`mayFable`, `claudeTable`). The switch is that word, so the work's model is looked up with it. The models of the looks are looked up as before.
-- **It works every attempt of the order.** Where there is no tier above, the usual model does. Where the model is not to be had, the usual model does from then on: the refused call uses no attempt, and the order goes on without the `resume` gate, since nothing failed and the usual model is what the owner agreed to. This goes by the event below. A refusal that asks for usage credits (`credits_required`) counts as not to be had for a stronger model and for the planning's, whatever words come with it; today it is a used-up quota that waits for a person.
+- **It works every attempt of a large order,** and those of another from the last step on. Where there is no tier above, the usual model does. Where the model is not to be had, the usual model does from then on: the refused call uses no attempt, and the order goes on without the `resume` gate, since nothing failed and the usual model is what the owner agreed to. This goes by the event below. A refusal that asks for usage credits (`credits_required`) counts as not to be had for a stronger model and for the planning's, whatever words come with it; today it is a used-up quota that waits for a person.
 - **The second look is as strong as the work without a new rule:** the list of rule 3 has the stronger model in it, so the look is that model with more effort (`measure/looks.ts`).
 - **The first look is weaker than the work here,** since it is the usual model's. So one rule is new: **a look by a model weaker than the work accepts nothing by itself.** "The work" is the strongest model that any attempt at the work reported, since the files hold what each of them wrote; the draft's does not count. Where the second look comes to nothing, or where a project has one look only, a person decides, and in `shadow` the conclusion on record says so too. Where the second look leaves a point unsettled that the first passed, that point is delivered as not confirmed; today the first look's pass stands (`afterBothLooks`). Else a result by Fable could be delivered on the word of Opus alone. The rule holds as well where the owner went down with `model` during an order, which is the one case in which something changes for a project that sets nothing.
 - **Not measured:** none of the 12 orders was called large, since no draft says it yet.
 
-**The lighter model gets one try. When it fails, the usual model does the work from then on.** What ends the try is a closed list:
+**The lighter model gets one try. When it fails, the usual model takes over, at `medium`, and the order goes on as a usual one.** What ends the try is a closed list:
 
 | What ends the try | What happens today | Then |
 |---|---|---|
@@ -137,12 +156,12 @@ The first look's adapter, its trial (`acceptStandingOf`) and the early trials (`
 | The model is not to be had, or its own share of the plan is used up (`notOffered`, whatever reason comes with it) | Nothing of the kind for work | The next attempt, by the usual model, with the `resume` gate or without |
 
 - **The switch gives the service no right to go on that it does not have.** It retries after an error only where the rules give it the `resume` gate and a wall is in force (`resumeBarred`), and never after refused writes. Where it may, the order goes back to the work in the transaction that records the answer, instead of being blocked.
-- **The end is an event of the order** (`other_model_ended`, with the attempt, its model and the reason), written in that transaction, before the attempts that are left are counted. It is the same event for a stronger model that is not to be had. An attempt is asked of another model than the usual one only where the kind and the switch say so and the order has no such event. So the end holds across a restart, a changed agreement and a person's retry, and it can come once an order.
+- **The end is an event of the order** (`other_model_ended`, with the attempt, its model and the reason), written in that transaction, before the attempts that are left are counted. It is the same event for a stronger model that is not to be had, and it says which of the two has ended: an order whose lighter try is over can still come to the stronger model at its last step. An attempt is asked of the one or the other only where the table above and the switch say so and the order has no such event for it. So the end holds across a restart, a changed agreement and a person's retry, and it can come once an order.
 - **Everything else leaves the try open and goes as today,** with the lighter model again afterwards: a question, a proposed change, a condition of the agreement to stop that is met, a restart, the limit of the whole subscription, an outage that is tried again, a login, a payer, a program or a wall that stands in the way, a call that never began, a stop by a person.
 
 **The lighter model's try is on top of what an order has today.** An order has three attempts, a cap of review rounds, and a stop where two reviews in a row fail the same points (`reviewStop`). Counted there, a lighter model's failure would bring an order to its owner sooner than now. So the attempt that the event names is not counted (`countAttempts`), and its review is left out where the rounds are counted and where two reviews are compared (`reviewStop`, `extendBudget`). The review stays on record, is shown, and its findings go to the usual model as any do.
 
-**One try and not two** departs from the skill, which first lets the same worker try again with more effort. There a second try costs a verifier's run. Here it costs two looks. Measured, as a mean of the calls that report a count:
+**One try and not two** departs from the skill, which first lets the same worker try again with more effort. There a second try costs a verifier's run. Here it costs two looks, and the usual model has steps of its own to come. Measured, as a mean of the calls that report a count:
 
 | At list prices | USD |
 |---|---|
@@ -155,7 +174,7 @@ The first look's adapter, its trial (`acceptStandingOf`) and the early trials (`
 
 **The looks do not get lighter with the work.** The first is made by the usual model, and rule 3 keeps the second. With a lighter model at work they are the very looks of today, for every agent and way of paying (`measure/looks.ts`).
 
-**What the owner sees.** The order's page and `status` name the kind, the reason and the model. `vigivela numbers` tells the orders worked by each model apart: how many passed at the first review, attempts, faults told later, tokens. The article keeps two models only where they beat each one alone, and this is where that shows. With few orders it is a hint and no proof, and the page says from how many it comes.
+**What the owner sees.** The order's page and `status` name the kind, the reason, the model and, once it was raised, that it thinks harder. `vigivela numbers` tells the orders worked by each model apart: how many passed at the first review, how many with more effort and how many with a stronger model, attempts, faults told later, tokens. The article keeps two models only where they beat each one alone, and this is where that shows. With few orders it is a hint and no proof, and the page says from how many it comes.
 
 **What is not known:** whether faults of a lighter model's work pass both looks more often, and how many tokens it uses for an order. The numbers above are of rounds and not of that. It is the reason for the switch, and for naming the model on every order.
 
@@ -176,8 +195,9 @@ It can come back if quota becomes the pressing matter. Then the measurement come
 |---|---|---|
 | 1 | A: both looks at once | A drill with the scripted executor in which each look waits for the other to have begun: it ends only if both run together. Unit tests: commands take turns; a look that waits for the other's commands past the limit of one call still ends well, for each agent; an order with a token limit keeps the order; a cancel stops both; a limit met by one look while the other answers, and by both, which counts as one try with the later time; a hold met by either look; a look refused as `login` renews and is asked again; `status` takes the older call |
 | 2 | B: `planningModel` from the command line to the call, and on the settings page in both languages | A drill in which each step's call names the model it was asked with. Unit tests for rules 1 to 4, rule 3 for each agent. The browser walk of `test/integration/dashboard.test.ts` goes through the row |
-| 3 | C, clear orders: the kind in the draft, the lighter model, the way back to the usual one, the numbers by model | A drill: an order of clear work begins with the lighter model, is sent back and goes on with the usual model, has its three attempts still, and both looks are those of today. Unit tests: each reason for which clear does not count; each row of the closed list, with and without the right to retry, and that it uses no attempt and no round; each thing that leaves the try open; a restart and a person's retry after the end |
-| 4 | C, large orders: the stronger model, the reminder in the skill, `status`, the page and the report | A drill: a large order is worked by the stronger model with the switch on and by the usual one with it off, and says so both times. Unit tests: no tier above; a model that is not to be had; a refusal that asks for credits; the switch on a subscription, where the table gives no tier above without it; a second look that comes to nothing, and a project with one look, bring a person; a point that only the weaker look passed is not confirmed |
+| 3 | C, more effort first: the effort of each attempt, asked and on record, for the three agents | A drill: an order comes back once and its next attempt is asked at `high`. Unit tests: each thing that moves it up and each that leaves it; it never goes down; a model without the level; what each agent is asked with |
+| 4 | C, clear orders: the kind in the draft, the lighter model, the way back to the usual one, the numbers by model | A drill: an order of clear work begins with the lighter model, is sent back and goes on with the usual model, has its three attempts still, and both looks are those of today. Unit tests: each reason for which clear does not count; each row of the closed list, with and without the right to retry, and that it uses no attempt and no round; each thing that leaves the try open; a restart and a person's retry after the end |
+| 5 | C, the stronger model: large orders, the last step of the others, `no_progress` after it, the reminder in the skill, `status`, the page and the report | A drill: a large order is worked by the stronger model with the switch on and by the usual one with it off, and says so both times. Unit tests: no tier above; a model that is not to be had; a refusal that asks for credits; the switch on a subscription, where the table gives no tier above without it; a second look that comes to nothing, and a project with one look, bring a person; a point that only the weaker look passed is not confirmed; an order that came back twice, also with the same points, goes to the stronger model with the switch and stops as today without it; a lighter try that ended does not close the last step |
 
 One chain. Who builds it is settled with the `dispatch` skill when the design is agreed; a fresh verifier checks it.
 
@@ -191,6 +211,6 @@ One chain. Who builds it is settled with the `dispatch` skill when the design is
 2. B: the planning gets a model of its own, the first look does not, and there is no setting for how hard a model thinks. *Recommended: yes.*
 3. C as a switch that is off, with one try for the lighter model instead of a second one with more effort as in the `dispatch` skill. *Recommended: yes.*
 
-All three agreed on 2026-12-30. Added by the user the same day: large orders go to a stronger model or are split, and the owner is told.
+All three agreed on 2026-12-30. Added by the user the same day: large orders go to a stronger model or are split, and the owner is told; the switch for it is off; work that comes back gets more effort first and another model last.
 
 When agreed, the sentences for `docs/vigivela-implementation-spec.md` are drafted and shown before they are entered.

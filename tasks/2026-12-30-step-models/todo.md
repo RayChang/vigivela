@@ -15,7 +15,8 @@ Asked for by the user on 2026-12-30 ("開始設計各步驟用不同模型"). Th
 - [x] The measurement of part D: dropped with the lighter first look, after `/cove`
 - [x] Sentences for the specification drafted in `spec-draft.md`; each sentence they replace is once in the specification of `develop` and of `feature/worker-makes-files` (`measure/check_draft.py`)
 - [x] Changed at the user's word the same day: a large order is worked by a stronger model or split, and the owner is told ("大型：重構、搬遷、新架構 這類的任務就提醒會用更強的模型去做或拆成小訂單"). How it was read: told before placing, no stop, a switch of its own because of the price
-- [ ] The user's word on them; then they are entered slice by slice with the code
+- [x] The user's word on them, 2026-12-30 ("可以，預設關閉，規格書照這份草稿"), with one thing added: work starts at medium effort, gets more as the order goes, and another model last
+- [ ] Enter them slice by slice with the code
 - [ ] Build, after `feature/worker-makes-files` is on `develop`
 
 ## Acceptance of the design

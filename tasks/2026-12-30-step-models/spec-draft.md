@@ -16,23 +16,25 @@ They are entered slice by slice with the code that makes them true, so that the 
 
 **Which model the second look follows from.** Where the policy names none, it is counted from the strongest model among those that the order's attempts reported. The draft's is left out where the planning has a model of its own. The usual model is added where a lighter one did work, so that a lighter model at work never makes a look weaker.
 
-**The work's model may follow the order.** The owner turns this on for a project, with one switch for each direction: a lighter model for clear orders (`--lighter-work`) and a stronger one for large orders (`--stronger-work`), or both on the page. Both are off until then. Each draft says of what kind the work is, with a reason (`workKind`):
+**More effort first, another model last.** Work begins at medium effort. When it comes back, by a failed review or from a person, the next attempt is asked to think harder (`high`, and never above). When it comes back again it goes to the model one tier above the usual one, at medium effort, where the owner allows it (`--stronger-work`); else it stays as it was. Nothing else moves it, and it never goes down within an order. Each attempt keeps the model and the effort it was asked with. A level that a model does not have is passed over.
+
+**The work's model may follow the order.** The owner turns this on for a project, with one switch for each direction: a lighter model for clear orders (`--lighter-work`), and a stronger one for large orders and for orders that came back twice (`--stronger-work`). Both are on the page too, and both are off until then. Each draft says of what kind the work is, with a reason (`workKind`):
 
 | Kind | What it is | Worked by |
 |---|---|---|
-| `clear` | An addition or a repair inside something that exists, with a known cause, an agreed outcome and a named criterion that shows that it holds | With the switch, the model one tier below the usual one |
+| `clear` | An addition or a repair inside something that exists, with a known cause, an agreed outcome and a named criterion that shows that it holds | With the switch, the model one tier below the usual one at first |
 | `usual` | Everything else, whatever is in doubt, and a draft that names no kind | The usual model |
 | `large` | A major refactor, a migration, a new architecture | With the switch, the model one tier above the usual one |
 
 The evaluator that reviews the draft may object to the kind, and whoever approves the draft reads it. The usual model works a `clear` order all the same where the named criterion is not settled by an accepted check that runs a command, where the order changes something a check rests on, where its tokens are limited, or where the usual model is not known or has no tier below it that may work. The agent's smallest tier (Haiku, Luna) never does the work.
 
-**Large orders.** The owner is told that an order is large, and that it can be split into a series of smaller ones: by the coding agent that writes orders with `vigivela skill`, before it is placed, and by the draft, whose reason says how. The order does not stop for this. With the switch the stronger model makes every attempt; without it, or where there is no tier above, the usual one does. Where the stronger model is not to be had, which a refusal that asks for usage credits is too, the usual one does the work from then on; the refused call uses no attempt, and the order goes on without the `resume` gate. Which model worked stands in what is told. Before the switch is saved for a project that a subscription pays for with Claude Code, the command and the page say that Fable can be billed beyond the plan and that Vigivela cannot tell when. A look by a model weaker than the strongest that worked on the order accepts nothing by itself: where the second look comes to nothing, or only one is made, a person decides, and a point that only the weaker look passed is delivered as not confirmed.
+**Large orders.** The owner is told that an order is large, and that it can be split into a series of smaller ones: by the coding agent that writes orders with `vigivela skill`, before it is placed, and by the draft, whose reason says how. The order does not stop for this. With the switch the stronger model makes every attempt; without it, or where there is no tier above, the order is worked as a usual one. Where the stronger model is not to be had, which a refusal that asks for usage credits is too, the usual one does the work from then on; the refused call uses no attempt, and the order goes on without the `resume` gate. Which model worked stands in what is told. Before the switch is saved for a project that a subscription pays for with Claude Code, the command and the page say that Fable can be billed beyond the plan and that Vigivela cannot tell when. A look by a model weaker than the strongest that worked on the order accepts nothing by itself: where the second look comes to nothing, or only one is made, a person decides, and a point that only the weaker look passed is delivered as not confirmed.
 
-**One try.** The lighter model has one try at an order. The try ends when its review fails, when a person sends its result back, when its call ends in an error that is not tried again (a time limit, an answer that cannot be used), when the service ends the call for refused writes, or when the model is not to be had. From then on the usual model does the work, whatever happens to the order. The end is an event of the order (`other_model_ended`, with the attempt, its model and the reason), as it is for a stronger model that is not to be had. That attempt is not counted against the agreement, and its review counts for no cap: not as a round, and not when two reviews are compared. Everything else leaves the try open: a question, a proposed change, a condition of the agreement to stop, a restart, the limit of a subscription, an outage that is tried again, a login or a payer in the way, a call that never began, and a person's stop.
+**One try.** The lighter model has one try at an order. The try ends when its review fails, when a person sends its result back, when its call ends in an error that is not tried again (a time limit, an answer that cannot be used), when the service ends the call for refused writes, or when the model is not to be had. The usual model then takes over at medium effort, and the order goes on as a usual one; the lighter model is not asked again. The end is an event of the order (`other_model_ended`, with the attempt, its model and the reason), as it is for a stronger model that is not to be had; the one does not close the way to the other. That attempt is not counted against the agreement, and its review counts for no cap: not as a round, and not when two reviews are compared. Everything else leaves the try open: a question, a proposed change, a condition of the agreement to stop, a restart, the limit of a subscription, an outage that is tried again, a login or a payer in the way, a call that never began, and a person's stop.
 
 The switches give the service no right that the rules do not give it. After an error at its work it goes on by itself only where the `resume` gate is `auto` and a wall is in force, and after refused writes a person decides, as without them.
 
-**What is told.** The order's page, `vigivela status` and the report name the kind, its reason and the model that worked. `vigivela numbers` tells the orders of each model apart.
+**What is told.** The order's page, `vigivela status` and the report name the kind, its reason, the model that worked and whether its effort was raised. `vigivela numbers` tells the orders of each model apart.
 
 ## Changed sentences
 
@@ -70,7 +72,7 @@ Each `-` line is in the document today; the `+` line takes its place.
 
 ```diff
 - A choice records what the owner agreed to: the billing source they saw, the model, for the model API the reference of its key,
-+ A choice records what the owner agreed to: the billing source they saw, the model, optionally one for the planning, whether clear orders may be worked by a lighter one and large orders by a stronger one, for the model API the reference of its key,
++ A choice records what the owner agreed to: the billing source they saw, the model, optionally one for the planning, whether clear orders may be worked by a lighter one, and large orders and those that came back twice by a stronger one, for the model API the reference of its key,
 ```
 
 6. Unavailable executors (Execution and recovery)
@@ -91,7 +93,7 @@ Each `-` line is in the document today; the `+` line takes its place.
 
 ```diff
 - The counters belong to the order.
-+ The review that ended a lighter model's try is left out of both. The counters belong to the order.
++ Where a stronger model is still to come (`--stronger-work`), the order goes to it instead of stopping for `no_progress`. The review that ended a lighter model's try is left out of both. The counters belong to the order.
 ```
 
 9. The retry by the service (Autonomous delivery)
