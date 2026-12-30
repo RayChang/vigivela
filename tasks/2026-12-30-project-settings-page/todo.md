@@ -27,10 +27,10 @@ The page that adds a project says "All of it can be changed later", and there is
 - [x] Looked at in a real browser: both languages, light and dark, a phone's width, a low window; a project with a remote, one straight into the folder, one with its own rules file, one whose folder is gone, a service without a wall
 - [x] A fresh `dispatch-verifier`: two rounds with findings, all fixed, the third PASS (see Verifier below)
 - [x] `bun run typecheck`, `bun run build`, `bun run test` on Linux
-- [ ] The same on the Mac before the merge; the entry of `test/unit/web-settings.test.ts` for the Mac in `test/budget.json` is a guess until then
+- [x] The same on the Mac before the merge
 - [x] README
 - [x] The sentence for the specification, on the user's word of 2026-12-30
-- [ ] The release as 0.8.3, on the same word ("這個變更可以先更新上去嗎？"): develop, main, tag, both machines
+- [x] The release as 0.8.3, on the same word ("這個變更可以先更新上去嗎？"): develop, main, tag, both machines
 
 ## Acceptance
 
@@ -99,6 +99,8 @@ Also: a read that fails after a save no longer leaves the old values in sight as
 - Checkpointer conformance → the same results as MemorySaver.
 - By hand in a real browser, on made-up projects: saving documents, the page's command, attempts, minutes and "on its own" and comparing with `config`, `policy` and `init --preview`; a refused document; undo; the main line of a project with a remote; results taken out of the folder; a file of its own rules; checks found and tried; a deleted checks file; a remote that moved; the second request refused and the read after it failing; a gone folder; no wall; a phone's width.
 
-Pending:
+On the Mac, the whole of 0.8.3 (`3ecba95`), Bun 1.4.5:
 
-- The whole suite on the Mac, before the merge: `caffeinate -is bun run test`. The Mac's entry for `test/unit/web-settings.test.ts` in `test/budget.json` is a guess until then.
+- `bun run typecheck` → exit 0. `caffeinate -is bun run test` → exit 0: 1805 pass, 50 skip, 0 fail, 127.32 s of 156.3 s. Two files were over their own ceilings in the run and within them alone.
+
+Not tried: a change of settings while a real order is at work. What the page says of open orders comes from the specification and the code.
