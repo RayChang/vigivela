@@ -4,6 +4,10 @@
 
 ---
 
+## [2026-12-30] capture | What building the open room of a project's command taught
+- Pages updated: [[lessons/mac-wall]] (five entries: a pattern for services, a server and the local network, `netstat` from a compiled program, the length of the rules, a test and the owner's clipboard), [[lessons/checks-behind-the-wall]] (three: sockets in what is shown, logins by other variables, a saving that hid a flaky check)
+- Decisions: [[decisions/sandbox-runtime-wall]] (a project's command has a room of its own), [[decisions/command-checks]] (a command that fails is run once more; the rule of one run is outdated)
+
 ## [2026-12-30] verify | Drift audit: the whole wiki against the code at 0.8.2
 - Scope: every decision, contract, delivery, integration, product and lesson page. Skipped: `summaries/` (they follow the raw sources).
 - Drifts fixed, each with what it was and is on its page: autonomous-delivery (stages 4 and 5 are built; the default wall), sandbox-runtime-wall and claude-code-executor (the login is renewed; checks by name), model-api-executor (`run_check`), judging-roles (what changes where nobody is asked), engine-and-acceptance, command-checks, acceptance-hardening, runtime-and-service (protocol 2), sqlite-record, machine-setup, key-stores, order-and-report, order-lifecycle, task-acceptance, product-scope, execution-routes; and the tripwires of twelve lesson pages (renamed tests, a rule on attempts that no longer holds).

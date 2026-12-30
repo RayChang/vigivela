@@ -5,7 +5,7 @@ category: lessons
 tags: [lessons, wall, macos, testing]
 aliases: ["Mac round lessons", "sandbox-exec lessons"]
 status: seedling
-sources: [tasks/2026-12-14-mac-wall-engine/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-23-release-0.2.3/experiments/results.md]
+sources: [tasks/2026-12-14-mac-wall-engine/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-23-release-0.2.3/experiments/results.md, tasks/2026-12-30-worker-makes-files/design.md]
 created: 2026-12-14
 updated: 2026-12-30
 ---
@@ -139,6 +139,36 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** When Claude Code's login is refused, the adapter's message (`src/executor/claude-code.ts`, the 401 branch) tells the owner that a login that ran out is renewed by using `claude` once as the service's user. On Linux the login is a file in any case. On a Mac Claude Code's documentation says that once the keychain is writable again it moves the credentials back the next time it writes one: a renewal outside the wall may end the file, and the walled agent then finds no login at all. On the first day a start outside the wall rewrote the file and it stayed a file; why is not known.
 - **Signal.** The message of the next-day run, read against that documentation, when the session on the Mac proposed renewing outside the wall as a way forward.
 - **Tripwire.** Advice in a message that differs by system is written and tested per system. Here the advice no longer differs: since Vigivela has a login of its own, the message names `vigivela login` on both systems, and `test/unit/claude-code.test.ts` holds it to those words.
+
+## A rule that names services by a pattern let every service through
+
+- **Failure mode.** To open a few services of the system to a browser, a trial allowed `mach-lookup` with `global-name-regex`. The rule let *every* service through, whatever the pattern said.
+- **Signal.** The harmful command of the test reached the clipboard and another application, whose services the pattern does not match.
+- **Tripwire.** Services are named with `global-name-prefix` or `global-name` only. `test/unit/command-room.test.ts`, "a harmful command of a project reaches nothing of the owner's", asks for each of the services that must stay closed.
+
+## A server behind the wall can be reached from the local network
+
+- **Failure mode.** The room of a project's command lets it start servers on this machine. One that listens on every address answers the local network too. The system asks the sandbox once, at `listen()`, and names no other side; a rule about who connects either refuses every such server or lets nobody in.
+- **Signal.** A connection from another machine, tried because the rule looked too good.
+- **Tripwire.** None in the rules: it is a limit, written into the design and into the proposed wording of the specification. Try what a rule about the network keeps out from another machine, not from the same one.
+
+## `netstat` tells a compiled program nothing, and no error
+
+- **Failure mode.** The ports in use were read from `netstat`. Started by a program that was compiled with Bun, as the released `vigivela` is, it lists no TCP or UDP port and ends with 0. From the source everything worked.
+- **Signal.** The drills with the built program: the wall refused to start a command because it could not read the ports in use. It refuses an empty list; had it taken it, every port would have been open.
+- **Tripwire.** `freePorts` (`src/engine/command-room.ts`) takes each port for a moment instead of asking. What a system tool answers is tried from the built program too.
+
+## The rules of a sandbox filled half the room for arguments
+
+- **Failure mode.** The profile travelled as an argument. With a rule for every port it had 517 KB, and all arguments of a process share 1 MB. `ps`, which prints them, failed in a test that has nothing to do with the wall.
+- **Signal.** The whole suite on a Mac; no test of the wall itself failed.
+- **Tripwire.** The profile is a file, and `test/unit/command-room.test.ts` holds the arguments below 50,000 characters.
+
+## A test wrote into the owner's real clipboard
+
+- **Failure mode.** The harmful command of a test tried to write a word into the clipboard. The rule that should have refused it was wrong (the pattern above), so on a Mac in use the owner's own clipboard was overwritten, and what it held was lost.
+- **Signal.** The test said that the clipboard was reached; a look at whether the real one held the test's word showed that it did.
+- **Tripwire.** `test/helpers/command-room.ts` only asks whether the service can be reached and sends it nothing. A test of a wall is written for the day the wall is open: it changes nothing that belongs to the person at the machine (clipboard, keychain, settings, running programs), not even to put it back.
 
 ## See Also
 - [[decisions/sandbox-runtime-wall]]

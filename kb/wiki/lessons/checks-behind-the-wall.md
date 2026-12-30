@@ -4,7 +4,7 @@ summary: Pitfalls found where a project's checks are found, tried and told of be
 category: lessons
 tags: [lessons, verification, wall, macos]
 status: seedling
-sources: [tasks/2026-12-28-order-small-faults/todo.md, tasks/2026-12-28-real-order-followups/todo.md, tasks/2026-12-29-find-project-checks/todo.md]
+sources: [tasks/2026-12-28-order-small-faults/todo.md, tasks/2026-12-28-real-order-followups/todo.md, tasks/2026-12-29-find-project-checks/todo.md, tasks/2026-12-30-worker-makes-files/design.md]
 created: 2026-12-30
 updated: 2026-12-30
 ---
@@ -48,6 +48,24 @@ Each entry gives the failure mode, the signal that caught it, and the tripwire a
 - **Failure mode.** In `bun run test` the word `test` names a script. An order that delivers a directory `test` was told that it changes what the check rests on.
 - **Signal.** A trial over the checks of real projects.
 - **Tripwire.** `src/project/run-by-name.ts` knows which word names a script or a target; such a word is no path.
+
+## A read-only directory does not keep a command from who listens in it
+
+- **Failure mode.** On Linux the room of a project's command allows socket files, since databases use them. A comment said that the host's are not shown. They are, in any directory the wall shows: read-only stops a write and not a connection. With Nix that is a way to the network.
+- **Signal.** A reader who had not written the code tried it with the real filter.
+- **Tripwire.** `socketsBelow` (`src/engine/wall.ts`) covers those that programs listen on when a command starts; the harmful command in `test/unit/command-room.test.ts` tries a socket in a directory of tools and one in the project. A sentence in a comment about what is closed needs a test that fails when it is open.
+
+## Logins were looked for with other variables than the tools
+
+- **Failure mode.** `setup` proposes the owner's directories by the variables of their terminal (`CARGO_HOME` and others); the service hid the logins in them by the variables of its own start. Started from another shell, it showed the login of a directory with a name of its own.
+- **Signal.** The same reader.
+- **Tripwire.** `toolLogins` (`src/engine/tool-dirs.ts`) also looks in every directory the owner has listed; `test/unit/tool-dirs.test.ts`, "the logins that lie among the tools are named, also those that are not there yet".
+
+## A way to save time took a check that fails now and then for a good one
+
+- **Failure mode.** A check that needs no random port starts without their list, which takes a Mac 5 s. When it failed, it was run with them and only that run counted. A check that fails now and then so passed as sound.
+- **Signal.** The same reader.
+- **Tripwire.** `nextRun` and `fairRuns` (`src/engine/tests-here.ts`): a third run tells the two apart; `test/unit/tests-here.test.ts`, "a check that passed without the ports starts without them; a failure then is no evidence, and one with them is", goes through every course.
 
 ## See Also
 

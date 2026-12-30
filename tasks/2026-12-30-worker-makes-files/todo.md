@@ -5,8 +5,51 @@ Design: `design.md`. Trials: `trials/results.md`. Branch `feature/worker-makes-f
 - [x] The intent, agreed by the user (2026-12-30)
 - [x] Trials behind the wall on Linux and on the Mac
 - [x] The design, read against the code by someone who did not write it
+- [x] Trial on a Mac with four kinds of rules opened, by the user's word (`trials/parity-on-a-mac.md`)
+- [x] Trial that starts from "allowed unless it does harm" (the runtime's 0.0.84), by the user's word
+- [x] The design rewritten on that ground (Part P)
+- [x] The code of slices 1 and 2 read against the design by someone who did not write it: five findings, all put right
+- [ ] The user's word on the openings of P8
 - [ ] The user's word on the design and on "on by default"
-- [ ] Slices 1 to 5 (see the design, "Order of work")
+- [x] The user's word on building slices 1 and 2 on this branch
+- [ ] Slice 1, the ground
+  - [x] The open room of a project's command on a Mac and on Linux (`src/engine/command-room.ts`), with a harmful script and an ordinary one as tests
+  - [x] Closed in both rooms on a Mac: other programs' list, arguments and open files
+  - [x] A command that needs no random port starts without the 5 s
+  - [x] Tools in the home directory (P3): found, asked about once, their logins hidden, a copy for those that write into themselves (on a Mac)
+  - [x] Languages, a browser and both agents' programs behind the finished rules (Results)
+  - [ ] Gradle, Dart and Flutter on Linux: their directory is read-only there (P3)
+- [x] Slice 2, no false green
+  - [x] What came of trying the checks is kept; `doctor`, the report, the request, the page and the sentence that offers a result say when tests did not run
+  - [x] A pass without a test, and a check that fails now and then, are no result
+  - [x] The wording for the specification (`spec-wording.md`)
+  - [x] The user's word on it (2026-12-30); it is in the specification
+- [ ] Slices 3 to 6 (see the design, "Order of work")
+
+## Results (2026-12-30, slices 1 and 2; nothing of it is merged)
+
+**The whole suite.** Linux: 1853 pass, 26 skipped, 0 fail, 340 s, within the time budget. Mac: 1829 pass, 50 skipped, 0 fail, 129 s, the whole run within its budget. Four files (`drill-order-branch`, `drill-order-request`, `drill-series`, `repository`) and one test of `drill-find-checks` are over their own ceilings there, so `bun run test` ends red on that Mac. The code before this change (`f43cae6`), run the same way on the same day, is over at the same five, by the same seconds. Their ceilings are left as they are.
+
+**Languages, on a Mac, by the product's own wall and finder of tools, with the final rules.** Each is a small sample project.
+
+| Passed | Did not |
+|---|---|
+| Go, Rust, Dart, Flutter, Kotlin with Gradle, Python (two), Ruby, Node, Deno, pnpm, Bun | C with a path in `/tmp` written into it, uv, Swift: they wait for the user's word on P8 |
+| Expo: unit test, web, iOS and Android bundles, a page in a browser without a window | |
+
+Not tried: a simulator or emulator, Xcode, a database, Java with Maven, and the languages on Linux beyond the tests of the suite.
+
+**Agents.** Claude Code and Codex start behind the new wall on both machines. Only their version was asked; no order was worked by a real agent with it.
+
+**What a reader who had not written it found** is in the design ("Found by a reader"); the lessons are in the knowledge base (`mac-wall`, `checks-behind-the-wall`).
+
+**Known and left.**
+
+- A server that a command starts on every address can be reached from the local network on a Mac whose firewall is off.
+- Shared memory stays open in the open room on a Mac.
+- On Linux a socket file that another program makes while a command runs is not covered.
+- Gradle, Dart and Flutter that lie in the owner's home write into themselves, which Linux does not allow them yet.
+- A worker's own run of a check (`run_check`) that fails without the ports and passes with them is told as passed; the review tells the two apart.
 
 ## Working notes
 

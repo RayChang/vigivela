@@ -48,6 +48,8 @@ On 2026-12-12 the user decided six questions (D1–D6 in `tasks/2026-12-12-accep
 
 **Why:** rerunning until green turns an intermittent failure into a pass and hides the defect or the unreliable check.
 
+> **Status: Outdated** (2026-12-30) — was: one run per review, two only for a check marked `unstable`; now: a command that fails is run once more, unless it ran out of time. It is still never run until it passes: where the two disagree the criterion is `unverified` and a person decides, so a check that fails now and then no longer sends work back to the worker. A pass that ran no test, or far fewer than when the check was tried, is `unverified` too (decided by the user; `nextRun`, `fairRuns` and `doubtfulPass` in `src/engine/tests-here.ts`).
+
 **Decision (implementation, after a verifier's finding).** A run ends when the command itself ends, not when its output closes. Whatever it left running in its process group is stopped then. A process that left the group (a daemon) cannot be found or stopped; if it holds the output open, the service stops reading after two seconds and writes a log line. Before this, such a command hung the review past its time limit, because the group was empty and the output never closed.
 
 **Decision (implementation).** A run is recorded when it starts (`check_runs`) and when it ends. Cancelling or revoking the order, or stopping the service, stops the process group, and such a run is not a result: no review is recorded. A restarted service stops every recorded check process still running before it reviews again. This reuses the process tracking of executor processes ([[decisions/engine-and-acceptance]]).

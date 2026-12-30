@@ -4,7 +4,7 @@ summary: The default wall engine, built on Anthropic's sandbox runtime, hides wh
 category: decisions
 tags: [decisions, containment, executors, dependencies]
 status: seedling
-sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-12-real-agent-wall-spike/spike/results.md, tasks/2026-12-14-mac-wall-engine/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-23-order-to-request/live/results.md]
+sources: [tasks/2026-12-12-real-executors/todo.md, docs/vigivela-implementation-spec.md, tasks/2026-12-12-real-agent-wall-spike/spike/results.md, tasks/2026-12-14-mac-wall-engine/todo.md, tasks/2026-12-14-default-wall-and-agent-login/todo.md, tasks/2026-12-23-order-to-request/live/results.md, tasks/2026-12-30-worker-makes-files/design.md]
 created: 2026-12-13
 updated: 2026-12-30
 ---
@@ -23,6 +23,14 @@ The user made it the default on 2026-12-14, after it had passed the wall drills 
 The runtime's own way is to show everything that is not denied. This wall denies everything and allows back the same list as the bubblewrap wall: the system directories, the owner's listed paths, the program, and the work copy or the project. That is stricter than the user accepted, never weaker, and it hides what nobody thought to list.
 
 One difference a process can tell: it finds everything where it really is. A work copy is at its own path under the state directory, and the project's path does not exist behind the wall. The runtime cannot give a directory a second name, and a Mac's mechanism cannot at all, so both systems behave alike.
+
+> **Status: Outdated** (2026-12-30) — for a command of the project; see the next section. For an agent's own program it still holds.
+
+## A project's command has a room of its own
+
+Decided by the user on 2026-12-30. A list of what is shown never gets to the end of what the tests of all languages need: of ten small commands in several languages none passed on a Mac. So a command of the project is allowed what does no harm, and what does harm is closed: the owner's files and logins, writing outside, the network, every other program. An agent's own program keeps the narrow room, because it holds a login and a way out; the code refuses to give one process both (`src/engine/command-room.ts`). It is the same for every language and every agent. Tools in the home directory are found by the owner's own terminal and shown at one word of theirs (`src/engine/tool-dirs.ts`).
+
+**Rejected:** opening one rule at a time for each language, which was tried first and got 3 of the ten to pass; the whole home directory shown, which holds logins that nobody can list; the owner's Docker socket for databases, since who has that has the machine.
 
 ## What the runtime leaves open is closed on its command
 
