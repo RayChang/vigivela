@@ -16,9 +16,11 @@ They are entered slice by slice with the code that makes them true, so that the 
 
 **Which model the second look follows from.** Where the policy names none, it is counted from the strongest model among those that the order's attempts reported. The draft's is left out where the planning has a model of its own. The usual model is added where a lighter one did work, so that a lighter model at work never makes a look weaker.
 
-**More effort first, another model last.** Work begins at medium effort. When it comes back, by a failed review or because a person sent the result back, the next attempt is asked to think harder (`high`, and never above). When it comes back again it goes to the model one tier above the usual one, at medium effort and then at `high`, where the owner allows it (`--stronger-work`); else it stays as it was. Nothing else moves it: not a question, a change of the agreement, a restart, a limit, an error, a secret that was found or another order that changed the same place; only a lighter model's try ends with more than that (see One try). Each attempt keeps its step, which is whose turn it was (the lighter, the usual or the stronger model) and the effort it was asked with. Which model that is follows from the owner's choice and switches as they are when the attempt begins. A step is not taken back within an order, unless the switch is turned off or the stronger model is not to be had: then the usual model goes on at the highest effort it had reached. A level that a model does not have is passed over.
+**More effort first, another model last.** Work begins at medium effort. Each time it comes back, by a failed review or because a person sent the result back, the next attempt is asked one level higher: `high`, `xhigh`, then `max`, which is the last for every agent. When it comes back after that, it goes to the model one tier above the usual one, at medium effort again, where the owner allows it (`--stronger-work`); else it stays at `max`. Nothing else moves it: not a question, a change of the agreement, a restart, a limit, an error, a secret that was found or another order that changed the same place; only a lighter model's try ends with more than that (see One try). Each attempt keeps its step, which is whose turn it was (the lighter, the usual or the stronger model) and the effort it was asked with. Which model that is follows from the owner's choice and switches as they are when the attempt begins. A step is not taken back within an order, unless the switch is turned off or the stronger model is not to be had: then the usual model goes on at the highest effort it had reached. A level that a model does not have is passed over. A call at `xhigh` or `max` has twice the time limit of a call.
 
-**The work's model may follow the order.** The owner turns this on for a project, with one switch for each direction: a lighter model for clear orders (`--lighter-work`), and a stronger one for large orders and for orders that came back twice (`--stronger-work`). Both are on the page too, and both are off until then. Each draft says of what kind the work is, with a reason (`workKind`):
+**How far an order gets** depends on its attempts and on the rounds of review that the rules allow. The whole way takes five of each, and the policies that ship with Vigivela allow them from this version on. A project that accepted an earlier text keeps it, with three rounds, until its owner accepts the new one. A choice of executor that names no number has 5 attempts, or as many as the accepted admission rule allows where that is fewer; a choice on record keeps its number. `vigivela policy`, `vigivela doctor` and the settings page say how far an order gets with the numbers in force.
+
+**The work's model may follow the order.** The owner turns this on for a project, with one switch for each direction: a lighter model for clear orders (`--lighter-work`), and a stronger one for large orders and for orders that still come back after `max` (`--stronger-work`). Both are on the page too, and both are off until then. Each draft says of what kind the work is, with a reason (`workKind`):
 
 | Kind | What it is | Worked by |
 |---|---|---|
@@ -72,7 +74,7 @@ Each `-` line is in the document today; the `+` line takes its place.
 
 ```diff
 - A choice records what the owner agreed to: the billing source they saw, the model, for the model API the reference of its key,
-+ A choice records what the owner agreed to: the billing source they saw, the model, optionally one for the planning, whether clear orders may be worked by a lighter one, and large orders and those that came back twice by a stronger one, for the model API the reference of its key,
++ A choice records what the owner agreed to: the billing source they saw, the model, optionally one for the planning, whether clear orders may be worked by a lighter one, and large orders and those that still come back after `max` by a stronger one, for the model API the reference of its key,
 ```
 
 6. Unavailable executors (Execution and recovery)
@@ -93,7 +95,7 @@ Each `-` line is in the document today; the `+` line takes its place.
 
 ```diff
 - The counters belong to the order.
-+ Where a stronger model is still to come (`--stronger-work`), the order goes to it instead of stopping for `no_progress`. The review that ended a lighter model's try is left out of both. The counters belong to the order.
++ Where the rules set `limits.noProgress` to `last_step`, an order that still has a higher step to take (see More effort first) takes it instead of stopping for `no_progress`; the default is `stop`. The review that ended a lighter model's try is left out of both. The counters belong to the order.
 ```
 
 9. The retry by the service (Autonomous delivery)
@@ -106,8 +108,8 @@ Each `-` line is in the document today; the `+` line takes its place.
 10. The two looks (Delivering by itself, What 0.3.0 built)
 
 ```diff
-- The second is not told what the first found. The second look is made by the same agent with the model the policy names (`acceptance.secondLookModel`), else one a tier above the one that did the work,
-+ The two are made at the same time, or one after the other where the order's tokens are limited, and neither is told what the other found. The second look is made by the same agent with the model the policy names (`acceptance.secondLookModel`), else one a tier above the one that did the work (the usual model, where a lighter one did it),
+- The second is not told what the first found. The second look is made by the same agent with the model the policy names (`acceptance.secondLookModel`), else one a tier above the one that did the work, else the same model with more effort,
++ The two are made at the same time, or one after the other where the order's tokens are limited, and neither is told what the other found. The second look is made by the same agent with the model the policy names (`acceptance.secondLookModel`), else one a tier above the one that did the work (the usual model, where a lighter one did it), else the same model one level above the effort it worked with and at most at `max`,
 ```
 
 11. A look that could not be made (Delivering by itself, What 0.3.0 built)
@@ -122,4 +124,11 @@ Each `-` line is in the document today; the `+` line takes its place.
 ```diff
 - with thinking the model paces itself, effort `high`, an output ceiling of 64,000 tokens,
 + with thinking the model paces itself, effort `high` (for the work, the effort of its step: see More effort first), an output ceiling of 64,000 tokens,
+```
+
+13. The basic policy (Autonomous delivery)
+
+```diff
+- admits work anywhere inside the project that needs only `workspace.write` with up to 4 attempts,
++ admits work anywhere inside the project that needs only `workspace.write` with up to 5 attempts, allows five rounds of review and lets an order take every step before it stops for `no_progress` (`limits.reviewRounds` 5 and `limits.noProgress` `last_step`; the texts before X.Y.0 had 4 attempts, three rounds and `stop`, and a project that accepted one keeps it),
 ```
